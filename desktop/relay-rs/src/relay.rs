@@ -19,8 +19,8 @@ pub const TALK_DENY: &str = "Bash Edit Write MultiEdit NotebookEdit Agent";
 pub const CONTEXT_PROMPT: &str = "Keep the context small: read big files in parts (offset/limit) or search them with grep instead of reading them whole, and keep command output short (pipe through head, tail or grep, use quiet flags). Never print whole logs, lock files, build output or minified files.";
 pub const BRIEF: &str = "The user is listening to your reply read aloud. Keep it brief and conversational: short spoken sentences, no markdown, no lists, no code blocks. Say what you did and what you found.";
 pub const PLAIN: &str = " The user prefers plain language: explain in everyday words, avoid jargon, code and tool names unless asked, keep answers short, and say what you did and what they can do next.";
-pub const PLAN_PROMPT: &str = "Plans: the user follows a checklist of your work on their phone and watch. So whenever a message asks you to do something (change, make, fix, run, check or look into anything, even something small), your very first action is to make that checklist: call TaskCreate once per step (2 to 7 steps, short plain words, each with an activeForm like \"Writing the parser\"; load TaskCreate and TaskUpdate with ToolSearch first if they are not loaded). Then, as you work, use TaskUpdate to set exactly one step to in_progress and each step to completed as soon as it is done, and finish with every step completed. Only when the message is just a question or chat that you answer without doing anything, make no checklist.";
-pub const PLAN_FORCED: &str = "The user asked for a plan: before you start, make a short plan with your task list tools (TaskCreate for each step, then TaskUpdate; load them with ToolSearch if they are not loaded yet), even if the task is small, keep exactly one step in progress, and mark each step completed as soon as it is done.";
+pub const PLAN_PROMPT: &str = "Plans: the user follows a checklist of your work on their phone and watch. So whenever a message asks you to do something (change, make, fix, run, check or look into anything, even something small), your very first action is to make that checklist: call TaskCreate once per step (2 to 7 steps, short plain words, each with an activeForm like \"Writing the parser\"; load TaskCreate and TaskUpdate with ToolSearch first if they are not loaded). Then, as you work, use TaskUpdate to set exactly one step to in_progress and each step to completed as soon as it is done, and finish with every step completed. The checklist is only the start: after making it, do the work itself in the same turn, and end your turn with a short answer that says what you did, never right after the checklist or after loading tools. Only when the message is just a question or chat that you answer without doing anything, make no checklist.";
+pub const PLAN_FORCED: &str = "The user asked for a plan: before you start, make a short plan with your task list tools (TaskCreate for each step, then TaskUpdate; load them with ToolSearch if they are not loaded yet), even if the task is small, keep exactly one step in progress, and mark each step completed as soon as it is done. After the checklist, do the work in the same turn and end with a short answer saying what you did.";
 pub const IMPROVE_PROMPT: &str = "You improve prompts that a person is about to send to an AI coding assistant. Rewrite the prompt inside <prompt> tags so the assistant understands it better: state the goal first, then list the concrete requirements as short bullets, name constraints and the expected result, and keep every detail the person gave. Do not invent requirements, files, names or facts; do not answer the prompt or do the task. Keep the person's language and tone. Keep it short: a simple request stays a sentence or two, a long one gets clear structure. If the prompt is already clear, return it nearly unchanged. Reply with the improved prompt only: no tags, no quotes, no explanation.";
 pub const MIN_DONE_SECONDS: f64 = 20.0;
 pub const PERMISSION_WAIT_MS: u64 = 25000;
@@ -102,6 +102,7 @@ pub struct Events {
 pub struct Hub {
     pub work: Vec<Value>,
     pub agents: HashMap<String, f64>,                 // computer name -> last seen
+    pub remote_events: HashMap<String, Value>,   // req -> the question itself, so a phone that opens the chat later still sees it
     pub remote_pending: HashMap<String, (String, String)>,   // req -> (computer, session)
     pub answers_for: HashMap<String, Vec<Value>>,
     pub waiters: Vec<Waiter>,
@@ -401,7 +402,11 @@ impl Relay {
         (p.resolve)(v);
         Some(ev)
     }
-    pub fn pending_events(&self) -> Vec<Value> { self.pending.lock().unwrap().values().map(|p| p.event.clone()).collect() }
+    pub fn pending_events(&self) -> Vec<Value> {
+        let mut l: Vec<Value> = self.pending.lock().unwrap().values().map(|p| p.event.clone()).collect();
+        l.extend(self.hub.lock().unwrap().remote_events.values().cloned());
+        l
+    }
 
     // ───────── chats changed: linked computers sync at once ─────────
     pub fn bump_chats(self: &Arc<Self>) { { self.hub.lock().unwrap().chat_epoch += 1; } crate::agent::wake(self); }

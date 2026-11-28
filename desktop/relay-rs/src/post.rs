@@ -237,7 +237,7 @@ impl Relay {
         }
         // answers and decisions for questions that live on a linked laptop
         if (p0 == "answer" || p0 == "decision") && !self.pending.lock().unwrap().contains_key(&b.s("req")) {
-            let rp = self.hub.lock().unwrap().remote_pending.remove(&b.s("req"));
+            let rp = { let mut h = self.hub.lock().unwrap(); h.remote_events.remove(&b.s("req")); h.remote_pending.remove(&b.s("req")) };
             if let Some((name, session)) = rp {
                 let v = if p0 == "answer" { json!(clip(&b.s("answer"), 2000)) } else { b.g("behavior").clone() };
                 { let mut h = self.hub.lock().unwrap(); h.answers_for.entry(name).or_default().push(json!({"req": b.s("req"), "value": v})); }
@@ -359,8 +359,8 @@ impl Relay {
                     if let Some(m) = ev.as_object_mut() { m.remove("id"); m.remove("boot"); }
                     set(&mut ev, "remote", json!(true)); if ev.s("machine").is_empty() { set(&mut ev, "machine", json!(name)); }
                     { let mut h = self.hub.lock().unwrap(); h.agents.insert(name.clone(), now_ms());
-                      if (ev.s("kind") == "permission" || ev.s("kind") == "question") && !ev.s("req").is_empty() { h.remote_pending.insert(ev.s("req"), (name.clone(), ev.s("session"))); }
-                      if ev.s("kind") == "resolved" { h.remote_pending.remove(&ev.s("req")); } }
+                      if (ev.s("kind") == "permission" || ev.s("kind") == "question") && !ev.s("req").is_empty() { h.remote_pending.insert(ev.s("req"), (name.clone(), ev.s("session"))); h.remote_events.insert(ev.s("req"), ev.clone()); if h.remote_events.len() > 50 { let k = h.remote_events.keys().next().cloned(); if let Some(k) = k { h.remote_events.remove(&k); } } }
+                      if ev.s("kind") == "resolved" { h.remote_pending.remove(&ev.s("req")); h.remote_events.remove(&ev.s("req")); } }
                     if ev.s("kind") == "done" && !ev.s("session").is_empty() && self.get_prefs(&ev.s("session")).s("call") == "done" { self.set_prefs(&ev.s("session"), json!({"call": "off"})); }
                     self.publish(ev); return j(200, json!({"ok": true}));
                 }

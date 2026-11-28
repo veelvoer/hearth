@@ -177,7 +177,7 @@ fun SessionsScreen() {
     val po = Ui.pendingOpen
     LaunchedEffect(po) {
         if (po != null) {
-            (Store.machines(c) + Shares.guests(c)).firstOrNull { it.host == po.host }?.let { view = View.Chat(it, Sess(po.session, po.title, po.cwd, 0, true), po.voice) }
+            (Store.machines(c) + Shares.guests(c)).firstOrNull { it.host == po.host }?.let { Ui.chatOpen = true; view = View.Chat(it, Sess(po.session, po.title, po.cwd, 0, true), po.voice) }   // chatOpen now: the dock is gone before the chat is drawn
             Ui.pendingOpen = null
         }
     }

@@ -57,7 +57,7 @@ pub fn make(o: Opts) -> Result<Arc<Relay>, String> {
         dir: dir.clone(), root, move_root, token, boot: rand_hex(4), build: build_sig(), cfg_lock: Mutex::new(()),
         jobs: Mutex::new(HashMap::new()), pending: Mutex::new(HashMap::new()), pending_by_key: Mutex::new(HashMap::new()),
         ev: Mutex::new(Events { seq: 0, list: VecDeque::new(), clients: vec![], guests: vec![] }),
-        hub: Mutex::new(Hub { work, agents: HashMap::new(), remote_pending: HashMap::new(), answers_for: HashMap::new(), waiters: vec![], chat_epoch: 1 }),
+        hub: Mutex::new(Hub { work, agents: HashMap::new(), remote_events: HashMap::new(), remote_pending: HashMap::new(), answers_for: HashMap::new(), waiters: vec![], chat_epoch: 1 }),
         failures: Mutex::new(HashMap::new()), decisions: Mutex::new(VecDeque::new()), usage: Mutex::new(usage.clone()), week_hist: Mutex::new(week_hist), week_targets: Mutex::new(targets),
         pair: Mutex::new(PairState { code: String::new(), fails: 0, locked_until: 0.0 }), hub_pair: Mutex::new(HubPair { code: String::new(), expires: 0.0, fails: 0, locked_until: 0.0 }),
         pair_reqs: Mutex::new(HashMap::new()), asked_at: Mutex::new(HashMap::new()), last_question: Mutex::new(HashMap::new()), limit_waits: Mutex::new(HashMap::new()),

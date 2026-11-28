@@ -275,6 +275,11 @@ impl Relay {
             let us = o.g("usage");
             let mut d = json!({"t": "done", "error": err, "ms": o.g("duration_ms"), "cost": o.g("total_cost_usd"), "usage": {"in": num(us.n("input_tokens")), "out": num(us.n("output_tokens")), "cr": num(us.n("cache_read_input_tokens")), "cw": num(us.n("cache_creation_input_tokens"))}});
             if err { set(&mut d, "text", json!(clip(&txt, 400))); }
+            else if txt.trim().is_empty() && job.st.lock().unwrap().text.trim().is_empty() {
+                // Claude ended its turn without a word (it only thought, or only made its checklist): say so instead of looking finished
+                set(&mut d, "error", json!(true)); set(&mut d, "text", json!("Claude stopped without answering. Send \"continue\" and it carries on."));
+                job.st.lock().unwrap().error = true;
+            }
             job.emit(d);
         }
     }

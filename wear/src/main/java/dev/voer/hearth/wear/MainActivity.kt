@@ -430,6 +430,19 @@ private fun ChatsScreen(servers: List<Server>, onOpen: (Chat) -> Unit) {
     }
     RoundList {
         item("head") { Label("Chats", 15, Ink, FontWeight.SemiBold) }
+        item("new") {
+            val scope = rememberCoroutineScope(); var note by remember { mutableStateOf("") }
+            val speak = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+                val said = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
+                if (said.isNotEmpty()) scope.launch { note = "Starting…"; withContext(Dispatchers.IO) { runCatching { Api.send(servers.first(), "", said) } }.onSuccess { note = "Started. It shows in the list in a moment." }.onFailure { note = "Not started. " + friendly(it, servers.first().name) } }
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Pill(Modifier.fillMaxWidth(0.9f), primary = true, desc = "New chat", onClick = {
+                    runCatching { speak.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_PROMPT, "Say or type it to Claude")) }.onFailure { note = "No voice or keyboard input on this watch" }
+                }) { Label("New chat", 13, Pal.cur.onClay, FontWeight.SemiBold) }
+                if (note.isNotEmpty()) Label(note, 11, Muted, modifier = Modifier.fillMaxWidth(0.8f))
+            }
+        }
         val l = chats
         when {
             l == null -> item("wait") { Label("Loading…", 12, Muted) }
