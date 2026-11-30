@@ -107,8 +107,9 @@ impl Relay {
         let _ = std::fs::write(&settings_file, json!({"hooks": {"PermissionRequest": [{"matcher": "", "hooks": [{"type": "command", "command": hook_cmd, "timeout": wait_s}]}]}}).to_string());
         let mut args: Vec<String> = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", &mode, "--settings", &settings_file.to_string_lossy()].iter().map(|s| s.to_string()).collect();
         let is_mod = body.s("kind") == "mod" || (sid_param != "new" && self.get_prefs(sid_param).s("kind") == "mod");
+        if is_mod { mode = "acceptEdits".into(); if let Some(i) = args.iter().position(|a| a == "--permission-mode") { args[i + 1] = "acceptEdits".into(); } }   // files only (see below): nothing to ask about
         let kind = if is_mod { "code" } else if body.s("kind") == "talk" || (sid_param != "new" && self.get_prefs(sid_param).s("kind") == "talk") { "talk" } else { "code" };
-        let model = body.s("model");
+        let model = if is_mod { "haiku".to_string() } else { body.s("model") };   // the mod maker always runs on Haiku
         if kind == "talk" { args.extend(["--model".into(), "haiku".into(), "--disallowedTools".into(), TALK_DENY.into()]); }
         else if ["opus", "sonnet", "haiku", "fable"].contains(&model.as_str()) { args.extend(["--model".into(), if model == "fable" { "claude-fable-5-1".into() } else { model.clone() }]); }
         let effort = body.s("effort");
@@ -137,11 +138,13 @@ impl Relay {
         let exe = std::env::current_exe().unwrap_or_default().to_string_lossy().to_string();
         let env = json!({"CM_RELAY_PORT": self.o.port.to_string(), "CM_JOB": key, "CM_HUB": if self.o.public_mode { "1" } else { "" }, "CM_BUGS": if bugs_on { "1" } else { "" }});
         let _ = std::fs::write(&mcp_file, json!({"mcpServers": {"meter": {"command": exe, "args": ["mcp-ask"], "env": env}}}).to_string());
-        let allowed = format!("{}{}", if self.o.public_mode { "mcp__meter__ask_user mcp__meter__laptop_status mcp__meter__run_on_laptop" } else { "mcp__meter__ask_user" }, if bugs_on { " mcp__meter__bug_list mcp__meter__bug_fixed" } else { "" });
+        let mut allowed = format!("{}{}", if self.o.public_mode { "mcp__meter__ask_user mcp__meter__laptop_status mcp__meter__run_on_laptop" } else { "mcp__meter__ask_user" }, if bugs_on { " mcp__meter__bug_list mcp__meter__bug_fixed" } else { "" });
+        if is_mod { allowed.push_str(" Read Write Edit MultiEdit Glob Grep"); }   // allowed up front: the mod maker never stops to ask
         let mut sys = format!("{}{}{}{}{}{}{}", ASK_PROMPT, self.plain_prompt(), if kind != "talk" { self.mem_prompt() } else { String::new() },
             if self.o.public_mode && kind != "talk" { format!(" {HUB_PROMPT}") } else { String::new() }, if bugs_on { format!(" {BUGS_PROMPT}") } else { String::new() },
             if kind == "talk" { format!(" {TALK_PROMPT}") } else { String::new() }, if body.t("brief") { format!(" {BRIEF}") } else { String::new() });
         if kind != "talk" { sys.push(' '); sys.push_str(CONTEXT_PROMPT); }
+        if is_mod { args.extend(["--disallowedTools".into(), "Bash WebFetch WebSearch Agent NotebookEdit".into()]); }   // only files: no commands, no internet
         if is_mod { sys.push(' '); sys.push_str(crate::mods::MOD_PROMPT); args.extend(["--add-dir".into(), crate::mods::dir(&self.dir).to_string_lossy().to_string()]); }   // the AI writes the mod files there
         // a plan with every prompt that asks for work (switchable); "/plan" in front of a prompt asks for one anyway
         let raw_text = body.s("text");

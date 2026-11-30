@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume(); Visible.now = true; Ui.resumes++; WearSync.push(this)
         Ui.load(this)
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { PhoneMods.refresh(this@MainActivity) } }   // mods of the server: the phone part
         keepUsageLive()
         if (Build.VERSION.SDK_INT >= 33 && !askedNotif && Store.signedIn(this) &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) { askedNotif = true; notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS) }

@@ -334,6 +334,18 @@ object Relay {
         try { c.outputStream.use { it.write(JSONObject().put("run", run).toString().toByteArray()) }; c.responseCode } finally { c.disconnect() }
     }
 
+    /** The mods of that server: (the list, the raw json, problems). Throws on an older server. */
+    fun mods(m: Machine): Triple<List<ModInfo>, List<JSONObject>, List<String>> {
+        val o = JSONObject(getJson(m, "/mods?full=1"))
+        val a = o.optJSONArray("mods") ?: JSONArray()
+        val raw = List(a.length()) { a.getJSONObject(it) }
+        val pr = o.optJSONArray("problems")?.let { p -> List(p.length()) { p.getJSONObject(it).let { x -> x.optString("file") + ": " + x.optString("error") } } } ?: emptyList()
+        return Triple(raw.map { ModInfo(it.optString("id"), it.optString("name"), it.optString("description"), it.optString("version"), it.optString("author"), it.optBoolean("enabled"), it.optBoolean("hasPhone"), it.optBoolean("hasJs") || it.optBoolean("hasCss")) }, raw, pr)
+    }
+    fun modText(m: Machine, id: String): String = JSONObject(getJson(m, "/mods/" + java.net.URLEncoder.encode(id, "UTF-8"))).optString("text")
+    fun modSet(m: Machine, id: String, enabled: Boolean? = null, delete: Boolean = false) { val b = JSONObject().put("id", id); if (enabled != null) b.put("enabled", enabled); if (delete) b.put("delete", true); postJson(m, "/mods", b) }
+    fun modImport(m: Machine, text: String) { postJson(m, "/mods", JSONObject().put("import", text)) }
+
     /** The prompt improver's mode on that server: "off", "button" or "auto". An older server has none: "off". */
     fun improveMode(m: Machine): String = runCatching { JSONObject(getJson(m, "/admin/safety")).optString("improve", "off") }.getOrDefault("off")
 

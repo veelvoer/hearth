@@ -1,0 +1,147 @@
+package dev.voer.hearth
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** One mod as the server lists it. */
+data class ModInfo(val id: String, val name: String, val description: String, val version: String, val author: String, val enabled: Boolean, val hasPhone: Boolean, val onlyComputer: Boolean)
+
+/**
+ * Mods on the phone. A mod is one `.hearthmod` file kept on your Hearth server (the same files the computer app uses); the phone can only
+ * apply the `=== phone ===` part of a mod: an accent colour, a page colour and a text size. The rest of a mod runs on the computer.
+ * The phone also manages them: switch on and off, share, add, delete, and the AI that writes them.
+ */
+object PhoneMods {
+    var accent by mutableStateOf<Color?>(null)
+    var background by mutableStateOf<Color?>(null)
+    var scale by mutableFloatStateOf(1f)
+    private var loaded = false
+    private fun sp(c: Context) = c.getSharedPreferences("phonemods", Context.MODE_PRIVATE)
+    private fun hex(s: String?): Color? = s?.takeIf { it.length == 7 && it.startsWith("#") }?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() }
+
+    fun load(c: Context) { if (loaded) return; loaded = true; apply(runCatching { JSONObject(sp(c).getString("tweaks", "{}") ?: "{}") }.getOrDefault(JSONObject())) }
+    private fun apply(o: JSONObject) { accent = hex(o.optString("accent")); background = hex(o.optString("background")); scale = o.optDouble("text-scale", 1.0).toFloat().coerceIn(0.8f, 1.4f) }
+
+    /** Reads the mods of the server and applies the phone parts of the enabled ones (later mods win). */
+    fun refresh(c: Context) {
+        val m = Store.machines(c).let { l -> l.firstOrNull { it.secure } ?: l.firstOrNull() } ?: return
+        val list = runCatching { Relay.mods(m) }.getOrNull() ?: return
+        val merged = JSONObject()
+        list.second.forEach { mod -> if (mod.optBoolean("enabled")) mod.optJSONObject("phone")?.let { p -> p.keys().forEach { k -> merged.put(k, p.get(k)) } } }
+        sp(c).edit().putString("tweaks", merged.toString()).apply()
+        apply(merged)
+    }
+
+    fun tint(s: androidx.compose.material3.ColorScheme): androidx.compose.material3.ColorScheme {
+        var r = s
+        accent?.let { a -> val on = if (a.luminance() > 0.5f) Color.Black else Color.White; r = r.copy(primary = a, onPrimary = on, primaryContainer = a.copy(alpha = .22f).compositeOver(r.surface), onPrimaryContainer = r.onSurface, secondary = a) }
+        background?.let { b -> r = r.copy(background = b, surface = b) }
+        return r
+    }
+}
+
+private fun Color.compositeOver(bg: Color): Color { val a = alpha; return Color(red * a + bg.red * (1 - a), green * a + bg.green * (1 - a), blue * a + bg.blue * (1 - a)) }
+
+@Composable
+fun ModsCard() {
+    val c = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val hub = remember { Store.machines(c).let { l -> l.firstOrNull { it.secure } ?: l.firstOrNull() } }
+    var mods by remember { mutableStateOf<List<ModInfo>?>(null) }
+    var problems by remember { mutableStateOf<List<String>>(emptyList()) }
+    var err by remember { mutableStateOf("") }
+    var paste by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf<String?>(null) }
+    fun load() { if (hub == null) return; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.mods(hub) } }.onSuccess { (l, raw, pr) -> mods = l; problems = pr; err = "" ; PhoneMods.refresh(c) }.onFailure { err = "This server is too old for mods. Update it first." } } }
+    LaunchedEffect(hub?.host) { load() }
+    val file = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u -> if (u != null) scope.launch { val t = withContext(Dispatchers.IO) { runCatching { c.contentResolver.openInputStream(u)?.bufferedReader()?.readText() }.getOrNull() }; if (t != null) confirm = t else err = "Could not read that file." } }
+    Card {
+        Head("sparkle", "Mods", "A mod is one small file that changes how Hearth looks or works. On the phone a mod can change the accent colour, the page colour and the text size; the rest of a mod works in the computer app. They live on your server.")
+        if (hub == null) { Txt("Connect a server first.", T.small, muted = true); return@Card }
+        if (err.isNotBlank()) Txt(err, T.small, color = MaterialTheme.colorScheme.primary)
+        val l = mods
+        if (l == null) { Spacer(Modifier.height(8.dp)); Skeleton(48.dp, radius = 14.dp) }
+        else if (l.isEmpty()) Txt("No mods yet. Ask the mod maker below, or add one from a friend.", T.small, muted = true)
+        else l.forEach { m ->
+            Row2(m.name + "  v" + m.version, listOf(m.description, if (m.hasPhone) "Changes the phone app" else if (m.onlyComputer) "Works in the computer app only" else "", m.author.takeIf { it.isNotBlank() }?.let { "By $it" }).filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")) {
+                Switch(m.enabled, { on -> scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.modSet(hub, m.id, enabled = on) } }; load() } })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                TextAction("Share") { scope.launch { val t = runCatching { withContext(Dispatchers.IO) { Relay.modText(hub, m.id) } }.getOrNull(); if (t != null) c.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, m.id + ".hearthmod").putExtra(Intent.EXTRA_TEXT, t), "Share " + m.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+                TextAction("Delete") { scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.modSet(hub, m.id, delete = true) } }; load() } }
+            }
+        }
+        problems.forEach { Txt(it, T.small, color = MaterialTheme.colorScheme.primary) }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) { TextAction("Add a mod file…") { file.launch("*/*") } }
+        Field(paste, { paste = it }, "Or paste a mod here", singleLine = false)
+        if (paste.isNotBlank()) TextAction("Add pasted mod") { confirm = paste }
+        confirm?.let { text ->
+            val head = Regex("^---\\n([\\s\\S]*?)\\n---").find(text.replace("\r\n", "\n"))?.groupValues?.get(1).orEmpty()
+            fun f(k: String) = Regex("^$k:\\s*(.*)$", RegexOption.MULTILINE).find(head)?.groupValues?.get(1).orEmpty()
+            androidx.compose.material3.AlertDialog(onDismissRequest = { confirm = null }, containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                title = { Txt("Add “${f("name").ifBlank { "this mod" }}”?", T.h2) },
+                text = { Txt(f("description") + (if (f("author").isNotBlank()) "\nBy " + f("author") else "") + (if (text.contains("=== js ===")) "\n\nIt contains code that runs in the computer app with Hearth's own access. " else "\n\n") + "Only add mods from people you trust. It is added switched off; you switch it on yourself.", T.body) },
+                confirmButton = { TextAction("Add") { val t = text; confirm = null; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.modImport(hub, t) } }.onSuccess { paste = ""; load() }.onFailure { err = it.message ?: "Not a mod file." } } } },
+                dismissButton = { TextAction("Cancel") { confirm = null } })
+        }
+        Spacer(Modifier.height(12.dp))
+        ModMaker(hub) { load() }
+    }
+}
+
+/** The AI that writes mods: a small conversation. Its chats are not in your list of chats. */
+@Composable
+private fun ModMaker(hub: Machine, changed: () -> Unit) {
+    val c = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var sid by remember { mutableStateOf(c.getSharedPreferences("phonemods", Context.MODE_PRIVATE).getString("chat", "") ?: "") }
+    val log = remember { mutableStateListOf<Pair<Boolean, String>>() }
+    var input by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    Label("Mod maker (AI)")
+    Txt("Say what you want changed: “make the accent blue”, “bigger text”. It writes a mod; you can switch it off any time.", T.small, muted = true)
+    Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        log.forEach { (me, t) -> Txt(t, T.body.copy(fontWeight = if (me) FontWeight.SemiBold else FontWeight.Normal), muted = !me) }
+        if (busy) Txt(status.ifBlank { "Working…" }, T.small, muted = true)
+    }
+    Field(input, { input = it }, "What should change?", singleLine = false)
+    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        TextAction(if (busy) "Working…" else "Send") {
+            val text = input.trim(); if (text.isEmpty() || busy) return@TextAction
+            input = ""; log.add(true to text); busy = true; status = "Working…"
+            scope.launch {
+                var reply = ""
+                runCatching { withContext(Dispatchers.IO) {
+                    Relay.send(hub, sid, text, "acceptEdits", kind = if (sid.isEmpty()) "mod" else null) { ty, tx, e ->
+                        when (ty) { "session" -> if (tx.isNotEmpty()) { sid = tx; c.getSharedPreferences("phonemods", Context.MODE_PRIVATE).edit().putString("chat", tx).apply() }
+                            "delta" -> { reply += tx; status = "Writing…" }; "tool" -> status = if (tx.startsWith("Write") || tx.startsWith("Edit")) "Writing the mod…" else "Looking at the app…"
+                            "done" -> if (e && tx.isNotBlank()) reply = tx }
+                    } } }.onFailure { reply = it.message ?: "It did not go through." }
+                if (reply.isNotBlank()) log.add(false to reply.trim())
+                busy = false; changed()
+            }
+        }
+        if (sid.isNotEmpty() && !busy) TextAction("New conversation") { sid = ""; log.clear(); c.getSharedPreferences("phonemods", Context.MODE_PRIVATE).edit().remove("chat").apply() }
+    }
+}

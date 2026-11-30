@@ -177,7 +177,12 @@ fun ClaudeTheme(content: @Composable () -> Unit) {
         dark -> Dark
         else -> Light
     }
-    if (Fx.m3) MaterialTheme(colorScheme = scheme, shapes = M3Shapes, content = content) else MaterialTheme(colorScheme = scheme, content = content)
+    PhoneMods.load(c)
+    val tinted = PhoneMods.tint(scheme)   // the phone part of the mods that are switched on
+    val d = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, d.fontScale * PhoneMods.scale)) {
+        if (Fx.m3) MaterialTheme(colorScheme = tinted, shapes = M3Shapes, content = content) else MaterialTheme(colorScheme = tinted, content = content)
+    }
 }
 
 object T {

@@ -1142,6 +1142,7 @@ fun SettingsScreen() {
         LimitCard()
         DoctorCard()
         SafetyCard()
+        ModsCard()
         RulesCard()
                 }
                 "tools" -> {

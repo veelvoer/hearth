@@ -9,7 +9,7 @@ import sys, os, json, re, datetime
 text = sys.stdin.read(); a = sys.argv
 def opt(k): return a[a.index(k) + 1] if k in a else ''
 log = os.path.join(os.environ['HOME'], 'runs.jsonl')
-open(log, 'a').write(json.dumps({'cwd': os.getcwd(), 'sys': opt('--append-system-prompt'), 'adddir': opt('--add-dir')}) + '\n')
+open(log, 'a').write(json.dumps({'cwd': os.getcwd(), 'sys': opt('--append-system-prompt'), 'adddir': opt('--add-dir'), 'model': opt('--model'), 'mode': opt('--permission-mode'), 'deny': opt('--disallowedTools'), 'allow': opt('--allowedTools')}) + '\n')
 mods = opt('--add-dir')
 if mods:
     os.makedirs(mods, exist_ok=True)
@@ -35,10 +35,11 @@ fn mods() {
     let mut c = Checks::new();
     let runs = || env.read("home/runs.jsonl").lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).collect::<Vec<_>>();
 
-    a.t("POST", "/sessions/new/send", &tok, Some(json!({"text": "make the header pink", "kind": "mod"})));
+    a.t("POST", "/sessions/new/send", &tok, Some(json!({"text": "make the header pink", "kind": "mod", "model": "opus", "mode": "plan"})));
     wait_for(8000, || !runs().is_empty()); sleep(1500);
     let r = &runs()[0];
     c.ok_x("1 the mod AI runs in its own work folder with the mod instructions", jstr(&r["cwd"]).ends_with("mods-work") && jstr(&r["sys"]).contains("hearthmod") && jstr(&r["adddir"]).ends_with("mods"), r.to_string());
+    c.ok_x("1b it runs on Haiku, never asks (files pre-allowed, no commands)", r["model"] == "haiku" && r["mode"] == "acceptEdits" && jstr(&r["allow"]).contains("Write") && jstr(&r["deny"]).contains("Bash"), r.to_string());
     let l = a.t("GET", "/mods", &tok, None).j;
     c.ok_x("2 the file it wrote is a mod, switched on", arr(&l["mods"]).len() == 1 && l["mods"][0]["id"] == "pink-header" && l["mods"][0]["enabled"] == true && l["mods"][0]["hasCss"] == true, l.to_string());
     let sess = a.t("GET", "/sessions", &tok, None).j;
@@ -59,6 +60,10 @@ fn mods() {
     c.ok_x("8 export gives back the file as it was", jstr(&ex["text"]) == SHARED, ex.to_string());
     a.t("POST", "/mods", &tok, Some(json!({"id": "wide-chat", "delete": true})));
     c.ok("9 delete removes it", a.t("GET", "/mods/wide-chat", &tok, None).code == 404);
+    let ph = a.t("POST", "/mods", &tok, Some(json!({"import": "---\nid: warm\nname: Warm\ndescription: x\nversion: 1\n---\n=== phone ===\naccent: #d97757\ntext-scale: 3\nbogus: 1\n"})));
+    let l = a.t("GET", "/mods", &tok, None).j;
+    let warm = arr(&l["mods"]).into_iter().find(|m| m["id"] == "warm").unwrap_or_default();
+    c.ok_x("9b a phone-only mod: accent kept, text scale limited, unknown lines ignored", ph.code == 200 && warm["phone"]["accent"] == "#d97757" && warm["phone"]["text-scale"] == 1.4 && warm["phone"].get("bogus").is_none() && warm["hasPhone"] == true, warm.to_string());
     c.ok("10 a path as id is refused", a.t("GET", "/mods/..%2Fcfg", &tok, None).code == 404);
     c.finish();
 }
