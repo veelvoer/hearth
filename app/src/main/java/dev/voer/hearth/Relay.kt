@@ -344,6 +344,7 @@ object Relay {
     }
     fun modText(m: Machine, id: String): String = JSONObject(getJson(m, "/mods/" + java.net.URLEncoder.encode(id, "UTF-8"))).optString("text")
     fun modSet(m: Machine, id: String, enabled: Boolean? = null, delete: Boolean = false) { val b = JSONObject().put("id", id); if (enabled != null) b.put("enabled", enabled); if (delete) b.put("delete", true); postJson(m, "/mods", b) }
+    fun modSave(m: Machine, id: String, text: String) { postJson(m, "/mods", JSONObject().put("id", id).put("save", text)) }
     fun modImport(m: Machine, text: String) { postJson(m, "/mods", JSONObject().put("import", text)) }
 
     /** The prompt improver's mode on that server: "off", "button" or "auto". An older server has none: "off". */

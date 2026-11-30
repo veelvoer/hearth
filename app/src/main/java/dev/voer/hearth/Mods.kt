@@ -71,6 +71,10 @@ fun ModsCard() {
     var err by remember { mutableStateOf("") }
     var paste by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf<String?>(null) }
+    var makerInput by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf<Pair<ModInfo, String>?>(null) }
+    var editErr by remember { mutableStateOf("") }
+    var editAsk by remember { mutableStateOf("") }
     fun load() { if (hub == null) return; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.mods(hub) } }.onSuccess { (l, raw, pr) -> mods = l; problems = pr; err = "" ; PhoneMods.refresh(c) }.onFailure { err = "This server is too old for mods. Update it first." } } }
     LaunchedEffect(hub?.host) { load() }
     val file = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u -> if (u != null) scope.launch { val t = withContext(Dispatchers.IO) { runCatching { c.contentResolver.openInputStream(u)?.bufferedReader()?.readText() }.getOrNull() }; if (t != null) confirm = t else err = "Could not read that file." } }
@@ -86,6 +90,7 @@ fun ModsCard() {
                 Switch(m.enabled, { on -> scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.modSet(hub, m.id, enabled = on) } }; load() } })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                TextAction("Edit") { scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.modText(hub, m.id) } }.onSuccess { editing = m to it; editErr = ""; editAsk = "" }.onFailure { err = it.message ?: "Could not open it." } } }
                 TextAction("Share") { scope.launch { val t = runCatching { withContext(Dispatchers.IO) { Relay.modText(hub, m.id) } }.getOrNull(); if (t != null) c.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, m.id + ".hearthmod").putExtra(Intent.EXTRA_TEXT, t), "Share " + m.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
                 TextAction("Delete") { scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.modSet(hub, m.id, delete = true) } }; load() } }
             }
@@ -104,19 +109,31 @@ fun ModsCard() {
                 confirmButton = { TextAction("Add") { val t = text; confirm = null; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.modImport(hub, t) } }.onSuccess { paste = ""; load() }.onFailure { err = it.message ?: "Not a mod file." } } } },
                 dismissButton = { TextAction("Cancel") { confirm = null } })
         }
+        editing?.let { (m, text0) ->
+            var text by remember(m.id) { mutableStateOf(text0) }
+            androidx.compose.material3.AlertDialog(onDismissRequest = { editing = null }, containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                title = { Txt("Edit “${m.name}”", T.h2) },
+                text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Field(text, { text = it }, "The mod file", singleLine = false, mono = true, modifier = Modifier.heightIn(max = 320.dp))
+                    if (editErr.isNotBlank()) Txt(editErr, T.small, color = MaterialTheme.colorScheme.primary)
+                    Field(editAsk, { editAsk = it }, "Or tell the mod maker what to change")
+                    if (editAsk.isNotBlank()) TextAction("Ask the mod maker") { makerInput = "Change the mod “${m.name}” (${m.id}.hearthmod): " + editAsk.trim(); editing = null }
+                } },
+                confirmButton = { TextAction("Save") { val t = text; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.modSave(hub, m.id, t) } }.onSuccess { editing = null; load() }.onFailure { editErr = it.message ?: "Could not save." } } } },
+                dismissButton = { TextAction("Cancel") { editing = null } })
+        }
         Spacer(Modifier.height(12.dp))
-        ModMaker(hub) { load() }
+        ModMaker(hub, makerInput, { makerInput = it }) { load() }
     }
 }
 
 /** The AI that writes mods: a small conversation. Its chats are not in your list of chats. */
 @Composable
-private fun ModMaker(hub: Machine, changed: () -> Unit) {
+private fun ModMaker(hub: Machine, input: String, setInput: (String) -> Unit, changed: () -> Unit) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     var sid by remember { mutableStateOf(c.getSharedPreferences("phonemods", Context.MODE_PRIVATE).getString("chat", "") ?: "") }
     val log = remember { mutableStateListOf<Pair<Boolean, String>>() }
-    var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     Label("Mod maker (AI)")
@@ -125,11 +142,11 @@ private fun ModMaker(hub: Machine, changed: () -> Unit) {
         log.forEach { (me, t) -> Txt(t, T.body.copy(fontWeight = if (me) FontWeight.SemiBold else FontWeight.Normal), muted = !me) }
         if (busy) Txt(status.ifBlank { "Working…" }, T.small, muted = true)
     }
-    Field(input, { input = it }, "What should change?", singleLine = false)
+    Field(input, setInput, "What should change?", singleLine = false)
     Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         TextAction(if (busy) "Working…" else "Send") {
             val text = input.trim(); if (text.isEmpty() || busy) return@TextAction
-            input = ""; log.add(true to text); busy = true; status = "Working…"
+            setInput(""); log.add(true to text); busy = true; status = "Working…"
             scope.launch {
                 var reply = ""
                 runCatching { withContext(Dispatchers.IO) {

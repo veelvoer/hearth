@@ -52,6 +52,30 @@ async function modExport(mod) {
   try { if (cm.copy) cm.copy(t); else await navigator.clipboard.writeText(t); toast(mod.id + '.hearthmod saved, and its text copied: send either to a friend.'); } catch { toast(mod.id + '.hearthmod saved.'); }
 }
 
+/** Edit a mod's file by hand, or hand the change to the mod maker. */
+async function modEdit(mod) {
+  let t; try { t = (await modsRelay('GET', '/mods/' + encodeURIComponent(mod.id))).text; } catch (e) { toast(clean(e)); return; }
+  const ta = h('textarea', { spellcheck: false, style: 'width:100%;box-sizing:border-box;height:46vh;font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre;tab-size:2' }); ta.value = t;
+  const err = h('div', { class: 'small err' });
+  const close = () => over.remove();
+  const save = async () => {
+    err.textContent = '';
+    const v = ta.value; if (!/^id:\s*/m.test(v)) { err.textContent = 'Keep the header with the id line.'; return; }
+    try { await modsRelay('POST', '/mods', { id: mod.id, save: v }); toast('Saved. CSS changes show at once; code reloads the page.'); close(); await loadMods(false); drawModsCard(); } catch (e) { err.textContent = clean(e); }
+  };
+  const ask = h('input', { placeholder: 'Or tell the mod maker what to change…', style: 'flex:1' });
+  const askGo = () => { const v = ask.value.trim(); if (!v) return; close(); const box = MODS.cardEl && MODS.cardEl.querySelector('textarea'); if (box) { box.value = 'Change the mod “' + mod.name + '” (' + mod.id + '.hearthmod): ' + v; box.scrollIntoView({ block: 'center' }); box.focus(); } };
+  ask.onkeydown = (e) => { if (e.key === 'Enter') askGo(); };
+  ta.onkeydown = (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); save(); } if (e.key === 'Tab') { e.preventDefault(); const p = ta.selectionStart; ta.setRangeText('  ', p, ta.selectionEnd, 'end'); } };
+  const over = h('div', { class: 'overlay', onclick: (e) => { if (e.target === over) close(); } },
+    h('div', { class: 'card', role: 'dialog', 'aria-label': 'Edit ' + mod.name, style: 'width:min(820px,94vw);display:flex;flex-direction:column;gap:10px' },
+      h('div', { class: 'row' }, h('h3', { class: 'grow', style: 'margin:0' }, 'Edit “' + mod.name + '”'), h('span', { class: 'small muted' }, mod.id + '.hearthmod')),
+      ta, err,
+      h('div', { class: 'row' }, ask, h('button', { class: 'ghost sm', onclick: askGo }, 'Ask the AI')),
+      h('div', { class: 'row', style: 'justify-content:flex-end;gap:8px' }, h('button', { class: 'ghost', onclick: close }, 'Cancel'), h('button', { class: 'primary', onclick: save }, 'Save'))));
+  document.body.append(over); ta.focus();
+}
+
 async function modImport(text) {
   let mod; try {
     const head = /^---\n([\s\S]*?)\n---/.exec(String(text).replace(/\r\n/g, '\n')); if (!head) throw new Error('This is not a mod file.');
@@ -106,6 +130,7 @@ function drawModsCard() {
   const rows = MODS.list.map((m) => h('div', { class: 'row', style: 'align-items:flex-start;gap:10px' },
     h('div', { class: 'grow', style: 'min-width:0' }, h('div', {}, h('b', {}, m.name), h('span', { class: 'small muted' }, ' v' + m.version + (m.author ? ' · ' + m.author : '') + (m.hasJs ? ' · code' : ' · look only'))), m.description ? h('div', { class: 'small muted' }, m.description) : null),
     toggle(!!m.enabled, async () => { try { await modsRelay('POST', '/mods', { id: m.id, enabled: !m.enabled }); await loadMods(false); drawModsCard(); } catch (e) { toast(clean(e)); } }),
+    h('button', { class: 'ghost sm', title: 'Change the mod: edit its file, or tell the mod maker what to change', onclick: () => modEdit(m) }, 'Edit'),
     h('button', { class: 'ghost sm', title: 'Save it as a file (and copy it) to share', onclick: () => modExport(m) }, 'Export'),
     h('button', { class: 'ghost sm', onclick: async () => { if (!confirm('Delete the mod “' + m.name + '”? Export it first if you want to keep it.')) return; try { await modsRelay('POST', '/mods', { id: m.id, delete: true }); await loadMods(false); drawModsCard(); toast('Deleted.'); } catch (e) { toast(clean(e)); } } }, 'Delete')));
   card.append(rows.length ? h('div', { class: 'stack', style: 'gap:10px' }, ...rows) : h('div', { class: 'small muted' }, 'No mods yet. Ask the mod maker below, or add one from a friend.'));

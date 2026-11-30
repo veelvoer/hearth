@@ -58,6 +58,13 @@ fn mods() {
     c.ok("7 it can be switched on", arr(&l["mods"]).iter().any(|m| m["id"] == "wide-chat" && m["enabled"] == true));
     let ex = a.t("GET", "/mods/wide-chat", &tok, None).j;
     c.ok_x("8 export gives back the file as it was", jstr(&ex["text"]) == SHARED, ex.to_string());
+    let edited = SHARED.replace("1000px", "1200px").replace("version: 2", "version: 3");
+    let sv = a.t("POST", "/mods", &tok, Some(json!({"id": "wide-chat", "save": edited})));
+    let l = a.t("GET", "/mods?full=1", &tok, None).j;
+    let w = arr(&l["mods"]).into_iter().find(|m| m["id"] == "wide-chat").unwrap_or_default();
+    c.ok_x("8b an edited mod is saved, still switched on", sv.code == 200 && jstr(&w["css"]).contains("1200px") && w["version"] == "3" && w["enabled"] == true, w.to_string());
+    c.ok("8c a save with another id is refused", a.t("POST", "/mods", &tok, Some(json!({"id": "wide-chat", "save": SHARED.replace("id: wide-chat", "id: other")}))).code == 400);
+    c.ok("8d a broken edit is refused", a.t("POST", "/mods", &tok, Some(json!({"id": "wide-chat", "save": "nope"}))).code == 400);
     a.t("POST", "/mods", &tok, Some(json!({"id": "wide-chat", "delete": true})));
     c.ok("9 delete removes it", a.t("GET", "/mods/wide-chat", &tok, None).code == 404);
     let ph = a.t("POST", "/mods", &tok, Some(json!({"import": "---\nid: warm\nname: Warm\ndescription: x\nversion: 1\n---\n=== phone ===\naccent: #d97757\ntext-scale: 3\nbogus: 1\n"})));

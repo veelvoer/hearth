@@ -151,6 +151,14 @@ impl Relay {
                     };
                 }
                 let id = b.s("id");
+                // save: the edited text of an existing mod (same id; its on/off state stays as it is)
+                if let Some(t) = b.get("save").and_then(|x| x.as_str()) {
+                    return match crate::mods::parse(t) {
+                        Ok(m) if m.id == id && crate::mods::read_text(&self.dir, &id).is_some() => match crate::mods::import(&self.dir, t) { Ok(_) => j(200, json!({"ok": true})), Err(e) => j(500, json!({"error": e})) },
+                        Ok(_) => j(400, json!({"error": "The id of a mod cannot change here. Keep the id line as it is."})),
+                        Err(e) => j(400, json!({"error": e})),
+                    };
+                }
                 if b.get("enabled").is_some() { let mut off = self.mods_off(); off.retain(|x| *x != id); if !b.t("enabled") { off.push(id.clone()); } self.write_cfg(json!({"modsOff": off})); return j(200, json!({"ok": true})); }
                 if b.t("delete") { let ok = crate::mods::remove(&self.dir, &id); let mut off = self.mods_off(); off.retain(|x| *x != id); self.write_cfg(json!({"modsOff": off})); return j(if ok { 200 } else { 404 }, json!({"ok": ok})); }
                 return j(400, json!({"error": "nothing to do"}));
