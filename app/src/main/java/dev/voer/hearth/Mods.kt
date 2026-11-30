@@ -8,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -71,6 +72,8 @@ fun ModsCard() {
     var err by remember { mutableStateOf("") }
     var paste by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf<String?>(null) }
+    var selecting by remember { mutableStateOf(false) }
+    val picked = remember { mutableStateListOf<String>() }
     var makerInput by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<Pair<ModInfo, String>?>(null) }
     var editErr by remember { mutableStateOf("") }
@@ -85,7 +88,23 @@ fun ModsCard() {
         val l = mods
         if (l == null) { Spacer(Modifier.height(8.dp)); Skeleton(48.dp, radius = 14.dp) }
         else if (l.isEmpty()) Txt("No mods yet. Ask the mod maker below, or add one from a friend.", T.small, muted = true)
-        else l.forEach { m ->
+        else {
+            if (l.size > 1 || selecting) Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextAction(if (selecting) "Done selecting" else "Select") { selecting = !selecting; if (!selecting) picked.clear() }
+                if (selecting) {
+                    TextAction(if (picked.size == l.size) "Select none" else "Select all") { if (picked.size == l.size) picked.clear() else { picked.clear(); picked.addAll(l.map { it.id }) } }
+                    Txt("${picked.size} selected", T.small, muted = true)
+                }
+            }
+            if (selecting && picked.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                fun each(f: (String) -> Unit) { val ids = picked.toList(); scope.launch { withContext(Dispatchers.IO) { ids.forEach { id -> runCatching { f(id) } } }; load() } }
+                TextAction("Switch on") { each { Relay.modSet(hub, it, enabled = true) } }
+                TextAction("Switch off") { each { Relay.modSet(hub, it, enabled = false) } }
+                TextAction("Share") { scope.launch { val ids = picked.toList(); val t = withContext(Dispatchers.IO) { ids.mapNotNull { runCatching { Relay.modText(hub, it) }.getOrNull() }.joinToString("\n\n") }; if (t.isNotBlank()) c.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), "Share mods").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+                TextAction("Delete") { each { Relay.modSet(hub, it, delete = true) }; picked.clear() }
+            }
+        l.forEach { m ->
+            if (selecting) androidx.compose.material3.Checkbox(m.id in picked, { on -> if (on) picked.add(m.id) else picked.remove(m.id) })
             Row2(m.name + "  v" + m.version, listOf(m.description, if (m.hasPhone) "Changes the phone app" else if (m.onlyComputer) "Works in the computer app only" else "", m.author.takeIf { it.isNotBlank() }?.let { "By $it" }).filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")) {
                 Switch(m.enabled, { on -> scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.modSet(hub, m.id, enabled = on) } }; load() } })
             }
@@ -94,6 +113,7 @@ fun ModsCard() {
                 TextAction("Share") { scope.launch { val t = runCatching { withContext(Dispatchers.IO) { Relay.modText(hub, m.id) } }.getOrNull(); if (t != null) c.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, m.id + ".hearthmod").putExtra(Intent.EXTRA_TEXT, t), "Share " + m.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
                 TextAction("Delete") { scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.modSet(hub, m.id, delete = true) } }; load() } }
             }
+        }
         }
         problems.forEach { Txt(it, T.small, color = MaterialTheme.colorScheme.primary) }
         Spacer(Modifier.height(8.dp))
