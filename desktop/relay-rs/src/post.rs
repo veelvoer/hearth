@@ -142,6 +142,19 @@ impl Relay {
                 if b.t("remove") { let id = vstr(b.g("remove")); list.retain(|x| x.s("id") != id); }
                 self.write_cfg(json!({"memory": list})); return j(200, json!({"notes": list}));
             }
+            ("mods", "") if n == 1 => {
+                // import: a mod file's text. Imported mods start switched OFF: they run code inside the app, so you look first.
+                if let Some(t) = b.get("import").and_then(|x| x.as_str()) {
+                    return match crate::mods::import(&self.dir, t) {
+                        Ok(m) => { let mut off = self.mods_off(); if !off.contains(&m.id) { off.push(m.id.clone()); } self.write_cfg(json!({"modsOff": off})); j(200, json!({"ok": true, "id": m.id, "name": m.name})) }
+                        Err(e) => j(400, json!({"error": e})),
+                    };
+                }
+                let id = b.s("id");
+                if b.get("enabled").is_some() { let mut off = self.mods_off(); off.retain(|x| *x != id); if !b.t("enabled") { off.push(id.clone()); } self.write_cfg(json!({"modsOff": off})); return j(200, json!({"ok": true})); }
+                if b.t("delete") { let ok = crate::mods::remove(&self.dir, &id); let mut off = self.mods_off(); off.retain(|x| *x != id); self.write_cfg(json!({"modsOff": off})); return j(if ok { 200 } else { 404 }, json!({"ok": ok})); }
+                return j(400, json!({"error": "nothing to do"}));
+            }
             ("improve", "") if n == 1 => {
                 if self.improve_mode() == "off" { return j(403, json!({"error": "The prompt improver is switched off in Settings."})); }
                 return match self.improve_prompt(&b.s("text")).await { Ok(t) => j(200, json!({"text": t})), Err((c, e)) => j(c, json!({"error": e})) };

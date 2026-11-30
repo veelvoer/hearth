@@ -868,6 +868,15 @@ async fn cm_bin(name: String, args: Vec<Value>) -> Result<tauri::ipc::Response, 
     Ok(tauri::ipc::Response::new(b.to_vec()))
 }
 
+/// The pages of the app, as readable files in the mod maker's work folder (mods-work/app): the AI looks at them to write mods that fit.
+fn export_app_sources(h: &AppHandle) {
+    let dir = data_dir().join("mods-work").join("app");
+    if std::fs::create_dir_all(&dir).is_err() { return; }
+    for f in ["index.html", "app.js", "chat.js", "dashboard.js", "usage.js", "usagereport.js", "projects.js", "projecttools.js", "sharing.js", "support.js", "toys.js", "tour.js", "voice.js", "spark.js", "onboarding.js", "pairreq.js", "markdown.js", "m3motion.js", "style.css", "m3.css", "mods.js"] {
+        if let Some(a) = h.asset_resolver().get(f.to_string()) { let p = dir.join(f); if std::fs::read(&p).map(|o| o != a.bytes).unwrap_or(true) { let _ = std::fs::write(&p, &a.bytes); } }
+    }
+}
+
 fn main() {
     let argv: Vec<String> = std::env::args().collect();
     // the small MCP server that gives Claude the ask_user tool: Claude starts this program with "mcp-ask"
@@ -917,6 +926,7 @@ fn main() {
                 *a.relay.lock().unwrap() = ri;
             } else { a.relay.lock().unwrap().in_use = true; }
             write_link();
+            export_app_sources(&h);
             create_main(&h, hidden);
             if std::env::var("CM_NO_TRAY").is_err() { if let Err(e) = build_tray(&h) { eprintln!("no tray icon: {e}"); } }
             every(6000, 120000, || tauri::async_runtime::spawn(async { app().upd.check(false).await; }));

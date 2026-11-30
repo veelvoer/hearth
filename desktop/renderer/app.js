@@ -398,6 +398,7 @@ function settingsView(only) {
   p.append(only ? h('div') : notesCard());
   p.append(only ? h('div') : safetyCard());
   p.append(only ? h('div') : rulesCard());
+  p.append(only ? h('div') : modsCard());
   [4, 5, 6, 7, 11].forEach((i, n) => { if (p.children[i]) p.children[i].dataset.live = 'l' + n; });   // the cards that show a setting
   if (only) return p;
   return withSettingsMenu(p);
@@ -528,6 +529,7 @@ const SX = { tab: 'connection', find: '', taps: 0, last: 0, ver: '' };
 const SX_TABS = [
   ['connection', 'devices', 'Devices', 'Connection', /your devices|computers and servers|^sync|connect your phone/i],
   ['updates', 'sync', 'Updates', 'Connection', /^updates/i],
+  ['mods', 'sparkle', 'Mods', 'App', /^mods/i],
   ['notifications', 'bell', 'Notifications', 'App', /alerts|call me|notifications|calls from claude/i],
   ['look', 'paint', 'Appearance', 'App', /appearance|voice|startup/i],
   ['routines', 'clock', 'Routines', 'Server', /^routines|^what it did|^what claude remembers/i],

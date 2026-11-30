@@ -887,3 +887,8 @@ details.rcard.fold > summary::after { transition: transform .25s cubic-bezier(.2
 @keyframes pop { from { transform: scale(.6); } to { transform: scale(1); } }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 @media (prefers-reduced-motion: reduce) { .pstep.now .pmark { animation-duration: 2.4s; } .plancard, .pstep.done .pmark { animation: none; } }
+
+/* Mods: the mod maker's little conversation */
+.modmsg { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 92%; }
+.modmsg.you { background: var(--active); align-self: flex-end; }
+.modlog { display: flex; flex-direction: column; }

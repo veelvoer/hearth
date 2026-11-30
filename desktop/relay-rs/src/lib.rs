@@ -2,6 +2,7 @@
 pub mod agent;
 pub mod apikeys;
 pub mod boot;
+pub mod mods;
 pub mod chathub;
 pub mod core;
 pub mod filehub;

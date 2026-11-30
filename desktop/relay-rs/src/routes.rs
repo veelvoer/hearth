@@ -114,7 +114,10 @@ impl Relay {
     fn worth_listing(&self, f: &crate::core::FileInfo) -> bool { crate::chathub::describe_chat(f, self.move_root.as_deref().or(self.root.as_deref()), true).is_some() }
 
     /// The list of chats.
-    fn sessions_list(self: &Arc<Self>) -> Value {
+    fn sessions_list(self: &Arc<Self>) -> Value { self.sessions_list_of(false) }
+    /// The mod-making AI's chats: kept out of the normal list, shown in Settings → Mods.
+    pub fn mod_chats(self: &Arc<Self>) -> Value { self.sessions_list_of(true) }
+    fn sessions_list_of(self: &Arc<Self>, mods: bool) -> Value {
         let dn = crate::core::denied_count();
         { let mut sd = self.seen_denied.lock().unwrap(); if dn > *sd { *sd = dn; drop(sd); self.owner_fix.lock().unwrap().1 = 0.0; self.fix_ownership("a chat could not be read"); } }
         let run = self.running_ids(); let far = self.hub_sync.as_ref().map(|h| h.remote_running()).unwrap_or_default();
@@ -138,6 +141,7 @@ impl Relay {
             .map(|(id, v)| { let t = clip(&v.s("text").split_whitespace().collect::<Vec<_>>().join(" "), 70); json!({"id": id, "title": if t.is_empty() { "Interrupted chat".into() } else { t }, "cwd": v.s("cwd"), "mtime": v.n("at").floor() as i64, "live": false, "busy": false, "running": false, "kind": "code", "interrupted": true}) }).collect();
         let by_routine: std::collections::HashSet<String> = self.read_runs().iter().map(|x| x.s("session")).filter(|s| !s.is_empty()).collect();
         let mut all: Vec<Value> = own.into_iter().chain(away).chain(lost).filter(|x| !gone.contains(&x.s("id")) && !by_routine.contains(&x.s("id"))).collect();
+        all.retain(|x| (x.s("kind") == "mod") == mods);
         all.sort_by(|a, b| b.n("mtime").partial_cmp(&a.n("mtime")).unwrap_or(std::cmp::Ordering::Equal));
         Value::Array(all)
     }
@@ -265,6 +269,9 @@ impl Relay {
                 if hex("accent").is_null() || hex("bg").is_null() || hex("text").is_null() { return j(200, json!({"theme": null})); }
                 return j(200, json!({"theme": {"name": o.s("name"), "light": o.t("light"), "bg": hex("bg"), "surface": hex("surface"), "text": hex("text"), "muted": hex("muted"), "accent": hex("accent"), "ink": hex("ink"), "error": hex("bad")}}));
             }
+            ("mods", "") if n == 1 => { let full = q.qs("full") == "1"; let me = self.clone(); let off = self.mods_off(); return j(200, tokio::task::spawn_blocking(move || crate::mods::list(&me.dir, &off, full)).await.unwrap_or_default()); }
+            ("mods", "chats") if n == 2 => { let me = self.clone(); return j(200, tokio::task::spawn_blocking(move || me.mod_chats()).await.unwrap_or_default()); }
+            ("mods", id) if n == 2 => { return match crate::mods::read_text(&self.dir, id) { Some(t) => j(200, json!({"id": id, "text": t})), None => j(404, json!({"error": "no such mod"})) }; }
             ("status", _) => return j(200, json!({"away": self.away(), "build": self.build, "version": crate::VERSION, "canSelfUpdate": self.o.self_update, "listeners": self.clients(), "root": self.root, "allowBypass": self.o.allow_bypass, "moveRoot": self.move_root, "laptop": crate::agent::laptop_online(self), "queued": self.hub.lock().unwrap().work.len()})),
             ("voice", "status") => return self.proxy_voice(q).await,
             ("usage-report", _) => { let d = qn("days"); let days = if d == Some(0.0) { 0 } else { d.unwrap_or(30.0).clamp(1.0, 365.0) as i64 }; let extra = self.usage_report_extra(); let r = tokio::task::spawn_blocking(move || crate::core::report(days, &extra)).await.unwrap_or_default(); return j(200, merge(&r, &json!({"scope": if self.hub_sync.is_some() { "account" } else { "device" }}))); }

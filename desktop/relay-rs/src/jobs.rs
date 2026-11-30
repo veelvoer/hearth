@@ -106,7 +106,8 @@ impl Relay {
         let _ = std::fs::create_dir_all(&self.dir);
         let _ = std::fs::write(&settings_file, json!({"hooks": {"PermissionRequest": [{"matcher": "", "hooks": [{"type": "command", "command": hook_cmd, "timeout": wait_s}]}]}}).to_string());
         let mut args: Vec<String> = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", &mode, "--settings", &settings_file.to_string_lossy()].iter().map(|s| s.to_string()).collect();
-        let kind = if body.s("kind") == "talk" || (sid_param != "new" && self.get_prefs(sid_param).s("kind") == "talk") { "talk" } else { "code" };
+        let is_mod = body.s("kind") == "mod" || (sid_param != "new" && self.get_prefs(sid_param).s("kind") == "mod");
+        let kind = if is_mod { "code" } else if body.s("kind") == "talk" || (sid_param != "new" && self.get_prefs(sid_param).s("kind") == "talk") { "talk" } else { "code" };
         let model = body.s("model");
         if kind == "talk" { args.extend(["--model".into(), "haiku".into(), "--disallowedTools".into(), TALK_DENY.into()]); }
         else if ["opus", "sonnet", "haiku", "fable"].contains(&model.as_str()) { args.extend(["--model".into(), if model == "fable" { "claude-fable-5-1".into() } else { model.clone() }]); }
@@ -114,7 +115,7 @@ impl Relay {
         if kind != "talk" && ["low", "medium", "high", "xhigh", "max"].contains(&effort.as_str()) { args.extend(["--effort".into(), effort]); }
         let (cwd, key);
         if sid_param == "new" {
-            cwd = if kind == "talk" { std::path::Path::new(self.root.as_deref().or(self.move_root.as_deref()).map(String::from).unwrap_or_else(|| home().to_string_lossy().to_string()).as_str()).join("Talks").to_string_lossy().to_string() } else { body.s("cwd") };
+            cwd = if is_mod { let w = crate::mods::work_dir(&self.dir); let _ = std::fs::create_dir_all(&w); let _ = std::fs::create_dir_all(crate::mods::dir(&self.dir)); w.to_string_lossy().to_string() } else if kind == "talk" { std::path::Path::new(self.root.as_deref().or(self.move_root.as_deref()).map(String::from).unwrap_or_else(|| home().to_string_lossy().to_string()).as_str()).join("Talks").to_string_lossy().to_string() } else { body.s("cwd") };
             if kind == "talk" { let _ = std::fs::create_dir_all(&cwd); }
             if !is_dir(std::path::Path::new(&cwd)) { return Err((400, "that folder doesn't exist on this computer".into())); }
             if !self.ok_dir(&cwd) { return Err((403, if self.outside_ok() { "that folder doesn't exist on this server".into() } else { "new chats must be inside the projects folder (you can allow other folders in Settings)".into() })); }
@@ -141,6 +142,7 @@ impl Relay {
             if self.o.public_mode && kind != "talk" { format!(" {HUB_PROMPT}") } else { String::new() }, if bugs_on { format!(" {BUGS_PROMPT}") } else { String::new() },
             if kind == "talk" { format!(" {TALK_PROMPT}") } else { String::new() }, if body.t("brief") { format!(" {BRIEF}") } else { String::new() });
         if kind != "talk" { sys.push(' '); sys.push_str(CONTEXT_PROMPT); }
+        if is_mod { sys.push(' '); sys.push_str(crate::mods::MOD_PROMPT); args.extend(["--add-dir".into(), crate::mods::dir(&self.dir).to_string_lossy().to_string()]); }   // the AI writes the mod files there
         // a plan with every prompt that asks for work (switchable); "/plan" in front of a prompt asks for one anyway
         let raw_text = body.s("text");
         let plan_cmd = { let t = raw_text.trim_start(); t == "/plan" || t.starts_with("/plan ") || t.starts_with("/plan\n") };
@@ -184,7 +186,7 @@ impl Relay {
         cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
         let mut child = match cmd.spawn() { Ok(c) => c, Err(e) => return Err((500, format!("Could not start Claude: {e}"))) };
         let job = Arc::new(Job { key: key.clone(), cwd: cwd.clone(), started: now_ms(), root_launch, bugs: bugs_on, resume_body: json!({"mode": body.g("mode"), "model": body.g("model"), "fresh": body.t("fresh")}), pid: Mutex::new(child.id()), st: Mutex::new(JobState {
-            sid: if sid_param == "new" { String::new() } else { sid_param.into() }, want_kind: if kind == "talk" && sid_param == "new" { "talk".into() } else { String::new() },
+            sid: if sid_param == "new" { String::new() } else { sid_param.into() }, want_kind: if is_mod && sid_param == "new" { "mod".into() } else if kind == "talk" && sid_param == "new" { "talk".into() } else { String::new() },
             want_root: as_root, want_auto: as_root && bmode == "bypassPermissions" && self.bypass_ok(),
             want_run: if sid_param == "new" { let mut w = serde_json::Map::new(); for k in ["mode", "model", "effort"] { if let Some(Value::String(v)) = body.get(k) { if !v.is_empty() { w.insert(k.into(), json!(v)); } } } Value::Object(w) } else { Value::Null }, ..Default::default() }) });
         self.jobs.lock().unwrap().insert(key.clone(), job.clone());

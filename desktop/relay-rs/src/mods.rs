@@ -1,0 +1,87 @@
+//! Mods: small add-ons for the desktop app, each one a single `.hearthmod` text file that people can share.
+//!
+//! ```text
+//! ---
+//! id: compact-chat
+//! name: Compact chat
+//! description: Smaller messages
+//! version: 1
+//! author: someone
+//! ---
+//! === css ===
+//! .col { font-size: 14px; }
+//! === js ===
+//! console.log('hello from a mod');
+//! ```
+//! The AI in Settings writes these files; the app loads the enabled ones (CSS live, JS after a reload).
+use crate::util::*;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+pub const MAX_MOD: usize = 300_000;
+
+pub struct Mod { pub id: String, pub name: String, pub description: String, pub version: String, pub author: String, pub css: String, pub js: String }
+
+fn ok_id(id: &str) -> bool { !id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && !id.starts_with('-') }
+
+/// Reads one mod file's text. Err = what is wrong, in plain words.
+pub fn parse(text: &str) -> Result<Mod, String> {
+    if text.len() > MAX_MOD { return Err("This mod file is too big (300 KB at most).".into()); }
+    let t = text.replace("\r\n", "\n"); let t = t.trim_start_matches('\u{feff}');
+    let Some(rest) = t.strip_prefix("---\n") else { return Err("A mod file starts with a --- header (id, name, description…).".into()) };
+    let Some(end) = rest.find("\n---") else { return Err("The header of the mod file is not closed with ---.".into()) };
+    let (head, body) = (&rest[..end], rest[end + 4..].trim_start_matches('\n'));
+    let mut m = Mod { id: String::new(), name: String::new(), description: String::new(), version: "1".into(), author: String::new(), css: String::new(), js: String::new() };
+    for l in head.lines() { if let Some((k, v)) = l.split_once(':') { let v = v.trim().to_string(); match k.trim() { "id" => m.id = v, "name" => m.name = v, "description" => m.description = v, "version" => m.version = v, "author" => m.author = v, _ => {} } } }
+    if !ok_id(&m.id) { return Err("The id must be 1 to 40 characters: small letters, digits and dashes (like compact-chat).".into()); }
+    if m.name.trim().is_empty() { return Err("The mod needs a name.".into()); }
+    // sections: "=== css ===" and "=== js ==="
+    let mut cur = ""; let (mut css, mut js) = (String::new(), String::new());
+    for l in body.lines() {
+        match l.trim() { "=== css ===" => { cur = "css"; continue } "=== js ===" => { cur = "js"; continue } _ => {} }
+        match cur { "css" => { css.push_str(l); css.push('\n') } "js" => { js.push_str(l); js.push('\n') } _ => {} }
+    }
+    m.css = css.trim().to_string(); m.js = js.trim().to_string();
+    if m.css.is_empty() && m.js.is_empty() { return Err("The mod has no code: add a === css === or a === js === section.".into()); }
+    Ok(m)
+}
+
+pub fn dir(base: &Path) -> PathBuf { base.join("mods") }
+/// The folder the AI works in (it writes the mod files into ../mods from there).
+pub fn work_dir(base: &Path) -> PathBuf { base.join("mods-work") }
+
+fn view(m: &Mod, on: bool, full: bool) -> Value {
+    let mut v = json!({"id": m.id, "name": m.name, "description": m.description, "version": m.version, "author": m.author, "enabled": on, "hasJs": !m.js.is_empty(), "hasCss": !m.css.is_empty(), "size": m.css.len() + m.js.len()});
+    if full { set(&mut v, "css", json!(m.css)); set(&mut v, "js", json!(m.js)); }
+    v
+}
+
+pub fn list(base: &Path, off: &[String], full: bool) -> Value {
+    let mut out = vec![]; let mut problems = vec![];
+    if let Ok(rd) = std::fs::read_dir(dir(base)) {
+        let mut files: Vec<_> = rd.flatten().filter(|e| e.path().extension().map(|x| x == "hearthmod").unwrap_or(false)).collect();
+        files.sort_by_key(|e| e.file_name());
+        for e in files {
+            let name = e.file_name().to_string_lossy().to_string();
+            match std::fs::read_to_string(e.path()).map_err(|e| e.to_string()).and_then(|t| parse(&t)) {
+                Ok(m) => { let on = !off.contains(&m.id); out.push(view(&m, on, full)); }
+                Err(why) => problems.push(json!({"file": name, "error": why})),
+            }
+        }
+    }
+    json!({"mods": out, "problems": problems})
+}
+
+pub fn read_text(base: &Path, id: &str) -> Option<String> { if !ok_id(id) { return None; } std::fs::read_to_string(dir(base).join(format!("{id}.hearthmod"))).ok() }
+
+/// Saves an imported mod file. Err = why not.
+pub fn import(base: &Path, text: &str) -> Result<Mod, String> {
+    let m = parse(text)?;
+    let d = dir(base); std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    write_atomic_private(&d.join(format!("{}.hearthmod", m.id)), text.replace("\r\n", "\n").as_bytes()).map_err(|e| e.to_string())?;
+    Ok(m)
+}
+
+pub fn remove(base: &Path, id: &str) -> bool { ok_id(id) && std::fs::remove_file(dir(base).join(format!("{id}.hearthmod"))).is_ok() }
+
+pub const MOD_PROMPT: &str = "You are the Hearth mod maker. Hearth is a desktop app (an HTML page: renderer files like app.js, chat.js, dashboard.js, style.css, m3.css) that runs next to a server. You change the app by writing MODS: each mod is ONE text file in the folder ../mods (relative to your working folder) named <id>.hearthmod, which the app loads by itself within seconds. Never edit the app's own files.\n\nFormat of a mod file:\n---\nid: compact-chat\nname: Compact chat\ndescription: one plain sentence\nversion: 1\nauthor: the user's name or empty\n---\n=== css ===\n(CSS, optional)\n=== js ===\n(JavaScript, optional)\n\nRules: the id is small letters, digits and dashes. CSS is applied live, JavaScript runs once when the page loads (after a mod's JS changes the app reloads its page). A mod's JS runs inside the page with its globals: h(tag, attrs, ...children) builds elements, toast(text), cm (the bridge to the app: cm.relay(machineId, METHOD, path, body), cm.machines()), icon(name), S (state), SS (chat state), tab, render(), setTab(name). Use the app's CSS variables (--bg, --card, --ink, --muted, --clay, --line) so a mod follows the theme and works in dark and light. Wrap JavaScript in an IIFE with try/catch and never break the page; do not use eval or load code from the internet. Keep a mod small, readable and focused on what the user asked: one idea per mod, a short description, and a version you raise when you change it. To understand the page first, read the app's own page files in ./app (index.html, app.js, chat.js, dashboard.js, style.css, m3.css…; read only, they change with every update). Tell the user in plain words what the mod does and that they can switch it off, export it (to share) or delete it in Settings, Mods. If a mod already exists in ../mods and the user wants a change, edit that file and raise its version.";
