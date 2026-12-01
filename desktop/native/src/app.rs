@@ -146,16 +146,26 @@ impl App {
     fn dock(&mut self, ctx: &egui::Context) {
         let t = self.t;
         let (online, asks) = { let st = self.st.lock().unwrap(); (st.online, st.asks.len()) };
-        egui::Area::new(Id::new("dock")).order(egui::Order::Foreground).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -18.0)).show(ctx, |ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+        // on Chats the dock sits at the foot of the chat list; elsewhere it is centered. It glides between the two.
+        let sr = ctx.screen_rect(); let lw = 340.0f32.min(sr.width() * 0.4);
+        let side = self.tab == Tab::Chats && lw >= 236.0;
+        let target = if side { sr.left() + (12.0 + lw) / 2.0 } else { sr.center().x };
+        let (dx, _) = ui::spring(ctx, Id::new("dock_x"), target, 0.8, 300.0, t.motion);
+        let pa = if t.motion { ctx.animate_bool_with_time_and_easing(Id::new("dock_pill"), !side, 0.25, egui::emath::easing::cubic_out) } else if side { 0.0 } else { 1.0 };
+        egui::Area::new(Id::new("dock")).order(egui::Order::Foreground).pivot(Align2::CENTER_BOTTOM).fixed_pos(pos2(dx, sr.bottom() - 18.0)).show(ctx, |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0 * pa, 0.0);
             ui.horizontal_centered(|ui| {
                 // the status of the server
                 let label = if online { "Server online" } else { "Server unreachable" };
                 let g = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(13.0), t.on_variant);
-                let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 44.0, 40.0), Sense::hover());
-                ui.painter().rect_filled(r, Rounding::same(20.0), t.high);
-                ui.painter().circle_filled(pos2(r.left() + 18.0, r.center().y), 4.0, if online { t.ok } else { t.error });
-                ui.painter().galley(pos2(r.left() + 32.0, r.center().y - g.size().y / 2.0), g, t.on_variant);
+                if pa > 0.01 {
+                    let full_w = g.size().x + 44.0;
+                    let (r, _) = ui.allocate_exact_size(vec2(full_w * pa, 40.0), Sense::hover());
+                    let pt = ui.painter().with_clip_rect(r);
+                    pt.rect_filled(egui::Rect::from_min_size(r.min, vec2(full_w, 40.0)), Rounding::same(20.0), t.high.gamma_multiply(pa));
+                    pt.circle_filled(pos2(r.left() + 18.0, r.center().y), 4.0, (if online { t.ok } else { t.error }).gamma_multiply(pa));
+                    pt.galley(pos2(r.left() + 32.0, r.center().y - g.size().y / 2.0), g, t.on_variant.gamma_multiply(pa));
+                }
                 // the places
                 let (rect, _) = ui.allocate_exact_size(vec2(4.0 * 60.0 + 12.0, 64.0), Sense::hover());
                 ui.painter().rect_filled(rect, Rounding::same(32.0), t.high);
