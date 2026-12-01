@@ -440,10 +440,41 @@ async function main() {
     return undefined;
   }
   if (cmd === 'logs') { banner(); await run('Last lines of the log', 'sh', ['-c', meta.mode === 'docker' ? `cd '${INSTALL_DIR}' && docker compose logs --tail 60` : `journalctl -u ${INSTANCE} -n 60 --no-pager`], { sudo: true }); return undefined; }
-  if (cmd === 'update') {   // gets the newest installer and runs it, which keeps the address, the code and your projects as they are
-    banner(); say('Updating to the newest version…'); gap();
-    const r = require('child_process').spawnSync('sh', ['-c', 'curl -fsSL https://raw.githubusercontent.com/veelvoer/hearth/main/install.sh | bash'], { stdio: 'inherit' });   // the installer may ask a question, so it gets the keyboard
-    if (r.status !== 0) { bad('The update did not finish. Try again, or run:  curl -fsSL https://raw.githubusercontent.com/veelvoer/hearth/main/install.sh | bash'); process.exit(1); }
+  if (cmd === 'update') {   // the newest release, put in place and restarted: nothing is asked and nothing is set up again
+    banner(); say('Looking for the newest version…');
+    const parse = (v) => String(v).replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
+    const newer = (a, b) => { const x = parse(a), y = parse(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+    const getJson = (url) => new Promise((resolve, reject) => { require('https').get(url, { headers: { 'User-Agent': 'Hearth-updater', Accept: 'application/vnd.github+json' }, timeout: 20000 }, (rs) => { let d = ''; rs.on('data', (c) => { d += c; }); rs.on('end', () => { if (rs.statusCode !== 200) return reject(new Error('GitHub said ' + rs.statusCode)); try { resolve(JSON.parse(d)); } catch { reject(new Error('GitHub gave an answer I could not read')); } }); }).on('error', reject).on('timeout', function () { this.destroy(new Error('GitHub did not answer')); }); });
+    let tag; try { tag = (await getJson('https://api.github.com/repos/veelvoer/hearth/releases/latest')).tag_name; } catch (e) { bad('Could not look for a new version: ' + e.message); process.exit(1); }
+    if (!/^v\d+\.\d+\.\d+$/.test(tag || '')) { bad('The newest release has a strange name (' + tag + ').'); process.exit(1); }
+    const to = tag.slice(1);
+    const relayDir = path.join(INSTALL_DIR, 'relay');
+    const have = (() => { try { return require(path.join(relayDir, 'version.js')); } catch { return meta.version || '0.0.0'; } })();
+    const frontNow = (() => { try { const r = spawnSync(path.join(relayDir, 'hearth-relay'), ['--version'], { encoding: 'utf8', timeout: 5000 }); return r.status === 0 ? String(r.stdout).trim() : ''; } catch { return ''; } })();
+    if (!flag('force') && !newer(to, have) && (meta.mode === 'docker' || !frontNow || !newer(to, frontNow))) { ok('You already have the newest version (' + have + ').'); return undefined; }
+    ok('Hearth ' + have + ' → ' + to); gap();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hearth-update-'));
+    try {
+      await must('Download Hearth ' + to, 'sh', ['-c', `curl -fsSL 'https://github.com/veelvoer/hearth/archive/refs/tags/${tag}.tar.gz' | tar -xz -C '${tmp}' --strip-components=1`]);
+      const srcRelay = path.join(tmp, 'desktop', 'relay'), srcServer = path.join(tmp, 'server', 'hearth-server.js');
+      const files = fs.readdirSync(srcRelay).filter((f) => f.endsWith('.js') && f !== 'embedded.js');
+      if (!files.includes('standalone.js') || !fs.existsSync(srcServer)) throw new Error('the download of ' + tag + ' is not a Hearth release');
+      const user = meta.user || 'hearth';
+      await must('Replace the program files', 'sh', ['-c', `mkdir -p '${relayDir}' '${INSTALL_DIR}/installer' && cp ${files.map((f) => `'${srcRelay}/${f}'`).join(' ')} '${relayDir}/' && cp '${srcServer}' '${INSTALL_DIR}/installer/' && chmod -R a+rX '${INSTALL_DIR}' && chown -R ${user} '${relayDir}' '${INSTALL_DIR}/installer' 2>/dev/null || true`], { sudo: !PREFIX });
+      meta.version = to;
+      if (PREFIX) { await sudoWrite(path.join(INSTALL_DIR, 'install.json'), JSON.stringify(meta, null, 2)); ok('Hearth ' + to + ' is in place (test folder: nothing restarted).'); return undefined; }
+      if (meta.mode === 'docker') { await sudoWrite(path.join(INSTALL_DIR, 'install.json'), JSON.stringify(meta, null, 2)); await must('Rebuild and restart Hearth', 'docker', ['compose', 'up', '-d', '--build'], { sudo: true, cwd: INSTALL_DIR }); }
+      else {
+        const r = await require(path.join(relayDir, 'front.js')).install(tag, relayDir);   // the fast Rust part: checked against the release's checksum
+        if (r === 'installed') ok('Updated the fast part of Hearth'); else warn('The fast part of Hearth was not updated (' + r + '). Hearth still works without it; try again later.');
+        await sudoWrite(path.join(INSTALL_DIR, 'install.json'), JSON.stringify(meta, null, 2));
+        await must('Restart Hearth', 'systemctl', ['restart', INSTANCE], { sudo: true });
+      }
+      for (let i = 0; i < 20 && !(await tcpUp()); i++) await sleep(1000);
+      const up = await tcpUp(); (up ? ok : bad)(up ? 'Hearth ' + to + ' is running at ' + meta.url : 'Hearth did not answer yet. Look at the logs with: ' + binOf(INSTANCE) + ' logs');
+      if (!up) process.exit(1);
+    } catch (e) { bad('The update did not finish: ' + e.message); say('Nothing was set up again. Try  ' + binOf(INSTANCE) + ' update  once more.'); process.exit(1); }
+    finally { fs.rmSync(tmp, { recursive: true, force: true }); }
     return undefined;
   }
   if (cmd === 'uninstall') {
