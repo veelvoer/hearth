@@ -4,8 +4,10 @@ mod api;
 mod app;
 mod chats;
 mod pages;
+mod home;
 mod settings;
 mod settings2;
+mod settings3;
 mod md;
 mod svg;
 mod theme;
@@ -44,7 +46,7 @@ fn main() -> eframe::Result {
     let base = format!("http://127.0.0.1:{port}");
     let r = eframe::run_native("Hearth", opts, Box::new(move |cc| {
         let st: api::Shared = Default::default();
-        let api = Arc::new(api::Api { base, token, st, ctx: cc.egui_ctx.clone(), focus: AtomicBool::new(true), watch: Mutex::new(String::new()), tab: std::sync::atomic::AtomicU8::new(0), dir: dir.clone() });
+        let api = Arc::new(api::Api { base, token, st, ctx: cc.egui_ctx.clone(), focus: AtomicBool::new(true), watch: Mutex::new(String::new()), tab: std::sync::atomic::AtomicU8::new(0), dir: dir.clone(), range: std::sync::atomic::AtomicU32::new(30) });
         api.start_pollers();
         Ok(Box::new(app::App::new(cc, api, dir)))
     }));

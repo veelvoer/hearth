@@ -12,7 +12,7 @@ pub fn b(v: &Value, k: &str) -> bool { v.get(k).and_then(|x| x.as_bool()).unwrap
 pub fn arr(v: &Value) -> Vec<Value> { v.as_array().cloned().unwrap_or_default() }
 
 #[derive(Clone, Default)]
-pub struct Sess { pub id: String, pub title: String, pub cwd: String, pub mtime: f64, pub busy: bool, pub talk: bool, pub pinned: bool, pub model: String, pub tokens: f64, pub cost: f64, pub machine: String }
+pub struct Sess { pub id: String, pub title: String, pub cwd: String, pub mtime: f64, pub busy: bool, pub talk: bool, pub live: bool, pub pinned: bool, pub model: String, pub tokens: f64, pub cost: f64, pub machine: String }
 #[derive(Clone, Default)]
 pub struct Msg { pub role: String, pub text: String, pub name: String, pub detail: String, pub result: String, pub error: bool, pub ts: f64 }
 #[derive(Clone, Default)]
@@ -47,7 +47,7 @@ pub struct Store {
 }
 pub type Shared = Arc<Mutex<Store>>;
 
-pub struct Api { pub base: String, pub token: String, pub st: Shared, pub ctx: eframe::egui::Context, pub focus: AtomicBool, pub watch: Mutex<String>, pub tab: std::sync::atomic::AtomicU8, pub dir: std::path::PathBuf }
+pub struct Api { pub base: String, pub token: String, pub st: Shared, pub ctx: eframe::egui::Context, pub focus: AtomicBool, pub watch: Mutex<String>, pub tab: std::sync::atomic::AtomicU8, pub dir: std::path::PathBuf, pub range: std::sync::atomic::AtomicU32 }
 
 impl Api {
     fn agent(secs: u64) -> ureq::Agent { ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(4)).timeout(Duration::from_secs(secs)).build() }
@@ -99,7 +99,7 @@ impl Api {
                 let tags = self.call("GET", "/chat-tags", None).ok().map(|t| t.get("tags").cloned().unwrap_or(json!({}))).unwrap_or(json!({}));
                 let mut l: Vec<Sess> = arr(&v).iter().filter(|x| !s(x, "id").is_empty()).map(|x| {
                     let id = s(x, "id"); let t = tags.get(&id).cloned().unwrap_or(json!({}));
-                    Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", pinned: b(&t, "pin"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: s(x, "machine"), id }
+                    Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: s(x, "machine"), id }
                 }).collect();
                 l.sort_by(|a, c| c.pinned.cmp(&a.pinned).then(c.busy.cmp(&a.busy)).then(c.mtime.partial_cmp(&a.mtime).unwrap_or(std::cmp::Ordering::Equal)));
                 self.set(|st| { st.sessions = l; st.loaded = true; st.online = true; st.err.clear(); });
@@ -144,7 +144,15 @@ impl Api {
     }
     /// Any page's data, kept as it came: the screens read what they need from it.
     pub fn fetch(&self, key: &str, path: &str) { if let Ok(v) = self.call("GET", path, None) { let k = key.to_string(); self.set(move |st| { st.data.insert(k, v); }); } }
-    pub fn load_home(&self) { self.fetch("stats", "/stats?days=30"); self.fetch("recap", "/recap?days=7"); self.fetch("weekplan", &format!("/weekplan?tz={}", -chrono::Local::now().offset().local_minus_utc() / 60)); self.fetch("report", "/usage-report?days=30"); }
+    pub fn load_home(&self) {
+        let hr = self.range.load(Ordering::Relaxed); let days = if hr == 0 { 3650 } else { hr };
+        self.fetch("stats", &format!("/stats?days={days}"));
+        if hr > 0 { self.fetch("stats2", &format!("/stats?days={}", hr * 2)); }
+        self.fetch("recap", "/recap?days=7"); self.fetch("usage", "/usage");
+        self.hfetch("weekplan", &format!("/weekplan?tz={}", -chrono::Local::now().offset().local_minus_utc() / 60), false);
+        self.hfetch("report", &format!("/usage-report?days={days}"), false);
+        if let Ok(t) = std::fs::read_to_string(self.dir.join("state.json")) { if let Ok(j) = serde_json::from_str::<Value>(&t) { self.put("history", j.get("history").cloned().unwrap_or(Value::Null)); } }
+    }
     pub fn load_settings_data(&self) { self.fetch("sync", "/sync/status"); self.fetch("status", "/status"); self.fetch("computers", "/computers"); self.fetch("opts", "/admin/options"); self.load_safety(); }
     pub fn load_safety(&self) { if let Ok(v) = self.call("GET", "/admin/safety", None) { self.set(|st| st.safety = v); } }
 
@@ -190,6 +198,43 @@ impl Api {
             #[cfg(not(target_os = "linux"))]
             { let _ = &ver; me.toast("Open the release page to update."); }
         });
+    }
+    fn modai(&self, f: impl FnOnce(&mut Value)) { self.set(|st| { let e = st.data.entry("modai".into()).or_insert_with(|| json!({"sid": "", "log": [], "busy": false, "status": ""})); f(e); }); }
+    pub fn mod_reset(&self) { self.modai(|m| { *m = json!({"sid": "", "log": [], "busy": false, "status": ""}); }); }
+    /// The mod maker: a chat that writes mod files for you (its chats stay out of the chat list).
+    pub fn mod_send(self: &Arc<Self>, text: String) {
+        let me = self.clone();
+        let sid = me.st.lock().unwrap().data.get("modai").map(|m| s(m, "sid")).unwrap_or_default();
+        me.modai(|m| { m["log"].as_array_mut().map(|l| l.push(json!({"role": "user", "text": text.clone()}))); m["busy"] = json!(true); m["status"] = json!("Working…"); });
+        std::thread::spawn(move || {
+            let mut body = json!({"text": text, "mode": "acceptEdits"}); if sid.is_empty() { body["kind"] = json!("mod"); }
+            let url = format!("{}/sessions/{}/send", me.base, if sid.is_empty() { "new" } else { &sid });
+            let mut reply = String::new();
+            match Self::agent(60 * 30).post(&url).set("Authorization", &format!("Bearer {}", me.token)).send_json(body) {
+                Ok(r) => for line in BufReader::new(r.into_reader()).lines() {
+                    let Ok(line) = line else { break }; let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
+                    match s(&ev, "t").as_str() {
+                        "session" => { let id = s(&ev, "id"); me.modai(|m| m["sid"] = json!(id)); }
+                        "delta" => { reply.push_str(&s(&ev, "text")); me.modai(|m| m["status"] = json!("Writing…")); }
+                        "tool" => { let w = if regex_like(&s(&ev, "name")) { "Writing the mod…" } else { "Looking at the app…" }; me.modai(|m| m["status"] = json!(w)); }
+                        "done" => if b(&ev, "error") && !s(&ev, "text").is_empty() { reply = s(&ev, "text"); },
+                        "fail" => { reply = if s(&ev, "text").is_empty() { "It did not go through.".into() } else { s(&ev, "text") }; break; }
+                        "end" => break, _ => {}
+                    }
+                },
+                Err(e) => reply = format!("{e}"),
+            }
+            let r = reply.trim().to_string();
+            me.modai(|m| { if !r.is_empty() { m["log"].as_array_mut().map(|l| l.push(json!({"role": "assistant", "text": r.clone()}))); } m["busy"] = json!(false); m["status"] = json!(""); });
+            me.load_mods();
+        });
+    }
+    /// The mods of this computer, with what each asks of the native app (read from the file itself, so an older relay works too).
+    pub fn load_mods(&self) {
+        let mut v = match self.call("GET", "/mods?full=1", None) { Ok(v) => v, Err(e) => { self.put("mods", json!({"_error": e})); return; } };
+        if let Some(list) = v.get_mut("mods").and_then(|l| l.as_array_mut()) { for m in list { let id = s(m, "id");
+            if let Ok(t) = self.call("GET", &format!("/mods/{id}"), None) { let nat = parse_native(&s(&t, "text")); m["hasNative"] = json!(!nat.is_null()); m["native"] = nat; } } }
+        self.put("mods", v);
     }
     pub fn stop(self: &Arc<Self>, id: String) { let me = self.clone(); std::thread::spawn(move || { let _ = me.call("POST", "/stop", Some(json!({"session": id}))); me.load_sessions(); }); }
     pub fn pin(self: &Arc<Self>, id: String, on: bool) { let me = self.clone(); std::thread::spawn(move || { let _ = me.call("POST", "/chat-tags", Some(json!({"id": id, "pin": on}))); me.load_sessions(); }); }
@@ -260,4 +305,24 @@ impl Api {
             }
         });
     }
+}
+
+fn regex_like(name: &str) -> bool { name.contains("Write") || name.contains("Edit") }
+
+/// The `=== native ===` lines of a mod file: accent, background, text-scale, chat-width, animations, simple-view.
+pub fn parse_native(text: &str) -> Value {
+    let mut out = serde_json::Map::new(); let mut on = false;
+    for l in text.replace("\r\n", "\n").lines() {
+        let t = l.trim(); if t.starts_with("=== ") && t.ends_with(" ===") { on = t == "=== native ==="; continue; }
+        if !on { continue; }
+        let Some((k, v)) = l.split_once(':') else { continue }; let (k, v) = (k.trim(), v.trim());
+        match k {
+            "accent" | "background" if v.len() == 7 && v.starts_with('#') && v[1..].chars().all(|c| c.is_ascii_hexdigit()) => { out.insert(k.into(), json!(v)); }
+            "text-scale" => if let Ok(x) = v.parse::<f64>() { out.insert(k.into(), json!(x.clamp(0.8, 1.4))); },
+            "chat-width" => if let Ok(x) = v.parse::<f64>() { out.insert(k.into(), json!(x.clamp(500.0, 1600.0))); },
+            "animations" | "simple-view" => if v == "on" || v == "off" { out.insert(k.into(), json!(v == "on")); },
+            _ => {}
+        }
+    }
+    if out.is_empty() { Value::Null } else { Value::Object(out) }
 }

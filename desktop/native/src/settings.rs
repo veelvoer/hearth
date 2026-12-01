@@ -8,10 +8,39 @@ use eframe::egui::{self, pos2, vec2, Align, Color32, Id, Layout, Margin, RichTex
 use serde_json::{json, Value};
 
 const INSET: f32 = 104.0;
+/// id, title, what it shows
+pub const FUN_FEATURES: [(&str, &str, &str); 16] = [
+    ("water", "Water used", "A rough guess of the water that cooling the data centres took for what Claude wrote."),
+    ("energy", "Energy used", "The electricity behind your replies, shown as phone charges."),
+    ("coffee", "Coffee money", "What your Claude work would have cost at API prices, counted in cups of coffee."),
+    ("words", "Words written", "How much Claude wrote for you, in words and book pages."),
+    ("streak", "Streak", "How many days in a row you used Claude Code."),
+    ("favorite", "Favourite model", "The model that did most of your work."),
+    ("busiest", "Busiest day", "The day you used Claude the most."),
+    ("weekend", "Weekend share", "How much of your work happens on a Saturday or Sunday."),
+    ("longest", "Longest chat", "Your longest session in one go."),
+    ("cache", "Cache savings", "What caching saved you, at API prices."),
+    ("co2", "CO₂", "A rough guess of the CO₂ behind the electricity, shown as meters driven in a car."),
+    ("timesaved", "Time saved", "How long it would have taken to type what Claude wrote, at 40 words a minute."),
+    ("bulb", "Light bulb", "The energy used, as hours of a 10 watt LED bulb."),
+    ("bottles", "Water bottles", "The water estimate, as bottles of half a litre."),
+    ("pizza", "Pizza money", "What your Claude work would have cost at API prices, in pizzas of 15 dollars."),
+    ("perprompt", "Cost per prompt", "What one prompt of yours is worth on average, at API prices."),
+];
+pub const FUN_TOYS: [(&str, &str, &str); 6] = [
+    ("confetti", "Confetti", "A burst of confetti when Claude finishes."),
+    ("sounds", "Little sounds", "A tiny beep when you send and when Claude is done."),
+    ("pep", "Daily pep talk", "A kind line on Home, a new one every day."),
+    ("hello", "Hello, world", "Home greets you in another language each day."),
+    ("ember", "Ember", "A little flame on Home. Poke it."),
+    ("verbs", "Playful status words", "Words like Pondering… and Flibbertigibbeting… while Claude is working."),
+];
+pub fn fun_icon(id: &str) -> &'static str { match id { "co2" => "cloud", "timesaved" => "now", "bulb" => "bulb", "bottles" | "water" => "drop", "pizza" => "pizza", "perprompt" => "coin", "verbs" => "sparkle", "energy" => "bolt", "coffee" => "cup", "words" => "book", "streak" => "fire", "confetti" => "party", "sounds" => "volume", "pep" => "heart", "hello" => "globe", "ember" => "fire", _ => "tour" } }
 /// id, icon, label, group, words the search also looks at
-const NAV: [(&str, &str, &str, &str, &str); 9] = [
+const NAV: [(&str, &str, &str, &str, &str); 10] = [
     ("devices", "devices", "Devices", "Connection", "sync your devices computers servers phone pair projects chats"),
     ("updates", "sync", "Updates", "Connection", "update version github release"),
+    ("mods", "sparkle", "Mods", "App", "mods add-on look change theme code share export import mod maker ai"),
     ("notifications", "bell", "Notifications", "App", "alerts call me notify needs your ok question done test"),
     ("look", "paint", "Appearance", "App", "mode theme dark light accent color animations simple view startup login"),
     ("routines", "clock", "Routines", "Server", "routine schedule remember notes memory what it did"),
@@ -69,6 +98,7 @@ impl App {
         std::thread::spawn(move || match page.as_str() {
             "devices" => { a.hfetch("sync", "/sync/status", true); a.hfetch("hubstatus", "/status", false); a.hfetch("computers", "/computers", true); }
             "updates" => { a.hfetch("status", "/status", true); a.hfetch("hubstatus", "/status", false); }
+            "mods" => { a.load_mods(); }
             "routines" => { a.hfetch("routines", "/routines", false); a.hfetch("timeline", "/routines/timeline?tail=12", false); a.hfetch("notes", "/memory", false); }
             "server" => { a.hfetch("memory", "/admin/memory", false); a.hfetch("opts", "/admin/options", false); a.hfetch("safety2", "/admin/safety", false); a.hfetch("decisions", "/admin/decisions?tail=12", false); }
             "tools" => { a.hfetch("apikeys", "/admin/apikeys", false); a.hfetch("opts", "/admin/options", false); a.hfetch("mcp", "/mcp/catalog", false); }
@@ -112,7 +142,7 @@ impl App {
     fn settings_nav(&mut self, ui: &mut Ui) {
         let t = self.t;
         ui.set_max_height(ui.max_rect().height() - INSET);
-        ui::enter(ui, 0.0, ui::page_age(ui.ctx()), 0.0, |ui| ui.label(RichText::new("Settings").font(ui::medium(30.0)).color(t.on_surface)));
+        ui.label(RichText::new("Settings").font(ui::medium(30.0)).color(t.on_surface));
         ui.add_space(14.0);
         egui::Frame::none().fill(t.high).rounding(Rounding::same(26.0)).inner_margin(Margin::symmetric(18.0, 14.0)).show(ui, |ui| {
             ui.add(egui::TextEdit::singleline(&mut self.set_search).hint_text("Find a setting").frame(false).desired_width(f32::INFINITY));
@@ -150,7 +180,7 @@ impl App {
     fn draw_page(&mut self, ui: &mut Ui, id: &str) {
         match id {
             "devices" => self.p_devices(ui), "updates" => self.p_updates(ui), "notifications" => self.p_notifications(ui), "look" => self.p_look(ui),
-            "routines" => self.p_routines(ui), "server" => self.p_server(ui), "tools" => self.p_tools(ui), "help" => self.p_help(ui), "beta" => self.p_beta(ui), _ => self.p_about(ui),
+            "routines" => self.p_routines(ui), "mods" => self.p_mods(ui), "server" => self.p_server(ui), "tools" => self.p_tools(ui), "help" => self.p_help(ui), "beta" => self.p_beta(ui), _ => self.p_about(ui),
         }
     }
 
@@ -343,16 +373,17 @@ impl App {
     }
     fn p_beta(&mut self, ui: &mut Ui) {
         let t = self.t;
-        ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "tour", "Beta features", "Extra cards for the Home page. They arrive in Hearth Native step by step.");
-            let on = self.setting("betaOn"); let on = on.as_object().cloned().unwrap_or_default();
-            for (id, ti, d) in [("water", "Water used", "A rough guess of the water that cooling the data centres took."), ("energy", "Energy used", "The electricity behind your replies, shown as phone charges."), ("coffee", "Coffee money", "What your work would have cost at API prices, in cups of coffee."), ("words", "Words written", "How much Claude wrote for you."), ("streak", "Streak", "How many days in a row you used Claude Code.")] {
-                let cur = on.get(id).and_then(|x| x.as_bool()).unwrap_or(false);
-                if self.sw(ui, ti, d, cur) { let mut m = on.clone(); m.insert(id.into(), json!(!cur)); self.set_setting("betaOn", Value::Object(m)); }
-            }
-            ui.add_space(4.0);
-            if self.small_btn(ui, "Hide beta features") { self.set_setting("betaUnlocked", json!(false)); self.goto_setting("about"); }
-        });
+        let on = self.setting("betaOn"); let on = on.as_object().cloned().unwrap_or_default();
+        for (head, list) in [("Numbers", &FUN_FEATURES[..]), ("Just for fun", &FUN_TOYS[..])] {
+            ui.label(ui::label_m(&t, head, 12.5).color(t.on_variant)); ui.add_space(6.0);
+            ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
+                for (id, ti, d) in list { let cur = on.get(*id).and_then(|x| x.as_bool()).unwrap_or(false);
+                    ui::row2(ui, 62.0, |ui| { ui.horizontal(|ui| { let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover()); ui.painter().circle_filled(r.center(), 15.0, t.primary_container); svg::icon(ui.painter(), fun_icon(id), r.center(), 17.0, t.on_primary_container); ui.vertical(|ui| { ui.label(RichText::new(*ti).size(14.0).color(t.on_surface)); ui.label(ui::muted(&t, d, 12.0)); }); }); },
+                        |ui| { if ui::toggle(ui, &t, cur) { let mut m = on.clone(); m.insert(id.to_string(), json!(!cur)); self.set_setting("betaOn", Value::Object(m)); } }); ui.add_space(8.0); }
+            });
+            self.gap(ui);
+        }
+        if self.small_btn(ui, "Hide beta features") { self.set_setting("betaUnlocked", json!(false)); self.set_setting("betaOn", json!({})); self.goto_setting("about"); }
     }
 }
 

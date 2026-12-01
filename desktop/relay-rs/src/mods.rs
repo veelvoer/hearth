@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 pub const MAX_MOD: usize = 300_000;
 
-pub struct Mod { pub phone: Value, pub id: String, pub name: String, pub description: String, pub version: String, pub author: String, pub css: String, pub js: String }
+pub struct Mod { pub phone: Value, pub native: Value, pub id: String, pub name: String, pub description: String, pub version: String, pub author: String, pub css: String, pub js: String }
 
 fn ok_id(id: &str) -> bool { !id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && !id.starts_with('-') }
 
@@ -31,25 +31,32 @@ pub fn parse(text: &str) -> Result<Mod, String> {
     let Some(rest) = t.strip_prefix("---\n") else { return Err("A mod file starts with a --- header (id, name, description…).".into()) };
     let Some(end) = rest.find("\n---") else { return Err("The header of the mod file is not closed with ---.".into()) };
     let (head, body) = (&rest[..end], rest[end + 4..].trim_start_matches('\n'));
-    let mut m = Mod { phone: Value::Null, id: String::new(), name: String::new(), description: String::new(), version: "1".into(), author: String::new(), css: String::new(), js: String::new() };
+    let mut m = Mod { phone: Value::Null, native: Value::Null, id: String::new(), name: String::new(), description: String::new(), version: "1".into(), author: String::new(), css: String::new(), js: String::new() };
     for l in head.lines() { if let Some((k, v)) = l.split_once(':') { let v = v.trim().to_string(); match k.trim() { "id" => m.id = v, "name" => m.name = v, "description" => m.description = v, "version" => m.version = v, "author" => m.author = v, _ => {} } } }
     if !ok_id(&m.id) { return Err("The id must be 1 to 40 characters: small letters, digits and dashes (like compact-chat).".into()); }
     if m.name.trim().is_empty() { return Err("The mod needs a name.".into()); }
     // sections: "=== css ===" and "=== js ==="
-    let mut cur = ""; let (mut css, mut js, mut phone) = (String::new(), String::new(), serde_json::Map::new());
+    let mut cur = ""; let (mut css, mut js, mut phone, mut native) = (String::new(), String::new(), serde_json::Map::new(), serde_json::Map::new());
     for l in body.lines() {
-        match l.trim() { "=== css ===" => { cur = "css"; continue } "=== js ===" => { cur = "js"; continue } "=== phone ===" => { cur = "phone"; continue } _ => {} }
+        match l.trim() { "=== css ===" => { cur = "css"; continue } "=== js ===" => { cur = "js"; continue } "=== phone ===" => { cur = "phone"; continue } "=== native ===" => { cur = "native"; continue } _ => {} }
         match cur {
             "css" => { css.push_str(l); css.push('\n') } "js" => { js.push_str(l); js.push('\n') }
             "phone" => if let Some((k, v)) = l.split_once(':') { let (k, v) = (k.trim(), v.trim()); match k {
                 "accent" | "background" if v.len() == 7 && v.starts_with('#') && v[1..].chars().all(|c| c.is_ascii_hexdigit()) => { phone.insert(k.into(), json!(v)); }
                 "text-scale" => if let Ok(x) = v.parse::<f64>() { phone.insert(k.into(), json!(x.clamp(0.8, 1.4))); },
                 _ => {} } },
+            "native" => if let Some((k, v)) = l.split_once(':') { let (k, v) = (k.trim(), v.trim()); match k {
+                "accent" | "background" if v.len() == 7 && v.starts_with('#') && v[1..].chars().all(|c| c.is_ascii_hexdigit()) => { native.insert(k.into(), json!(v)); }
+                "text-scale" => if let Ok(x) = v.parse::<f64>() { native.insert(k.into(), json!(x.clamp(0.8, 1.4))); },
+                "chat-width" => if let Ok(x) = v.parse::<f64>() { native.insert(k.into(), json!(x.clamp(500.0, 1600.0))); },
+                "animations" | "simple-view" => if v == "on" || v == "off" { native.insert(k.into(), json!(v == "on")); },
+                _ => {} } },
             _ => {}
         }
     }
+    m.native = if native.is_empty() { Value::Null } else { Value::Object(native) };
     m.css = css.trim().to_string(); m.js = js.trim().to_string(); m.phone = if phone.is_empty() { Value::Null } else { Value::Object(phone) };
-    if m.css.is_empty() && m.js.is_empty() && m.phone.is_null() { return Err("The mod has nothing in it: add a === css === or === js === section (computer) or a === phone === section (phone).".into()); }
+    if m.css.is_empty() && m.js.is_empty() && m.phone.is_null() && m.native.is_null() { return Err("The mod has nothing in it: add a === css === or === js === section (computer) or a === phone === section (phone).".into()); }
     Ok(m)
 }
 
@@ -58,7 +65,7 @@ pub fn dir(base: &Path) -> PathBuf { base.join("mods") }
 pub fn work_dir(base: &Path) -> PathBuf { base.join("mods-work") }
 
 fn view(m: &Mod, on: bool, full: bool) -> Value {
-    let mut v = json!({"id": m.id, "name": m.name, "description": m.description, "version": m.version, "author": m.author, "enabled": on, "hasJs": !m.js.is_empty(), "hasCss": !m.css.is_empty(), "hasPhone": !m.phone.is_null(), "phone": m.phone, "size": m.css.len() + m.js.len()});
+    let mut v = json!({"id": m.id, "name": m.name, "description": m.description, "version": m.version, "author": m.author, "enabled": on, "hasJs": !m.js.is_empty(), "hasCss": !m.css.is_empty(), "hasPhone": !m.phone.is_null(), "phone": m.phone, "hasNative": !m.native.is_null(), "native": m.native, "size": m.css.len() + m.js.len()});
     if full { set(&mut v, "css", json!(m.css)); set(&mut v, "js", json!(m.js)); }
     v
 }
@@ -91,4 +98,4 @@ pub fn import(base: &Path, text: &str) -> Result<Mod, String> {
 
 pub fn remove(base: &Path, id: &str) -> bool { ok_id(id) && std::fs::remove_file(dir(base).join(format!("{id}.hearthmod"))).is_ok() }
 
-pub const MOD_PROMPT: &str = "You are the Hearth mod maker. Hearth is a desktop app (an HTML page: renderer files like app.js, chat.js, dashboard.js, style.css, m3.css) that runs next to a server. You change the app by writing MODS: each mod is ONE text file in the folder ../mods (relative to your working folder) named <id>.hearthmod, which the app loads by itself within seconds. Never edit the app's own files.\n\nFormat of a mod file:\n---\nid: compact-chat\nname: Compact chat\ndescription: one plain sentence\nversion: 1\nauthor: the user's name or empty\n---\n=== css ===\n(CSS, optional)\n=== js ===\n(JavaScript, optional)\n=== phone ===\n(optional lines for the phone app)\n\nPhone: the Hearth phone app can only be changed by an optional === phone === section of lines like `accent: #d97757`, `background: #1b1a19` (both #rrggbb) and `text-scale: 1.1` (0.8 to 1.4); nothing else works on the phone, and the CSS and JavaScript sections only run on the computer. Rules: the id is small letters, digits and dashes. CSS is applied live, JavaScript runs once when the page loads (after a mod's JS changes the app reloads its page). A mod's JS runs inside the page with its globals: h(tag, attrs, ...children) builds elements, toast(text), cm (the bridge to the app: cm.relay(machineId, METHOD, path, body), cm.machines()), icon(name), S (state), SS (chat state), tab, render(), setTab(name). Use the app's CSS variables (--bg, --card, --ink, --muted, --clay, --line) so a mod follows the theme and works in dark and light. Wrap JavaScript in an IIFE with try/catch and never break the page; do not use eval or load code from the internet. Keep a mod small, readable and focused on what the user asked: one idea per mod, a short description, and a version you raise when you change it. To understand the page first, read the app's own page files in ./app (index.html, app.js, chat.js, dashboard.js, style.css, m3.css…; read only, they change with every update). Tell the user in plain words what the mod does and that they can switch it off, export it (to share) or delete it in Settings, Mods. If a mod already exists in ../mods and the user wants a change, edit that file and raise its version.";
+pub const MOD_PROMPT: &str = "You are the Hearth mod maker. Hearth is a desktop app (an HTML page: renderer files like app.js, chat.js, dashboard.js, style.css, m3.css) that runs next to a server. You change the app by writing MODS: each mod is ONE text file in the folder ../mods (relative to your working folder) named <id>.hearthmod, which the app loads by itself within seconds. Never edit the app's own files.\n\nFormat of a mod file:\n---\nid: compact-chat\nname: Compact chat\ndescription: one plain sentence\nversion: 1\nauthor: the user's name or empty\n---\n=== css ===\n(CSS, optional)\n=== js ===\n(JavaScript, optional)\n=== phone ===\n(optional lines for the phone app)\n=== native ===\n(optional lines for Hearth Native, the Rust desktop app)\n\nPhone: the Hearth phone app can only be changed by an optional === phone === section of lines like `accent: #d97757`, `background: #1b1a19` (both #rrggbb) and `text-scale: 1.1` (0.8 to 1.4); nothing else works on the phone, and the CSS and JavaScript sections only run on the computer. Hearth Native (the desktop app written in Rust, no web page) cannot run CSS or JavaScript; it only reads an optional === native === section of lines: `accent: #rrggbb`, `background: #rrggbb`, `text-scale: 1.1` (0.8 to 1.4), `chat-width: 900` (pixels, 500 to 1600), `animations: off` (on or off) and `simple-view: on` (hides tool details in chats). Rules: the id is small letters, digits and dashes. CSS is applied live, JavaScript runs once when the page loads (after a mod's JS changes the app reloads its page). A mod's JS runs inside the page with its globals: h(tag, attrs, ...children) builds elements, toast(text), cm (the bridge to the app: cm.relay(machineId, METHOD, path, body), cm.machines()), icon(name), S (state), SS (chat state), tab, render(), setTab(name). Use the app's CSS variables (--bg, --card, --ink, --muted, --clay, --line) so a mod follows the theme and works in dark and light. Wrap JavaScript in an IIFE with try/catch and never break the page; do not use eval or load code from the internet. Keep a mod small, readable and focused on what the user asked: one idea per mod, a short description, and a version you raise when you change it. To understand the page first, read the app's own page files in ./app (index.html, app.js, chat.js, dashboard.js, style.css, m3.css…; read only, they change with every update). Tell the user in plain words what the mod does and that they can switch it off, export it (to share) or delete it in Settings, Mods. If a mod already exists in ../mods and the user wants a change, edit that file and raise its version.";

@@ -3,7 +3,7 @@ use crate::api::{self, Api, Shared};
 use crate::svg;
 use crate::theme::{self, Sys, SharedSys, Tok};
 use crate::ui::{self, Kind};
-use eframe::egui::{self, pos2, vec2, Align2, Color32, Id, Rect, RichText, Rounding, Sense, Stroke};
+use eframe::egui::{self, pos2, vec2, Align, Align2, Layout, Color32, Id, Rect, RichText, Rounding, Sense, Stroke};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -20,7 +20,7 @@ pub struct App {
     pub queue: HashMap<String, Vec<String>>, pub open_tools: HashSet<String>,
     pub hist_filter: usize, pub hist_search: String, pub set_page: String, pub set_search: String,
     pub pair_addr: String, pub pair_code: String, pub pairing: bool,
-    pub form: HashMap<String, String>, pub prev_tab: usize, pub slide: f32, pub msg_known: HashMap<String, usize>, pub msg_seen: HashMap<String, std::time::Instant>, pub page_t0: std::time::Instant, pub last_fetch: std::time::Instant, pub last_pct: HashMap<String, f64>, pub seen_asks: HashSet<String>, pub notified: HashMap<String, std::time::Instant>, pub busy_before: HashSet<String>, pub first_poll_done: bool,
+    pub chat_filter: String, pub prefs_for: HashSet<String>, pub mods_sig: String, pub last_mods: std::time::Instant, pub wp_drag: Option<(usize, f64)>, pub wp_sel: Option<i64>, pub slide_t0: std::time::Instant, pub form: HashMap<String, String>, pub prev_tab: usize, pub slide: f32, pub msg_known: HashMap<String, usize>, pub msg_seen: HashMap<String, std::time::Instant>, pub page_t0: std::time::Instant, pub last_fetch: std::time::Instant, pub last_pct: HashMap<String, f64>, pub seen_asks: HashSet<String>, pub notified: HashMap<String, std::time::Instant>, pub busy_before: HashSet<String>, pub first_poll_done: bool,
 }
 
 impl App {
@@ -35,14 +35,29 @@ impl App {
             if changed { *s.lock().unwrap() = n; v.fetch_add(1, Ordering::Relaxed); ctx.request_repaint(); }
         }); }
         let sys_dark = cc.egui_ctx.system_theme().map(|t| t == egui::Theme::Dark).unwrap_or(true);
-        let look = std::env::var("HEARTH_LOOK").ok(); let t = theme::tokens(&sys.lock().unwrap(), sys_dark, look.as_deref());
+        let t = theme::tokens(&sys.lock().unwrap(), sys_dark, std::env::var("HEARTH_LOOK").ok().as_deref());
         theme::apply(&cc.egui_ctx, &t);
         let st = api.st.clone();
+        { let a = api.clone(); std::thread::spawn(move || { loop { a.check_update(); std::thread::sleep(std::time::Duration::from_secs(1800)); } }); }
         App { api, st, dir, tab: Tab::Chats, t, sys, sys_ver: ver, seen_ver: 1, sys_dark, sel: None, newc: false, new_cwd: String::new(), new_talk: false, panel: false, search: String::new(), composer: String::new(),
             mode: "auto".into(), model: String::new(), effort: String::new(), project: String::new(), queue: HashMap::new(), open_tools: HashSet::new(), hist_filter: 0, hist_search: String::new(), set_page: "devices".into(), set_search: String::new(),
-            pair_addr: String::new(), pair_code: String::new(), pairing: false, form: HashMap::new(), prev_tab: 0, slide: 1.0, msg_known: HashMap::new(), msg_seen: HashMap::new(), page_t0: std::time::Instant::now(), last_fetch: std::time::Instant::now() - std::time::Duration::from_secs(60), last_pct: HashMap::new(), seen_asks: HashSet::new(), notified: HashMap::new(), busy_before: HashSet::new(), first_poll_done: false }
+            pair_addr: String::new(), pair_code: String::new(), pairing: false, chat_filter: String::new(), prefs_for: HashSet::new(), mods_sig: String::new(), last_mods: std::time::Instant::now() - std::time::Duration::from_secs(60), wp_drag: None, wp_sel: None, slide_t0: std::time::Instant::now(), form: HashMap::new(), prev_tab: 0, slide: 1.0, msg_known: HashMap::new(), msg_seen: HashMap::new(), page_t0: std::time::Instant::now(), last_fetch: std::time::Instant::now() - std::time::Duration::from_secs(60), last_pct: HashMap::new(), seen_asks: HashSet::new(), notified: HashMap::new(), busy_before: HashSet::new(), first_poll_done: false }
     }
-    pub fn open(&mut self, id: &str) { self.sel = Some(id.to_string()); self.newc = false; *self.api.watch.lock().unwrap() = id.to_string(); let a = self.api.clone(); let id = id.to_string(); std::thread::spawn(move || a.load_msgs(&id)); }
+    /// What the enabled mods ask of the native app (the === native === sections, later mods win).
+    pub fn native_mods(&self) -> Value {
+        let mut out = serde_json::Map::new();
+        for m in api::arr(&self.d("mods")["mods"]) { if api::b(&m, "enabled") { if let Some(o) = m["native"].as_object() { for (k, v) in o { out.insert(k.clone(), v.clone()); } } } }
+        Value::Object(out)
+    }
+    pub fn make_tokens(&self, sd: bool) -> Tok {
+        let nat = self.native_mods(); let mut sys = self.sys.lock().unwrap().clone();
+        if let (Some(a), Some(o)) = (nat["accent"].as_str(), sys.settings.as_object_mut()) { o.insert("palette".into(), json!("custom")); o.insert("customAccent".into(), json!(a)); }
+        let look = std::env::var("HEARTH_LOOK").ok(); let mut t = theme::tokens(&sys, sd, look.as_deref());
+        if let Some(c) = nat["background"].as_str().and_then(theme::hex) { t.surface = c; }
+        if nat["animations"].as_bool() == Some(false) { t.motion = false; }
+        t
+    }
+    pub fn open(&mut self, id: &str) { self.prefs_for.clear(); self.api.put(&format!("prefs_{id}"), Value::Null); self.form.remove(&format!("prefs_{id}")); self.sel = Some(id.to_string()); self.newc = false; *self.api.watch.lock().unwrap() = id.to_string(); let a = self.api.clone(); let id = id.to_string(); std::thread::spawn(move || a.load_msgs(&id)); }
     pub fn is_busy(&self, id: &str) -> bool { let st = self.st.lock().unwrap(); st.sessions.iter().any(|s| s.id == id && s.busy) || st.run.as_ref().map(|r| (r.sid == id || (r.sid.is_empty() && id.is_empty())) && !r.done).unwrap_or(false) }
     pub fn setting(&self, k: &str) -> Value { self.sys.lock().unwrap().settings.get(k).cloned().unwrap_or(Value::Null) }
     /// Writes one setting into the settings file the web-based app uses too.
@@ -82,15 +97,21 @@ impl eframe::App for App {
         self.api.focus.store(ctx.input(|i| i.focused), Ordering::Relaxed);
         // a new place: the page travels in on a spring and its cards arrive one after another
         let ti = match self.tab { Tab::Chats => 0, Tab::Home => 1, Tab::History => 2, Tab::Settings => 3 };
-        if ti != self.prev_tab { self.slide = if ti > self.prev_tab { 1.0 } else { -1.0 }; self.prev_tab = ti; self.page_t0 = std::time::Instant::now(); }
+        if ti != self.prev_tab { self.slide = if ti > self.prev_tab { 1.0 } else { -1.0 }; self.prev_tab = ti; self.page_t0 = std::time::Instant::now(); self.slide_t0 = self.page_t0; }
         let age = self.page_t0.elapsed().as_secs_f32() / std::env::var("HEARTH_SLOWMO").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
         ctx.data_mut(|d| { d.insert_temp(Id::new("page_age"), age); d.insert_temp(Id::new("card_i"), 0usize); d.insert_temp(Id::new("row_i"), 0usize); });
         // the look: follows the settings file and the desktop's theme
         let sd = ctx.system_theme().map(|t| t == egui::Theme::Dark).unwrap_or(self.sys_dark);
         let ver = self.sys_ver.load(Ordering::Relaxed);
-        if ver != self.seen_ver || sd != self.sys_dark { self.seen_ver = ver; self.sys_dark = sd; let look = std::env::var("HEARTH_LOOK").ok(); let nt = theme::tokens(&self.sys.lock().unwrap(), sd, look.as_deref()); if nt != self.t { self.t = nt; theme::apply(ctx, &nt); } }
+        let nat = self.native_mods(); let nsig = nat.to_string();
+        if ver != self.seen_ver || sd != self.sys_dark || nsig != self.mods_sig {
+            self.seen_ver = ver; self.sys_dark = sd; self.mods_sig = nsig;
+            let nt = self.make_tokens(sd); if nt != self.t { self.t = nt; theme::apply(ctx, &nt); }
+            ctx.set_zoom_factor(nat["text-scale"].as_f64().unwrap_or(1.0) as f32);
+        }
         let t = self.t;
         self.api.tab.store(match self.tab { Tab::Home => 1, Tab::History => 2, Tab::Settings => 3, Tab::Chats => 0 }, Ordering::Relaxed);
+        if self.last_mods.elapsed().as_secs() >= 5 { self.last_mods = std::time::Instant::now(); let a = self.api.clone(); std::thread::spawn(move || a.load_mods()); }
         self.notify_changes();
         // test hook: HEARTH_UI=home|history|settings|chat|new|send:text
         if let Ok(v) = std::env::var("HEARTH_UI") { std::env::remove_var("HEARTH_UI");
@@ -107,12 +128,15 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(egui::Frame::none().fill(t.surface)).show(ctx, |ui| {
             match self.tab { Tab::Chats => self.chats_page(ui), Tab::Home => self.home_page(ui), Tab::History => self.history_page(ui), Tab::Settings => self.settings_page(ui) }
         });
-        if t.motion && age < 0.9 {
-            let p = ui::spring_p(age); let sc = 1.0 - (1.0 - p) * 0.02; let c = ctx.screen_rect().center();
+        let slow = std::env::var("HEARTH_SLOWMO").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
+        let sage = self.slide_t0.elapsed().as_secs_f32() / slow;
+        if t.motion && sage < 0.9 {
+            let p = ui::spring_p(sage); let sc = 1.0 - (1.0 - p) * 0.02; let c = ctx.screen_rect().center();
             ctx.transform_layer_shapes(egui::LayerId::background(), egui::emath::TSTransform { scaling: sc, translation: vec2((1.0 - p) * 40.0 * self.slide, 0.0) + c.to_vec2() * (1.0 - sc) });
             ctx.request_repaint();
         }
         self.dock(ctx);
+        self.update_popup(ctx);
         self.toast(ctx);
     }
 }
@@ -162,6 +186,28 @@ impl App {
         });
     }
 
+    /// "A new version is ready": the notes, and Later / Update now.
+    fn update_popup(&mut self, ctx: &egui::Context) {
+        let t = self.t; let up = self.d("update"); let latest = api::s(&up, "latest");
+        if latest.is_empty() || self.setting("updLater").as_str() == Some(&latest) || self.val("upd_closed") == latest { return; }
+        let cur = env!("CARGO_PKG_VERSION"); let vn = |v: &str| { let mut p = v.split('.').map(|x| x.parse::<u32>().unwrap_or(0)); (p.next().unwrap_or(0), p.next().unwrap_or(0), p.next().unwrap_or(0)) };
+        if vn(&latest) <= vn(cur) { return; }
+        egui::Area::new(Id::new("updpopup")).order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM, vec2(-18.0, -104.0)).show(ctx, |ui| {
+            egui::Frame::none().fill(t.container).rounding(Rounding::same(24.0)).inner_margin(egui::Margin::same(20.0)).shadow(egui::epaint::Shadow { offset: vec2(0.0, 6.0), blur: 24.0, spread: 0.0, color: Color32::from_black_alpha(90) }).show(ui, |ui| {
+                ui.set_width(340.0);
+                ui.horizontal(|ui| { let (r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover()); svg::icon(ui.painter(), "fire", r.center(), 22.0, t.primary); ui.label(RichText::new("A new version is ready").font(ui::medium(17.0)).color(t.on_surface)); });
+                ui.label(ui::muted(&t, &format!("Hearth {latest} is available on GitHub."), 13.0)); ui.add_space(8.0);
+                let body = api::s(&up, "body");
+                if !body.is_empty() { egui::Frame::none().fill(t.lowest).rounding(Rounding::same(14.0)).inner_margin(egui::Margin::same(12.0)).show(ui, |ui| { ui.set_width(ui.available_width()); ui.label(ui::label_m(&t, "What is new", 12.5).color(t.on_variant)); ui.add_space(4.0);
+                    egui::ScrollArea::vertical().max_height(150.0).id_source("updnotes").show(ui, |ui| { crate::md::render(ui, &body.chars().take(2000).collect::<String>(), &t); }); }); ui.add_space(8.0); }
+                ui.label(ui::muted(&t, "This app downloads the new version and restarts.", 12.5)); ui.add_space(10.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui::button(ui, &t, "Update now", Kind::Filled, true).clicked() { if cfg!(target_os = "linux") { self.api.install_update(latest.clone()); } else { crate::settings::open_url(&api::s(&up, "url")); } }
+                    if ui::button(ui, &t, "Later", Kind::Outlined, true).clicked() { self.set_setting("updLater", json!(latest.clone())); }
+                });
+            });
+        });
+    }
     fn toast(&mut self, ctx: &egui::Context) {
         let t = self.t;
         let toast = { let mut st = self.st.lock().unwrap(); if st.toast.as_ref().map(|x| x.1.elapsed().as_secs_f32() > 4.0).unwrap_or(false) { st.toast = None; } st.toast.clone() };

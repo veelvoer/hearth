@@ -7,6 +7,7 @@ use crate::theme::{R_L, R_M};
 use crate::ui::{self, Kind};
 use eframe::egui::{self, Id, pos2, vec2, Align, Color32, Layout, Margin, RichText, Rounding, ScrollArea, Sense, Stroke, Ui};
 
+use serde_json::json;
 const INSET: f32 = 104.0;
 fn simple_hides(name: &str) -> bool { let _ = name; true }
 fn is_plan_tool(name: &str) -> bool { matches!(name, "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet" | "TodoWrite") }
@@ -30,15 +31,27 @@ impl App {
     fn chat_list(&mut self, ui: &mut Ui) {
         let t = self.t;
         ui.set_max_height(ui.max_rect().height() - INSET);
-        egui::Frame::none().fill(t.high).rounding(Rounding::same(20.0)).inner_margin(Margin::symmetric(14.0, 6.0)).show(ui, |ui| {
-            ui.horizontal(|ui| { let c = ui.cursor().min + vec2(8.0, 10.0); svg::icon(ui.painter(), "search", c, 16.0, t.on_variant); ui.add_space(24.0);
-                ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search chats").frame(false).desired_width(f32::INFINITY)); });
+        ui.horizontal(|ui| {
+            let mut names = vec!["All chats".to_string(), crate::settings::hostname()]; for m in self.machines() { names.push(s_str(&m, "name")); }
+            let cur = if self.chat_filter.is_empty() { "All chats".to_string() } else { self.chat_filter.clone() };
+            let items: Vec<(String, bool)> = names.iter().map(|n| (n.clone(), *n == cur)).collect();
+            if let Some(i) = ui::chip_menu_ex(ui, &t, Id::new("chatfilter"), &cur, &items, true) { self.chat_filter = if i == 0 { String::new() } else { names[i].clone() }; }
+            let r = ui::icon_button(ui, &t, "more", "More", Kind::Text, true);
+            let hide = self.flag("hideTalk", false);
+            let it = vec![("Refresh the list".to_string(), false), (if hide { "Show Talk chats".to_string() } else { "Hide Talk chats".to_string() }, hide)];
+            if let Some(i) = ui::popup_menu(ui, &t, Id::new("chatmore"), &r, &it) { if i == 0 { let a = self.api.clone(); std::thread::spawn(move || a.load_sessions()); } else { self.set_setting("hideTalk", json!(!hide)); } }
+        });
+        ui.add_space(8.0);
+        egui::Frame::none().fill(t.high).rounding(Rounding::same(26.0)).inner_margin(Margin::symmetric(18.0, 12.0)).show(ui, |ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search chats").frame(false).desired_width(f32::INFINITY));
         });
         ui.add_space(8.0);
         let (sessions, loaded, online) = { let st = self.st.lock().unwrap(); (st.sessions.clone(), st.loaded, st.online) };
         if !loaded { ui.add_space(24.0); ui.vertical_centered(|ui| ui::spinner(ui, &t, 22.0)); return; }
         if !online { ui.label(RichText::new("The relay is not answering. Retrying…").color(t.error).size(12.0)); }
         let q = self.search.to_lowercase();
+        let (filter, host, hide_talk) = (self.chat_filter.clone(), crate::settings::hostname(), self.flag("hideTalk", false));
+        let sessions: Vec<Sess> = sessions.into_iter().filter(|x| (filter.is_empty() || (filter == host && (x.machine.is_empty() || x.machine.eq_ignore_ascii_case(&host))) || x.machine.eq_ignore_ascii_case(&filter)) && !(hide_talk && x.talk)).collect();
         let now = chrono::Utc::now().timestamp_millis() as f64; let day = 86_400_000.0;
         let groups: [(&str, Box<dyn Fn(&Sess) -> bool>); 6] = [
             ("Working now", Box::new(|s| s.busy)), ("Pinned", Box::new(|s| !s.busy && s.pinned)),
@@ -49,7 +62,7 @@ impl App {
             for (name, f) in &groups {
                 let items: Vec<&Sess> = sessions.iter().filter(|s| f(s) && (q.is_empty() || s.title.to_lowercase().contains(&q))).collect();
                 if items.is_empty() { continue; } any = true;
-                ui.add_space(8.0); ui.label(ui::label_m(&t, name, 12.0).color(t.on_variant)); ui.add_space(2.0);
+                ui.add_space(8.0); ui.label(ui::label_m(&t, &name.to_uppercase(), 11.5).color(t.on_variant)); ui.add_space(2.0);
                 for s in items { let k = { let c = ui.ctx().clone(); c.data_mut(|d| { let n = d.get_temp::<usize>(Id::new("row_i")).unwrap_or(0); d.insert_temp(Id::new("row_i"), n + 1); n }) }; let age = if t.motion { ui::page_age(ui.ctx()) } else { 9.0 }; ui::enter(ui, 0.05 + k.min(12) as f32 * 0.03, age, 22.0, |ui| self.chat_row(ui, s)); }
             }
             if !any { ui.add_space(24.0); ui.vertical_centered(|ui| ui.label(ui::muted(&t, "No chats yet. Start one with +.", 13.0))); }
@@ -75,30 +88,68 @@ impl App {
 
     fn chat_pane(&mut self, ui: &mut Ui, id: &str) {
         let t = self.t;
-        let (title, pinned, busy) = { let st = self.st.lock().unwrap(); let s = st.sessions.iter().find(|s| s.id == id).cloned().unwrap_or_default(); (s.title, s.pinned, s.busy) };
-        let busy = busy || self.is_busy(id);
-        let hw = ui.available_width(); ui.allocate_ui_with_layout(vec2(hw, 52.0), Layout::left_to_right(Align::Center), |ui| {
-            ui.add_space(16.0);
-            ui.label(ui::label_m(&t, &if title.is_empty() { "Chat".into() } else { title.replace('\n', " ") }, 16.0));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(10.0);
-                if ui::icon_button(ui, &t, "panel", "Plan and details", if self.panel { Kind::Tonal } else { Kind::Text }, true).clicked() { self.panel = !self.panel; }
-                if ui::icon_button(ui, &t, "pin", if pinned { "Unpin" } else { "Pin" }, if pinned { Kind::Tonal } else { Kind::Text }, true).clicked() { self.api.pin(id.to_string(), !pinned); }
-                if busy && ui::icon_button(ui, &t, "stop", "Stop", Kind::Tonal, true).clicked() { self.api.stop(id.to_string()); }
-            });
+        let sess = { let st = self.st.lock().unwrap(); st.sessions.iter().find(|s| s.id == id).cloned().unwrap_or_default() };
+        let (title, pinned) = (sess.title.clone(), sess.pinned);
+        let busy = sess.busy || self.is_busy(id);
+        // prefs of this chat live on the server: mode, model and effort follow the chat
+        if !self.prefs_for.contains(id) { let pk = format!("prefs_{id}");
+            let pv = self.d(&pk);
+            if pv.is_null() { if !self.form.contains_key(&pk) { self.form.insert(pk.clone(), "1".into()); let (a, g) = (self.api.clone(), format!("/sessions/{id}/prefs")); std::thread::spawn(move || a.hfetch(&pk, &g, true)); } }
+            else { if pv["_error"].is_null() { self.mode = { let m = s_str(&pv, "mode"); if m.is_empty() { "auto".into() } else { m } }; self.model = s_str(&pv, "model"); self.effort = s_str(&pv, "effort"); } self.prefs_for.insert(id.to_string()); } }
+        let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 68.0), Sense::hover());
+        let sub = { let mut parts: Vec<String> = vec![]; parts.push(if sess.talk { "Talks".to_string() } else { sess.cwd.rsplit('/').next().unwrap_or("").to_string() }); if !sess.model.is_empty() { parts.push(pretty_model(&sess.model)); }
+            parts.push(if sess.machine.is_empty() { crate::settings::hostname() } else { sess.machine.clone() }); if busy { parts.push("working now".into()); } parts.retain(|x| !x.is_empty()); parts.join(" · ") };
+        ui::fit_text(ui.painter(), pos2(hr.left() + 22.0, hr.top() + 26.0), egui::Align2::LEFT_CENTER, &if title.is_empty() { "Chat".to_string() } else { title.clone() }, ui::medium(18.0), t.on_surface, hr.width() - 150.0);
+        ui::fit_text(ui.painter(), pos2(hr.left() + 22.0, hr.top() + 50.0), egui::Align2::LEFT_CENTER, &sub, egui::FontId::proportional(12.5), t.on_variant, hr.width() - 150.0);
+        let ir = egui::Rect::from_min_size(pos2(hr.right() - 120.0, hr.top() + 14.0), vec2(112.0, 40.0));
+        ui.allocate_ui_at_rect(ir, |ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui::icon_button(ui, &t, "panel", "Plan and details", if self.panel { Kind::Tonal } else { Kind::Text }, true).clicked() { self.panel = !self.panel; }
+            let more = ui::icon_button(ui, &t, "more", "More", Kind::Text, true);
+            let mut it = vec![(if pinned { "Unpin this chat".to_string() } else { "Pin this chat".to_string() }, pinned), ("Rename…".to_string(), false), ("Copy the conversation".to_string(), false)]; if busy { it.push(("Stop Claude".to_string(), false)); }
+            if let Some(i) = ui::popup_menu(ui, &t, Id::new("chatmenu"), &more, &it) { match i {
+                0 => self.api.pin(id.to_string(), !pinned),
+                1 => { self.form.insert("rename".into(), title.clone()); }
+                2 => { let txt: String = self.st.lock().unwrap().msgs.get(id).map(|m| m.iter().filter(|x| x.role == "user" || x.role == "assistant").map(|x| format!("{}: {}", if x.role == "user" { "You" } else { "Claude" }, x.text)).collect::<Vec<_>>().join("\n\n")).unwrap_or_default(); ui.ctx().copy_text(txt); self.api.toast("Conversation copied."); }
+                _ => self.api.stop(id.to_string()) } }
+        }));
+        if self.form.contains_key("rename") { ui.horizontal(|ui| { ui.add_space(20.0); let mut v = self.val("rename"); ui.add(egui::TextEdit::singleline(&mut v).desired_width(ui.available_width() - 190.0)); self.form.insert("rename".into(), v.clone());
+            if ui::button(ui, &t, "Save", Kind::Filled, !v.trim().is_empty()).clicked() { let (a, idc, nm) = (self.api.clone(), id.to_string(), v.trim().to_string()); std::thread::spawn(move || { let _ = a.call("POST", "/chat-tags", Some(json!({"id": idc, "name": nm}))); a.load_sessions(); }); self.form.remove("rename"); }
+            if ui::button(ui, &t, "Cancel", Kind::Text, true).clicked() { self.form.remove("rename"); } }); ui.add_space(6.0); }
+        ui.painter().line_segment([pos2(hr.left(), hr.bottom()), pos2(hr.right(), hr.bottom())], egui::Stroke::new(1.0, t.outline_variant));
+        let bottom = 168.0;
+        let total_h = ui.available_height();
+        let h = total_h - bottom;
+        if self.panel {
+            let pw = 300.0f32.min(ui.available_width() * 0.4);
+            let full = ui.available_rect_before_wrap();
+            let left = egui::Rect::from_min_max(full.min, pos2(full.right() - pw - 8.0, full.bottom()));
+            let right = egui::Rect::from_min_max(pos2(full.right() - pw, full.top()), full.max);
+            ui.allocate_ui_at_rect(left, |ui| { self.messages(ui, id, h); self.asks_dock(ui, id); self.composer(ui, id, busy); });
+            ui.allocate_ui_at_rect(right.shrink2(vec2(8.0, 8.0)), |ui| self.side_panel(ui, id, &sess));
+        } else { self.messages(ui, id, h); self.asks_dock(ui, id); self.composer(ui, id, busy); }
+    }
+
+    /// The plan of the chat and what it costs.
+    fn side_panel(&mut self, ui: &mut Ui, id: &str, sess: &Sess) {
+        let t = self.t;
+        let steps = self.st.lock().unwrap().plans.get(id).cloned().unwrap_or_default();
+        ui::card(ui, &t, t.low, R_M, 14.0, |ui| { ui.set_width(ui.available_width());
+            ui.label(ui::label_m(&t, "Plan", 13.5).color(t.on_variant)); ui.add_space(6.0);
+            if steps.is_empty() { ui.label(ui::muted(&t, "No plan in this chat yet.", 12.5)); }
+            for st in &steps { ui.horizontal_top(|ui| { match st.status.as_str() { "completed" => ui::done_mark(ui, &t, 14.0), "in_progress" => ui::spinner(ui, &t, 14.0), _ => ui::todo_mark(ui, &t, 14.0) } ui.label(RichText::new(&st.text).size(12.5).color(if st.status == "pending" { t.on_variant } else { t.on_surface })); }); ui.add_space(4.0); }
         });
-        ui.separator();
-        let bottom = 150.0;
-        let h = ui.available_height() - bottom;
-        self.messages(ui, id, h);
-        self.asks_dock(ui, id);
-        self.composer(ui, id, busy);
+        ui.add_space(10.0);
+        ui::card(ui, &t, t.low, R_M, 14.0, |ui| { ui.set_width(ui.available_width());
+            ui.label(ui::label_m(&t, "Details", 13.5).color(t.on_variant)); ui.add_space(6.0);
+            for (k, v) in [("Folder", sess.cwd.clone()), ("Model", pretty_model(&sess.model)), ("Tokens", ui::short(sess.tokens)), ("Cost", format!("${:.2}", sess.cost)), ("Last used", ui::ago_long(sess.mtime))] { if v.is_empty() { continue; }
+                ui::row2(ui, 120.0, |ui| { ui.label(ui::muted(&t, k, 12.5)); }, |ui| { ui.label(RichText::new(&v).size(12.5).color(t.on_surface)); }); ui.add_space(2.0); }
+        });
     }
 
     fn messages(&mut self, ui: &mut Ui, id: &str, h: f32) {
         let t = self.t;
         let (msgs, run, steps) = { let st = self.st.lock().unwrap(); (st.msgs.get(id).cloned().unwrap_or_default(), st.run.clone().filter(|r| r.sid == id), st.plans.get(id).cloned().unwrap_or_default()) };
-        let avail = ui.available_width(); let w = (avail - 32.0).min(820.0); let pad = (avail - w) / 2.0;
+        let avail = ui.available_width(); let cw = self.native_mods()["chat-width"].as_f64().unwrap_or(820.0) as f32; let w = (avail - 32.0).min(cw); let pad = (avail - w) / 2.0;
         ScrollArea::vertical().id_source(("msgs", id)).max_height(h.max(120.0)).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
             ui.add_space(12.0);
             let loaded = self.st.lock().unwrap().msgs.contains_key(id);
@@ -124,10 +175,11 @@ impl App {
         match m.role.as_str() {
             "user" => { ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                 egui::Frame::none().fill(t.primary_container).rounding(Rounding { nw: 20.0, ne: 20.0, sw: 20.0, se: 6.0 }).inner_margin(Margin::symmetric(14.0, 10.0)).show(ui, |ui| {
-                    ui.set_max_width(ui.available_width() * 0.8);
-                    ui.label(RichText::new(&m.text).color(t.on_primary_container).size(14.0)); }); }); }
-            "tool" => { if !is_plan_tool(&m.name) && !self.flag("simpleView", false) { self.tool_row(ui, &format!("{id}{i}"), m); } }
-            _ => md::render(ui, &m.text, &t),
+                    let mw = ui.available_width() * 0.8; let gw = ui.painter().layout(m.text.clone(), egui::FontId::proportional(14.0), t.on_primary_container, mw).size().x; ui.set_width(gw.max(70.0).min(mw) + 2.0);
+                    ui.vertical(|ui| { ui.label(RichText::new(&m.text).color(t.on_primary_container).size(14.0));
+                        if m.ts > 0.0 { ui.with_layout(Layout::top_down(Align::Max), |ui| ui.label(RichText::new(clock(m.ts)).size(11.0).color(t.on_primary_container.gamma_multiply(0.7)))); } }); }); }); }
+            "tool" => { if !is_plan_tool(&m.name) && !(self.flag("simpleView", false) || self.native_mods()["simple-view"].as_bool() == Some(true)) { self.tool_row(ui, &format!("{id}{i}"), m); } }
+            _ => { md::render(ui, &m.text, &t); if m.ts > 0.0 && !m.text.contains(" output · ") { ui.label(ui::muted(&t, &clock(m.ts), 11.5)); } }
         }
     }
 
@@ -176,7 +228,7 @@ impl App {
 
     fn composer(&mut self, ui: &mut Ui, id: &str, busy: bool) {
         let t = self.t;
-        let avail = ui.available_width(); let w = (avail - 32.0).min(820.0);
+        let avail = ui.available_width(); let cw = self.native_mods()["chat-width"].as_f64().unwrap_or(820.0) as f32; let w = (avail - 32.0).min(cw);
         ui.horizontal(|ui| { ui.add_space((avail - w) / 2.0); ui.vertical(|ui| {
             ui.set_width(w);
             let queued = self.queue.get(id).map(|q| q.len()).unwrap_or(0);
@@ -185,18 +237,27 @@ impl App {
                 let te = ui.add(egui::TextEdit::multiline(&mut self.composer).hint_text(if busy { "Claude is working — add a message to the queue" } else { "Message Claude" }).frame(false).desired_rows(2).desired_width(f32::INFINITY));
                 let enter = te.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
                 ui.horizontal(|ui| {
-                    for (label, cur, opts) in [("mode", self.mode.clone(), vec!["auto", "plan", "manual", "acceptEdits"]), ("effort", self.effort.clone(), vec!["", "low", "medium", "high"])] {
-                        let shown = if cur.is_empty() { format!("{label}: default") } else { format!("{label}: {cur}") };
-                        egui::ComboBox::from_id_source(label).selected_text(shown).show_ui(ui, |ui| { for o in opts { let mut c = cur.clone(); if ui.selectable_value(&mut c, o.to_string(), if o.is_empty() { "default" } else { o }).clicked() { if label == "mode" { self.mode = c; } else { self.effort = c; } } } });
+                    let modes = [("auto", "Auto"), ("acceptEdits", "Edits"), ("plan", "Plan only"), ("manual", "Ask me"), ("bypassPermissions", "Full auto")];
+                    let models = [("", "Default model"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("fable", "Fable")];
+                    let efforts = [("", "Default effort"), ("low", "Low effort"), ("medium", "Medium effort"), ("high", "High effort"), ("xhigh", "Extra high"), ("max", "Max effort")];
+                    let mut changed = false;
+                    for (key, list) in [("mode", &modes[..]), ("model", &models[..]), ("effort", &efforts[..])] {
+                        let cur = match key { "mode" => self.mode.clone(), "model" => self.model.clone(), _ => self.effort.clone() };
+                        let label = list.iter().find(|x| x.0 == cur).map(|x| x.1).unwrap_or(list[0].1);
+                        let items: Vec<(String, bool)> = list.iter().map(|x| (x.1.to_string(), x.0 == cur)).collect();
+                        if let Some(i) = ui::chip_menu(ui, &t, Id::new(("cc", key)), label, &items) { let v = list[i].0.to_string(); match key { "mode" => self.mode = v, "model" => self.model = v, _ => self.effort = v } changed = true; }
                     }
+                    if changed && !id.is_empty() { self.api.act(&format!("/sessions/{id}/prefs"), json!({"mode": self.mode, "model": self.model, "effort": self.effort}), &format!("prefs_{id}"), &format!("/sessions/{id}/prefs"), true); }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let can = !self.composer.trim().is_empty();
-                        if ui::icon_button(ui, &t, "send", "Send", Kind::Filled, can).clicked() || (enter && can) { self.submit(id, busy); }
-                        if ui::icon_button(ui, &t, "bulb", "Improve the message", Kind::Text, can).clicked() { self.api.improve(self.composer.clone()); }
+                        if ui::icon_button(ui, &t, "send", if busy { "Queue this message" } else { "Send (Enter)" }, Kind::Filled, can).clicked() || (enter && can) { self.submit(id, busy); }
+                        if busy && !id.is_empty() && ui::icon_button(ui, &t, "stop", "Stop Claude", Kind::Tonal, true).clicked() { self.api.stop(id.to_string()); }
+                        if ui::button(ui, &t, "Improve", Kind::Outlined, can).on_hover_text("Improve the message").clicked() { self.api.improve(self.composer.clone()); }
                     });
                 });
                 if enter { ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(s) if s == "\n"))); }
             });
+            if self.mode == "bypassPermissions" { ui.label(RichText::new("Full auto lets Claude run any command on this computer without asking.").size(12.0).color(t.error)); }
             let imp = { let mut st = self.st.lock().unwrap(); st.improved.take() };
             if let Some(x) = imp { self.composer = x; }
         }); });
@@ -230,3 +291,13 @@ impl App {
 }
 fn now_ms() -> f64 { chrono::Utc::now().timestamp_millis() as f64 }
 pub fn _k(_: Stroke) {}
+
+fn s_str(v: &serde_json::Value, k: &str) -> String { v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string() }
+/// "claude-sonnet-5-5" becomes "Sonnet 5.5".
+pub fn pretty_model(m: &str) -> String {
+    let m = m.trim_start_matches("claude-"); let mut parts = m.split('-'); let name = parts.next().unwrap_or("");
+    let nums: Vec<&str> = parts.filter(|p| p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit())).collect();
+    let mut n = name.to_string(); if let Some(c) = n.get_mut(0..1) { c.make_ascii_uppercase(); }
+    if nums.is_empty() { n } else { format!("{n} {}", nums.join(".")) }
+}
+fn clock(ms: f64) -> String { chrono::DateTime::from_timestamp_millis(ms as i64).map(|d| d.with_timezone(&chrono::Local).format("%I:%M %p").to_string()).unwrap_or_default() }

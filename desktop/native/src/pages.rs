@@ -19,91 +19,14 @@ fn field(ui: &mut Ui, t: &crate::theme::Tok, text: &mut String, hint: &str) {
     egui::Frame::none().fill(t.high).rounding(Rounding::same(R_M)).inner_margin(Margin::symmetric(14.0, 9.0)).show(ui, |ui| { ui.add(egui::TextEdit::singleline(text).hint_text(hint).frame(false).desired_width(f32::INFINITY)); });
 }
 
-fn page<R>(ui: &mut Ui, id: &str, f: impl FnOnce(&mut Ui) -> R) {
-    let avail = ui.available_width(); let w = (avail - 32.0).min(if id == "settings" { 760.0 } else { 980.0 });
+pub fn page<R>(ui: &mut Ui, id: &str, f: impl FnOnce(&mut Ui) -> R) {
+    let avail = ui.available_width(); let w = (avail - 32.0).min(if id == "settings" { 760.0 } else if id == "home" { 1100.0 } else { 980.0 });
     ScrollArea::vertical().id_source(id).auto_shrink([false, false]).show(ui, |ui| {
         ui.horizontal(|ui| { ui.add_space(if id == "settings" { 8.0 } else { (avail - w) / 2.0 }); ui.vertical(|ui| { ui.set_width(w); ui.add_space(20.0); f(ui); ui.add_space(INSET + 16.0); }); });
     });
 }
 
 impl App {
-    pub fn home_page(&mut self, ui: &mut Ui) {
-        let t = self.t;
-        let (sess, week, plan, days, cost, sessions) = { let st = self.st.lock().unwrap(); (st.session.clone(), st.week.clone(), st.plan_name.clone(), st.days.clone(), st.total_cost, st.sessions.clone()) };
-        let stats = self.st.lock().unwrap().data.get("stats").cloned().unwrap_or(Value::Null);
-        page(ui, "home", |ui| {
-            let h = chrono::Local::now().format("%H").to_string().parse::<u32>().unwrap_or(12);
-            ui.label(RichText::new(if h < 12 { "Good morning" } else if h < 18 { "Good afternoon" } else { "Good evening" }).font(ui::medium(28.0)).color(t.on_surface));
-            ui.label(ui::muted(&t, &if plan.is_empty() { "Your Claude usage".into() } else { format!("Your Claude usage · {plan}") }, 13.0));
-            ui.add_space(14.0);
-            ui.columns(2, |c| {
-                for (i, (name, l, win)) in [("Session", &sess, 5.0 * 3600e3), ("Week", &week, 7.0 * 86400e3)].into_iter().enumerate() {
-                    ui::card(&mut c[i], &t, t.container, R_L, 18.0, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(ui::label_m(&t, name, 14.0));
-                        match l { Some(l) => {
-                            ui.vertical_centered(|ui| ui::ring(ui, &t, Id::new(("ring", name)), l.pct, 170.0));
-                            let d = pace(l, win);
-                            ui.horizontal_wrapped(|ui| { ui::chip(ui, &t, pace_word(d), d.abs() <= 5.0); ui::chip(ui, &t, &format!("resets in {}", ui::dur(l.resets)), false); }); }
-                          None => { ui.add_space(20.0); ui.label(ui::muted(&t, "No data yet. It shows after the first chat.", 13.0)); } }
-                    });
-                }
-            });
-            ui.add_space(12.0);
-            let tiles = [("Chats", sessions.len().to_string()), ("Working now", sessions.iter().filter(|s| s.busy).count().to_string()), ("Tokens (30d)", ui::short(days.iter().map(|d| d.tokens).sum())), ("Cost (30d)", format!("€{:.2}", cost))];
-            ui.columns(4, |c| for (i, (k, v)) in tiles.iter().enumerate() { ui::card(&mut c[i], &t, t.low, R_M, 14.0, |ui| { ui.set_width(ui.available_width()); ui.label(ui::muted(&t, k, 12.0)); ui.label(RichText::new(v).font(ui::medium(22.0)).color(t.on_surface)); }); });
-            ui.add_space(12.0);
-            ui::card(ui, &t, t.container, R_L, 18.0, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(ui::label_m(&t, "Tokens per day", 14.0)); ui.add_space(8.0);
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 120.0), Sense::hover());
-                let max = days.iter().map(|d| d.tokens).fold(1.0, f64::max); let n = days.len().max(1) as f32; let bw = r.width() / n;
-                for (i, d) in days.iter().enumerate() { let hh = (d.tokens / max) as f32 * r.height(); let x = r.left() + i as f32 * bw;
-                    ui.painter().rect_filled(egui::Rect::from_min_max(pos2(x + 2.0, r.bottom() - hh.max(2.0)), pos2(x + bw - 2.0, r.bottom())), Rounding::same(4.0), t.primary); }
-                if days.is_empty() { ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "No data yet", egui::FontId::proportional(13.0), t.on_variant); }
-            });
-            let recap = self.st.lock().unwrap().data.get("recap").cloned().unwrap_or(Value::Null);
-            if recap.is_object() && !api::b(&recap, "empty") { ui.add_space(12.0); ui::card(ui, &t, t.primary_container, R_L, 18.0, |ui| { ui.set_width(ui.available_width());
-                ui.label(ui::label_m(&t, "Your week", 14.0).color(t.on_primary_container)); ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| { for (k, v) in [("prompts", api::n(&recap, "prompts").to_string()), ("chats", api::n(&recap, "sessions").to_string()), ("tokens", ui::short(api::n(&recap, "tokens"))), ("day streak", api::n(&recap, "streak").to_string()), ("favorite", api::s(&recap, "favorite"))] {
-                    ui.vertical(|ui| { ui.set_min_width(110.0); ui.label(RichText::new(v).font(ui::medium(20.0)).color(t.on_primary_container)); ui.label(RichText::new(k).size(12.0).color(t.on_primary_container.gamma_multiply(0.75))); }); } });
-            }); }
-            let plan_d = self.st.lock().unwrap().data.get("weekplan").cloned().unwrap_or(Value::Null);
-            if let Some(segs) = plan_d["segs"].as_array().filter(|x| !x.is_empty()) { ui.add_space(12.0); ui::card(ui, &t, t.container, R_L, 18.0, |ui| { ui.set_width(ui.available_width());
-                ui.label(ui::label_m(&t, "Week plan", 14.0));
-                ui.label(ui::muted(&t, &format!("{}% used · {}% left this week", api::n(&plan_d, "used"), api::n(&plan_d, "left")), 12.5)); ui.add_space(8.0);
-                let (r0, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover()); let r = egui::Rect::from_min_size(r0.min, vec2(r0.width(), 18.0));
-                let wdays = api::arr(&plan_d["days"]);
-                let total: f64 = segs.iter().map(|g| api::n(g, "w")).sum::<f64>().max(0.001); let mut x = r.left();
-                for (gi, g) in segs.iter().enumerate() { let w = (api::n(g, "w") / total) as f32 * r.width(); let seg = egui::Rect::from_min_size(pos2(x + 1.0, r.top()), vec2((w - 2.0).max(1.0), r.height()));
-                    ui.painter().rect_filled(seg, Rounding::same(6.0), t.highest);
-                    let f = api::n(g, "f").max(0.001); let u = (api::n(g, "used") / f).clamp(0.0, 1.0) as f32;
-                    if u > 0.0 { ui.painter().rect_filled(egui::Rect::from_min_size(seg.min, vec2(seg.width() * u, seg.height())), Rounding::same(6.0), t.primary); }
-                    if let Some(d) = wdays.get(gi) { ui.painter().text(pos2(x + w / 2.0, r.bottom() + 12.0), egui::Align2::CENTER_CENTER, api::s(d, "name"), egui::FontId::proportional(11.5), t.on_variant); }
-                    x += w; }
-            }); }
-            for (title, key) in [("Models", "models"), ("Tools", "tools")] {
-                let mut items: Vec<(String, f64)> = stats[key].as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_f64().unwrap_or(0.0))).collect()).unwrap_or_default();
-                items.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap()); items.truncate(6);
-                if items.is_empty() { continue; }
-                ui.add_space(12.0); ui::card(ui, &t, t.container, R_L, 18.0, |ui| { ui.set_width(ui.available_width()); ui.label(ui::label_m(&t, title, 14.0)); ui.add_space(6.0);
-                    let max = items[0].1.max(1.0);
-                    for (k, v) in &items { ui.horizontal(|ui| { let (r, _) = ui.allocate_exact_size(vec2(130.0, 20.0), Sense::hover()); ui::fit_text(ui.painter(), pos2(r.left(), r.center().y), egui::Align2::LEFT_CENTER, k, egui::FontId::proportional(12.5), t.on_variant, 124.0);
-                        let w = (ui.available_width() - 70.0).max(20.0); let (b, _) = ui.allocate_exact_size(vec2(w, 10.0), Sense::hover());
-                        ui.painter().rect_filled(b, Rounding::same(5.0), t.highest); ui.painter().rect_filled(egui::Rect::from_min_size(b.min, vec2(b.width() * (*v / max) as f32, b.height())), Rounding::same(5.0), t.primary);
-                        ui.label(RichText::new(ui::short(*v)).size(12.0).color(t.on_surface)); }); } });
-            }
-            let projs: Vec<Value> = api::arr(&stats["projects"]).into_iter().take(6).collect();
-            if !projs.is_empty() { ui.add_space(12.0); ui::card(ui, &t, t.container, R_L, 18.0, |ui| { ui.set_width(ui.available_width()); ui.label(ui::label_m(&t, "Projects", 14.0)); ui.add_space(6.0);
-                let max = projs.iter().map(|p| api::n(p, "tokens")).fold(1.0, f64::max);
-                for p in &projs { ui.horizontal(|ui| { let name = api::s(p, "cwd"); let name = name.rsplit('/').next().unwrap_or("").to_string();
-                    let (r, _) = ui.allocate_exact_size(vec2(130.0, 20.0), Sense::hover()); ui::fit_text(ui.painter(), pos2(r.left(), r.center().y), egui::Align2::LEFT_CENTER, &name, egui::FontId::proportional(12.5), t.on_variant, 124.0);
-                    let w = (ui.available_width() - 70.0).max(20.0); let (b, _) = ui.allocate_exact_size(vec2(w, 10.0), Sense::hover());
-                    ui.painter().rect_filled(b, Rounding::same(5.0), t.highest); ui.painter().rect_filled(egui::Rect::from_min_size(b.min, vec2(b.width() * (api::n(p, "tokens") / max) as f32, b.height())), Rounding::same(5.0), t.primary);
-                    ui.label(RichText::new(ui::short(api::n(p, "tokens"))).size(12.0).color(t.on_surface)); }); } }); }
-        });
-    }
-
     pub fn history_page(&mut self, ui: &mut Ui) {
         let t = self.t;
         let sessions = self.st.lock().unwrap().sessions.clone();

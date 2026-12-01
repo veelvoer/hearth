@@ -220,3 +220,36 @@ pub fn ago_long(ms: f64) -> String {
     let m = ((chrono::Utc::now().timestamp_millis() as f64 - ms) / 60000.0).max(0.0) as i64;
     if m < 1 { "just now".into() } else if m < 60 { format!("{m} min ago") } else if m < 1440 { format!("{} h ago", m / 60) } else { format!("{} d ago", m / 1440) }
 }
+
+/// A menu that opens under `anchor` when it is pressed. Returns the index of the entry that was chosen.
+pub fn popup_menu(ui: &mut Ui, t: &Tok, id: Id, anchor: &Response, items: &[(String, bool)]) -> Option<usize> {
+    let mut picked = None;
+    if anchor.clicked() { ui.memory_mut(|m| m.toggle_popup(id)); }
+    let w = anchor.rect.width().max(200.0);
+    egui::popup_below_widget(ui, id, anchor, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+        ui.set_min_width(w); ui.spacing_mut().item_spacing.y = 2.0;
+        for (i, (label, on)) in items.iter().enumerate() {
+            let (r, resp) = ui.allocate_exact_size(vec2(w, 38.0), Sense::click());
+            let (h, _, _) = state(ui, &resp, *on, label);
+            ui.painter().rect_filled(r, Rounding::same(12.0), lerp(if *on { t.secondary_container } else { Color32::TRANSPARENT }, t.on_surface.gamma_multiply(0.08), h * 0.8));
+            ui.painter().text(pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER, label, if *on { medium(13.5) } else { FontId::proportional(13.5) }, if *on { t.on_secondary_container } else { t.on_surface });
+            if *on { svg::icon(ui.painter(), "check", pos2(r.right() - 18.0, r.center().y), 16.0, t.on_secondary_container); }
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { picked = Some(i); }
+        }
+    });
+    picked
+}
+/// An outlined chip that opens a menu: "Default model ▾".
+pub fn chip_menu(ui: &mut Ui, t: &Tok, id: Id, label: &str, items: &[(String, bool)]) -> Option<usize> { chip_menu_ex(ui, t, id, label, items, false) }
+pub fn chip_menu_ex(ui: &mut Ui, t: &Tok, id: Id, label: &str, items: &[(String, bool)], filled: bool) -> Option<usize> {
+    let font = medium(13.0);
+    let g = ui.painter().layout_no_wrap(label.to_string(), font.clone(), t.on_surface);
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 44.0, 34.0), Sense::click());
+    let (h, p, _) = state(ui, &resp, false, "cm");
+    let r = rect.shrink(p * 0.8);
+    ui.painter().rect(r, Rounding::same(r.height() / 2.0), lerp(if filled { t.high } else { Color32::TRANSPARENT }, t.on_surface.gamma_multiply(0.1), h), if filled { Stroke::NONE } else { Stroke::new(1.0, t.outline) });
+    ui.painter().text(pos2(r.left() + 16.0, r.center().y), Align2::LEFT_CENTER, label, font, t.on_surface);
+    svg::icon(ui.painter(), "chevd", pos2(r.right() - 16.0, r.center().y), 14.0, t.on_variant);
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    popup_menu(ui, t, id, &resp, items)
+}
