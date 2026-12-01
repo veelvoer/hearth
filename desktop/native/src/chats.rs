@@ -5,9 +5,10 @@ use crate::md;
 use crate::svg;
 use crate::theme::{R_L, R_M};
 use crate::ui::{self, Kind};
-use eframe::egui::{self, pos2, vec2, Align, Color32, Layout, Margin, RichText, Rounding, ScrollArea, Sense, Stroke, Ui};
+use eframe::egui::{self, Id, pos2, vec2, Align, Color32, Layout, Margin, RichText, Rounding, ScrollArea, Sense, Stroke, Ui};
 
 const INSET: f32 = 104.0;
+fn simple_hides(name: &str) -> bool { let _ = name; true }
 fn is_plan_tool(name: &str) -> bool { matches!(name, "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet" | "TodoWrite") }
 
 impl App {
@@ -49,7 +50,7 @@ impl App {
                 let items: Vec<&Sess> = sessions.iter().filter(|s| f(s) && (q.is_empty() || s.title.to_lowercase().contains(&q))).collect();
                 if items.is_empty() { continue; } any = true;
                 ui.add_space(8.0); ui.label(ui::label_m(&t, name, 12.0).color(t.on_variant)); ui.add_space(2.0);
-                for s in items { self.chat_row(ui, s); }
+                for s in items { let k = { let c = ui.ctx().clone(); c.data_mut(|d| { let n = d.get_temp::<usize>(Id::new("row_i")).unwrap_or(0); d.insert_temp(Id::new("row_i"), n + 1); n }) }; let age = if t.motion { ui::page_age(ui.ctx()) } else { 9.0 }; ui::enter(ui, 0.05 + k.min(12) as f32 * 0.03, age, 22.0, |ui| self.chat_row(ui, s)); }
             }
             if !any { ui.add_space(24.0); ui.vertical_centered(|ui| ui.label(ui::muted(&t, "No chats yet. Start one with +.", 13.0))); }
         });
@@ -100,8 +101,13 @@ impl App {
         let avail = ui.available_width(); let w = (avail - 32.0).min(820.0); let pad = (avail - w) / 2.0;
         ScrollArea::vertical().id_source(("msgs", id)).max_height(h.max(120.0)).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
             ui.add_space(12.0);
+            let loaded = self.st.lock().unwrap().msgs.contains_key(id);
+            if loaded && !self.msg_known.contains_key(id) { self.msg_known.insert(id.to_string(), msgs.len()); }
+            let known = self.msg_known.get(id).copied().unwrap_or(usize::MAX);
             for (i, m) in msgs.iter().enumerate() {
-                ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.message(ui, id, i, m); }); });
+                let key = format!("{id}:{i}");
+                let age = if i >= known && t.motion { self.msg_seen.entry(key).or_insert_with(std::time::Instant::now).elapsed().as_secs_f32() } else { 9.0 };
+                ui::enter(ui, 0.0, age, 40.0, |ui| { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.message(ui, id, i, m); }); }); });
                 ui.add_space(8.0);
             }
             if let Some(r) = &run { if !r.done { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w);
@@ -120,7 +126,7 @@ impl App {
                 egui::Frame::none().fill(t.primary_container).rounding(Rounding { nw: 20.0, ne: 20.0, sw: 20.0, se: 6.0 }).inner_margin(Margin::symmetric(14.0, 10.0)).show(ui, |ui| {
                     ui.set_max_width(ui.available_width() * 0.8);
                     ui.label(RichText::new(&m.text).color(t.on_primary_container).size(14.0)); }); }); }
-            "tool" => { if !is_plan_tool(&m.name) { self.tool_row(ui, &format!("{id}{i}"), m); } }
+            "tool" => { if !is_plan_tool(&m.name) && !self.flag("simpleView", false) { self.tool_row(ui, &format!("{id}{i}"), m); } }
             _ => md::render(ui, &m.text, &t),
         }
     }

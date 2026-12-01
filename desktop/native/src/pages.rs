@@ -116,6 +116,9 @@ impl App {
             let mut any = false;
             for s in sessions.iter().filter(|s| match self.hist_filter { 1 => !s.talk, 2 => s.talk, 3 => s.pinned, _ => true } && (q.is_empty() || s.title.to_lowercase().contains(&q))) {
                 any = true;
+                let k = ui.ctx().data_mut(|d| { let n = d.get_temp::<usize>(egui::Id::new("row_i")).unwrap_or(0); d.insert_temp(egui::Id::new("row_i"), n + 1); n });
+                let age = if t.motion { ui::page_age(ui.ctx()) } else { 9.0 };
+                ui::enter(ui, 0.05 + k.min(12) as f32 * 0.03, age, 22.0, |ui| {
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
                 let (h, _, _) = ui::state(ui, &resp, false, &s.id);
                 ui.painter().rect_filled(r, Rounding::same(R_M), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.06), h));
@@ -124,118 +127,11 @@ impl App {
                 ui::fit_text(ui.painter(), pos2(r.left() + 14.0, r.top() + 39.0), egui::Align2::LEFT_CENTER, &format!("{} · {} tokens", ui::ago(s.mtime), ui::short(s.tokens)), egui::FontId::proportional(12.0), t.on_variant, w);
                 ui.painter().text(pos2(r.right() - 14.0, r.center().y), egui::Align2::RIGHT_CENTER, format!("€{:.2}", s.cost), egui::FontId::proportional(12.5), t.on_variant);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { open = Some(s.id.clone()); }
+                });
             }
             if !any { ui.add_space(30.0); ui.vertical_centered(|ui| ui.label(ui::muted(&t, "Nothing here yet.", 13.0))); }
             if let Some(id) = open { self.tab = crate::app::Tab::Chats; self.open(&id); }
         });
-    }
-
-    fn switch(&self, ui: &mut Ui, title: &str, sub: &str, on: bool) -> bool {
-        let t = self.t; let mut flip = false;
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| { ui.set_width(ui.available_width() - 70.0); ui.label(ui::label_m(&t, title, 13.5)); ui.label(ui::muted(&t, sub, 12.0)); });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (r, resp) = ui.allocate_exact_size(vec2(52.0, 32.0), Sense::click());
-                let a = ui.ctx().animate_bool_with_time(resp.id, on, if t.motion { 0.18 } else { 0.0 });
-                ui.painter().rect_filled(r, Rounding::same(16.0), ui::lerp(t.highest, t.primary, a));
-                ui.painter().circle_filled(pos2(r.left() + 16.0 + 20.0 * a, r.center().y), 8.0 + 4.0 * a, ui::lerp(t.outline, t.on_primary, a));
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { flip = true; }
-            });
-        });
-        flip
-    }
-
-    pub fn settings_page(&mut self, ui: &mut Ui) {
-        let t = self.t;
-        let (safety, status, version, linked, online) = { let st = self.st.lock().unwrap(); (st.safety.clone(), st.data.get("status").cloned().unwrap_or(Value::Null), st.version.clone(), st.linked.clone(), st.online) };
-        let full = ui.max_rect();
-        let nav = egui::Rect::from_min_max(full.min + vec2(12.0, 12.0), pos2(full.min.x + 230.0, full.max.y - INSET));
-        let body = egui::Rect::from_min_max(pos2(nav.max.x + 12.0, full.min.y), pos2(full.max.x, full.max.y));
-        ui.allocate_ui_at_rect(nav, |ui| {
-            ui.label(RichText::new("Settings").font(ui::medium(22.0)).color(t.on_surface)); ui.add_space(8.0);
-            for p in ["Devices", "Sync", "Appearance", "Notifications", "Server", "Keys and permissions", "About"] {
-                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
-                let on = self.set_page == p; let (h, _, a) = ui::state(ui, &resp, on, p);
-                ui.painter().rect_filled(r, Rounding::same(22.0), ui::lerp(ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.06), h), t.secondary_container, a));
-                ui.painter().text(pos2(r.left() + 18.0, r.center().y), egui::Align2::LEFT_CENTER, p, ui::medium(13.5), ui::lerp(t.on_surface, t.on_secondary_container, a));
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.set_page = p.to_string(); }
-            }
-        });
-        ui.allocate_ui_at_rect(body, |ui| page(ui, "settings", |ui| {
-            ui.label(RichText::new(self.set_page.clone()).font(ui::medium(22.0)).color(t.on_surface)); ui.add_space(10.0);
-            let (data_sync, comps, opts) = { let st = self.st.lock().unwrap(); (st.data.get("sync").cloned().unwrap_or(Value::Null), st.data.get("computers").cloned().unwrap_or(Value::Null), st.data.get("opts").cloned().unwrap_or(Value::Null)) };
-            match self.set_page.as_str() {
-                "Devices" => {
-                    ui::card(ui, &t, t.container, R_L, 18.0, |ui| { ui.set_width(ui.available_width());
-                        ui.label(ui::label_m(&t, "This computer", 14.0));
-                        ui.label(ui::muted(&t, &format!("{} · Hearth {}", if online { "Server online" } else { "Server unreachable" }, if version.is_empty() { api::s(&status, "version") } else { version.clone() }), 12.5));
-                        for c in api::arr(&comps) { ui.add_space(6.0); ui.horizontal(|ui| { ui::dot(ui, if api::b(&c, "online") { t.ok } else { t.outline }, 8.0); ui.label(RichText::new(api::s(&c, "name")).color(t.on_surface)); ui.label(ui::muted(&t, &api::s(&c, "kind"), 12.0)); }); }
-                    });
-                    ui.add_space(10.0);
-                    ui::card(ui, &t, t.container, R_L, 18.0, |ui| { ui.set_width(ui.available_width());
-                        ui.label(ui::label_m(&t, "Connect to a server", 14.0));
-                        if !linked.is_empty() { ui.label(ui::muted(&t, &format!("Linked to {linked}"), 12.5)); }
-                        ui.add_space(6.0);
-                        field(ui, &t, &mut self.pair_addr, "Server address"); ui.add_space(6.0); field(ui, &t, &mut self.pair_code, "Pairing code");
-                        ui.add_space(10.0);
-                        if ui::button(ui, &t, "Connect", Kind::Filled, !self.pair_addr.trim().is_empty() && !self.pair_code.trim().is_empty() && !self.pairing).clicked() { self.pair(); }
-                    });
-                }
-                "Sync" => { ui::card(ui, &t, t.container, R_L, 18.0, |ui| { ui.set_width(ui.available_width());
-                    let on = api::b(&data_sync, "linked");
-                    ui.label(ui::label_m(&t, if on { "Synced with your server" } else { "Not connected to a server" }, 14.0));
-                    if on { let last = &data_sync["last"];
-                        row(ui, &t, "Last sync", &if last["at"].is_number() { ui::ago(api::n(last, "at")) + " ago" } else { "never".into() });
-                        row(ui, &t, "Chats on this computer", &api::n(&data_sync, "localChats").to_string());
-                        row(ui, &t, "Waiting to send", &api::n(&data_sync, "waiting").to_string());
-                        row(ui, &t, "Files", &api::n(&data_sync["files"]["last"], "files").to_string()); }
-                    else { ui.label(ui::muted(&t, "Connect under Devices to keep chats on all your devices.", 13.0)); }
-                }); }
-                "Appearance" => {
-                    ui::card(ui, &t, t.container, R_L, 18.0, |ui| { ui.set_width(ui.available_width());
-                        ui.label(ui::label_m(&t, "Theme", 14.0)); ui.add_space(4.0);
-                        ui.horizontal(|ui| { let cur = self.setting("theme").as_str().unwrap_or("system").to_string();
-                            for (k, n) in [("system", "System"), ("dark", "Dark"), ("light", "Light")] { if ui::chip(ui, &t, n, cur == k).clicked() { self.set_setting("theme", json!(k)); } } });
-                        ui.add_space(12.0); ui.label(ui::label_m(&t, "Colors", 14.0)); ui.add_space(4.0);
-                        ui.horizontal(|ui| { let cur = self.setting("palette").as_str().unwrap_or("system").to_string();
-                            for (k, n) in [("system", "From the desktop"), ("custom", "Own accent")] { if ui::chip(ui, &t, n, cur == k).clicked() { self.set_setting("palette", json!(k)); } } });
-                        ui.add_space(8.0);
-                        ui.horizontal_wrapped(|ui| { let cur = self.setting("customAccent").as_str().unwrap_or("").to_lowercase();
-                            for hx in ["#2E9A4E", "#3B82F6", "#8B5CF6", "#EC4899", "#EF4444", "#F59E0B", "#14B8A6"] {
-                                let c = crate::theme::hex(hx).unwrap_or(t.primary); let (r, resp) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
-                                ui.painter().circle_filled(r.center(), 14.0, c);
-                                if cur == hx.to_lowercase() { ui.painter().circle_stroke(r.center(), 17.0, egui::Stroke::new(2.0, t.on_surface)); }
-                                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.set_setting("customAccent", json!(hx)); self.set_setting("palette", json!("custom")); } } });
-                        ui.add_space(12.0);
-                        let mo = self.setting("motion").as_bool().unwrap_or(true);
-                        if self.switch(ui, "Motion", "Animations and transitions", mo) { self.set_setting("motion", json!(!mo)); }
-                    });
-                }
-                "Notifications" => { ui::card(ui, &t, t.container, R_L, 18.0, |ui| { ui.set_width(ui.available_width());
-                    let on = self.setting("notify").as_bool().unwrap_or(true);
-                    if self.switch(ui, "Desktop notifications", "When Claude is done or needs your OK and the window is in the background", on) { self.set_setting("notify", json!(!on)); }
-                }); }
-                "Server" => { ui::card(ui, &t, t.container, R_L, 18.0, |ui| { ui.set_width(ui.available_width());
-                    row(ui, &t, "Version", &api::s(&status, "version")); row(ui, &t, "Build", &api::s(&status, "build")); row(ui, &t, "Chats working", &api::n(&status, "listeners").to_string());
-                    ui.add_space(10.0);
-                    let ac = api::b(&opts, "autoContinue");
-                    if self.switch(ui, "Continue after a limit", "Claude carries on by itself when a usage limit resets", ac) { self.api.set_opts(json!({"autoContinue": !ac})); }
-                }); }
-                "Keys and permissions" => {
-                    ui::card(ui, &t, t.container, R_L, 18.0, |ui| { ui.set_width(ui.available_width());
-                        let plans = api::b(&safety, "plans");
-                        if self.switch(ui, "Plan with every task", "Claude lists the steps it will take", plans) { self.api.set_safety(json!({"plans": !plans})); }
-                        ui.add_space(10.0);
-                        let imp = api::b(&safety, "improve");
-                        if self.switch(ui, "Improve my messages", "Offer a better wording before sending", imp) { self.api.set_safety(json!({"improve": !imp})); }
-                        ui.add_space(10.0);
-                        let k = &safety["apiKey"];
-                        row(ui, &t, "Anthropic API key", &if api::b(k, "set") { format!("set, ends in {}", api::s(k, "ends")) } else { "not set".into() });
-                    });
-                }
-                _ => { ui::card(ui, &t, t.container, R_L, 18.0, |ui| { ui.set_width(ui.available_width()); ui.label(ui::label_m(&t, "Hearth Native", 15.0)); ui.label(ui::muted(&t, &format!("Version {}", env!("CARGO_PKG_VERSION")), 12.5)); }); }
-            }
-        }));
     }
 
     pub fn pair(&mut self) {

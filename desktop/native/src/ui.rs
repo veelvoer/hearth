@@ -15,10 +15,12 @@ pub fn state(ui: &Ui, r: &Response, on: bool, id: &str) -> (f32, f32, f32) {
 
 #[derive(Clone, Copy, PartialEq)] pub enum Kind { Filled, Tonal, Outlined, Text }
 
-pub fn button(ui: &mut Ui, t: &Tok, label: &str, kind: Kind, enabled: bool) -> Response {
+pub fn button(ui: &mut Ui, t: &Tok, label: &str, kind: Kind, enabled: bool) -> Response { button_w(ui, t, label, kind, enabled, None) }
+/// A button, optionally as wide as `w`.
+pub fn button_w(ui: &mut Ui, t: &Tok, label: &str, kind: Kind, enabled: bool, w: Option<f32>) -> Response {
     let font = medium(14.0);
     let g = ui.painter().layout_no_wrap(label.to_string(), font.clone(), t.on_surface);
-    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 32.0, 40.0), if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, resp) = ui.allocate_exact_size(vec2(w.unwrap_or(g.size().x + 32.0), 40.0), if enabled { Sense::click() } else { Sense::hover() });
     let (h, p, _) = state(ui, &resp, false, "b");
     let r = rect.shrink(p * 1.0);
     let (fill, fg, stroke) = match kind {
@@ -61,8 +63,90 @@ pub fn icon_button(ui: &mut Ui, t: &Tok, name: &str, tip: &str, kind: Kind, enab
 }
 
 pub fn card<R>(ui: &mut Ui, t: &Tok, fill: Color32, radius: f32, margin: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
-    egui::Frame::none().fill(fill).rounding(Rounding::same(radius)).inner_margin(egui::Margin::same(margin)).show(ui, add).inner
+    let i = card_index(ui.ctx());
+    let age = if t.motion { page_age(ui.ctx()) } else { 9.0 };
+    enter(ui, 0.04 + i.min(10) as f32 * 0.038, age, 26.0, |ui| egui::Frame::none().fill(fill).rounding(Rounding::same(radius)).inner_margin(egui::Margin::same(margin)).show(ui, add).inner)
 }
+
+// ───────── motion: the springs of Material 3 Expressive ─────────
+/// A damped spring sampled at `t` seconds (damping 0.72, stiffness 320): 0 at the start, a small overshoot, then 1.
+pub fn spring_p(t: f32) -> f32 {
+    if t <= 0.0 { return 0.0; }
+    let (z, w) = (0.72f32, 320f32.sqrt()); let wd = w * (1.0 - z * z).sqrt();
+    1.0 - (-z * w * t).exp() * ((wd * t).cos() + (z * w / wd) * (wd * t).sin())
+}
+pub fn page_age(ctx: &egui::Context) -> f32 { ctx.data(|d| d.get_temp::<f32>(Id::new("page_age"))).unwrap_or(9.0) }
+fn card_index(ctx: &egui::Context) -> usize { ctx.data_mut(|d| { let n = d.get_temp::<usize>(Id::new("card_i")).unwrap_or(0); d.insert_temp(Id::new("card_i"), n + 1); n }) }
+/// Fades `add` in and lets it rise into place on the spring, `delay` seconds after `age` started. Nothing changes once it has arrived.
+pub fn enter<R>(ui: &mut Ui, delay: f32, age: f32, dy: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let el = age - delay;
+    if el >= 0.9 { return add(ui); }
+    ui.ctx().request_repaint();
+    let a = (el / 0.22).clamp(0.0, 1.0);
+    let off = (1.0 - spring_p(el)) * dy;
+    ui.scope(|ui| {
+        ui.set_opacity(a);
+        let start = ui.painter().add(Shape::Noop);
+        let r = add(ui);
+        let end = ui.painter().add(Shape::Noop);
+        let layer = ui.layer_id();
+        ui.ctx().graphics_mut(|g| g.entry(layer).transform_range(start, end, egui::emath::TSTransform::from_translation(vec2(0.0, off))));
+        r
+    }).inner
+}
+/// One value that chases `target` on a spring (damping `z`, stiffness `k`). Returns (value, speed). Without motion it jumps.
+pub fn spring(ctx: &egui::Context, id: Id, target: f32, z: f32, k: f32, motion: bool) -> (f32, f32) {
+    let (mut x, mut v) = ctx.data(|d| d.get_temp::<(f32, f32)>(id)).unwrap_or((target, 0.0));
+    if !motion { ctx.data_mut(|d| d.insert_temp(id, (target, 0.0))); return (target, 0.0); }
+    let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.033); let h = dt / 4.0;
+    for _ in 0..4 { let a = -k * (x - target) - 2.0 * z * k.sqrt() * v; v += a * h; x += v * h; }
+    if (x - target).abs() < 0.05 && v.abs() < 1.0 { x = target; v = 0.0; } else { ctx.request_repaint(); }
+    ctx.data_mut(|d| d.insert_temp(id, (x, v)));
+    (x, v)
+}
+
+// ───────── settings pieces ─────────
+/// The head of a card: icon and name on the left, a small "i" on the right that explains the card when you rest on it.
+pub fn card_head(ui: &mut Ui, t: &Tok, icon: &str, title: &str, info: &str) {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+        svg::icon(ui.painter(), icon, r.center(), 20.0, t.on_variant);
+        ui.label(egui::RichText::new(title).font(medium(13.5)).color(t.on_variant));
+        if !info.is_empty() { ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+            svg::icon(ui.painter(), "info", r.center(), 18.0, if resp.hovered() { t.on_surface } else { t.on_variant });
+            resp.on_hover_ui(|ui| { ui.set_max_width(340.0); ui.label(info); });
+        }); }
+    });
+    ui.add_space(8.0);
+}
+/// "● OK" or "● Check", the small status pill.
+pub fn pill(ui: &mut Ui, t: &Tok, ok: bool) {
+    let c = if ok { t.ok } else { lerp(t.error, t.on_surface, 0.2) };
+    let label = if ok { "OK" } else { "Check" };
+    let g = ui.painter().layout_no_wrap(label.into(), medium(12.5), c);
+    let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 30.0, 24.0), Sense::hover());
+    ui.painter().circle_filled(pos2(r.left() + 9.0, r.center().y), 3.5, c);
+    ui.painter().galley(pos2(r.left() + 19.0, r.center().y - g.size().y / 2.0), g, c);
+}
+/// An on/off switch that glides.
+pub fn toggle(ui: &mut Ui, t: &Tok, on: bool) -> bool {
+    let (r, resp) = ui.allocate_exact_size(vec2(52.0, 32.0), Sense::click());
+    let (_, p, _) = state(ui, &resp, on, "t");
+    let a = if t.motion { ui.ctx().animate_bool_with_time_and_easing(resp.id, on, 0.24, egui::emath::easing::cubic_out) } else if on { 1.0 } else { 0.0 };
+    ui.painter().rect(r, Rounding::same(16.0), lerp(t.highest, t.primary, a), Stroke::new(2.0, lerp(t.outline, t.primary, a)));
+    let rad = 8.0 + 4.0 * a + 2.0 * p;
+    ui.painter().circle_filled(pos2(r.left() + 16.0 + 20.0 * a, r.center().y), rad, lerp(t.outline, t.on_primary, a));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+/// A row with words on the left (they wrap) and something on the right, centered on the row.
+pub fn row2(ui: &mut Ui, reserve: f32, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
+    let full = ui.available_width(); let x0 = ui.cursor().left();
+    let r = ui.scope(|ui| { ui.set_max_width((full - reserve - 10.0).max(60.0)); ui.vertical(left); }).response.rect;
+    let rr = Rect::from_center_size(pos2(x0 + full - reserve / 2.0, r.center().y), vec2(reserve, r.height().max(36.0)));
+    ui.allocate_ui_at_rect(rr, |ui| { ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right); });
+}
+
 pub fn dot(ui: &mut Ui, c: Color32, size: f32) { let (r, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover()); ui.painter().circle_filled(r.center(), size / 2.0, c); }
 pub fn label_m(t: &Tok, s: &str, size: f32) -> egui::RichText { egui::RichText::new(s).font(medium(size)).color(t.on_surface) }
 pub fn muted(t: &Tok, s: &str, size: f32) -> egui::RichText { egui::RichText::new(s).size(size).color(t.on_variant) }
@@ -129,4 +213,10 @@ pub fn fit_text(pt: &Painter, pos: Pos2, anchor: egui::Align2, text: &str, font:
     while lo < hi { let mid = (lo + hi + 1) / 2; let s: String = chars[..mid].iter().collect::<String>() + "…"; if pt.layout_no_wrap(s, font.clone(), color).size().x <= w { lo = mid; } else { hi = mid - 1; } }
     let s: String = chars[..lo].iter().collect::<String>().trim_end().to_string() + "…";
     let g = pt.layout_no_wrap(s, font, color); let r = anchor.anchor_size(pos, g.size()); pt.galley(r.min, g, color);
+}
+
+/// "just now", "5 min ago", "3 h ago", "2 d ago".
+pub fn ago_long(ms: f64) -> String {
+    let m = ((chrono::Utc::now().timestamp_millis() as f64 - ms) / 60000.0).max(0.0) as i64;
+    if m < 1 { "just now".into() } else if m < 60 { format!("{m} min ago") } else if m < 1440 { format!("{} h ago", m / 60) } else { format!("{} d ago", m / 1440) }
 }

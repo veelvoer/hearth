@@ -47,7 +47,7 @@ pub struct Store {
 }
 pub type Shared = Arc<Mutex<Store>>;
 
-pub struct Api { pub base: String, pub token: String, pub st: Shared, pub ctx: eframe::egui::Context, pub focus: AtomicBool, pub watch: Mutex<String>, pub tab: std::sync::atomic::AtomicU8 }
+pub struct Api { pub base: String, pub token: String, pub st: Shared, pub ctx: eframe::egui::Context, pub focus: AtomicBool, pub watch: Mutex<String>, pub tab: std::sync::atomic::AtomicU8, pub dir: std::path::PathBuf }
 
 impl Api {
     fn agent(secs: u64) -> ureq::Agent { ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(4)).timeout(Duration::from_secs(secs)).build() }
@@ -60,6 +60,35 @@ impl Api {
             Err(e) => Err(format!("Cannot reach the relay: {e}")),
         }
     }
+    /// The place the settings cards talk to: the linked server when there is one, else this computer.
+    pub fn hub(&self) -> (String, String) {
+        if let Ok(t) = std::fs::read_to_string(self.dir.join("link.json")) { if let Ok(j) = serde_json::from_str::<Value>(&t) { let (u, k) = (s(&j, "url"), s(&j, "token")); if !u.is_empty() && !k.is_empty() { return (u.trim_end_matches('/').to_string(), k); } } }
+        if let Ok(t) = std::fs::read_to_string(self.dir.join("state.json")) { if let Ok(j) = serde_json::from_str::<Value>(&t) { if let Some(m) = arr(&j["machines"]).into_iter().find(|m| b(m, "secure")) {
+            let (h, p, k) = (s(&m, "host"), n(&m, "port") as u32, s(&m, "token"));
+            if !h.is_empty() && !k.is_empty() { return (if p == 443 { format!("https://{h}") } else { format!("http://{h}:{p}") }, k); } } } }
+        (self.base.clone(), self.token.clone())
+    }
+    pub fn hcall(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
+        let (base, token) = self.hub();
+        let req = Self::agent(20).request(method, &format!("{base}{path}")).set("Authorization", &format!("Bearer {token}"));
+        let res = match body { Some(b) => req.send_json(b), None => req.call() };
+        match res {
+            Ok(r) => r.into_json::<Value>().map_err(|e| e.to_string()),
+            Err(ureq::Error::Status(c, r)) => Err(r.into_json::<Value>().ok().map(|j| s(&j, "error")).filter(|e| !e.is_empty()).unwrap_or(format!("The server said {c}"))),
+            Err(e) => Err(format!("Cannot reach the server: {e}")),
+        }
+    }
+    /// Loads a value for a card into the shared cache (the hub, not this computer, unless `local`).
+    pub fn hfetch(&self, key: &str, path: &str, local: bool) {
+        let r = if local { self.call("GET", path, None) } else { self.hcall("GET", path, None) };
+        let k = key.to_string(); self.set(move |st| { match r { Ok(v) => { st.data.insert(k, v); } Err(e) => { st.data.insert(k, json!({"_error": e})); } } });
+    }
+    /// A change from a card: sends it, tells you if it failed, loads the card again.
+    pub fn act(self: &Arc<Self>, path: &str, body: Value, key: &str, get: &str, local: bool) {
+        let (me, path, get, key) = (self.clone(), path.to_string(), get.to_string(), key.to_string());
+        std::thread::spawn(move || { let r = if local { me.call("POST", &path, Some(body)) } else { me.hcall("POST", &path, Some(body)) }; if let Err(e) = r { me.toast(e); } me.hfetch(&key, &get, local); });
+    }
+    pub fn put(&self, k: &str, v: Value) { let k = k.to_string(); self.set(move |st| { st.data.insert(k, v); }); }
     pub fn toast(&self, t: impl Into<String>) { self.st.lock().unwrap().toast = Some((t.into(), Instant::now())); self.ctx.request_repaint(); }
     fn set(&self, f: impl FnOnce(&mut Store)) { f(&mut self.st.lock().unwrap()); self.ctx.request_repaint(); }
 
@@ -130,6 +159,38 @@ impl Api {
         });
     }
     pub fn set_opts(self: &Arc<Self>, patch: Value) { let me = self.clone(); std::thread::spawn(move || { if let Err(e) = me.call("POST", "/admin/options", Some(patch)) { me.toast(e); } me.fetch("opts", "/admin/options"); }); }
+    /// Looks on GitHub for a newer version of Hearth.
+    pub fn check_update(self: &Arc<Self>) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let r = ureq::get("https://api.github.com/repos/veelvoer/hearth/releases/latest").set("User-Agent", "hearth-native").timeout(Duration::from_secs(15)).call();
+            let v = match r.ok().and_then(|r| r.into_json::<Value>().ok()) { Some(j) => json!({"latest": s(&j, "tag_name").trim_start_matches('v'), "body": s(&j, "body"), "url": s(&j, "html_url"), "at": chrono::Utc::now().timestamp_millis()}), None => json!({"_error": "Could not reach GitHub."}) };
+            me.set(move |st| { st.data.insert("update".into(), v); });
+        });
+    }
+    /// Downloads the new app, puts it in place of this one and starts it.
+    pub fn install_update(self: &Arc<Self>, ver: String) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            #[cfg(target_os = "linux")]
+            {
+                let url = format!("https://github.com/veelvoer/hearth/releases/download/v{ver}/Hearth-native-{ver}-linux-x86_64");
+                me.toast("Downloading the new version…");
+                let res = (|| -> Result<(), String> {
+                    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                    let r = ureq::get(&url).timeout(Duration::from_secs(600)).call().map_err(|e| format!("Download failed: {e}"))?;
+                    let tmp = exe.with_extension("new");
+                    { let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?; let n = std::io::copy(&mut r.into_reader(), &mut f).map_err(|e| e.to_string())?; if n < 5_000_000 { let _ = std::fs::remove_file(&tmp); return Err("The download is too small. Try again later.".into()); } }
+                    use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+                    std::fs::rename(&tmp, &exe).map_err(|e| e.to_string())?;
+                    std::process::Command::new(&exe).spawn().map_err(|e| e.to_string())?; Ok(())
+                })();
+                match res { Ok(()) => { me.toast("Updated. Restarting…"); std::thread::sleep(Duration::from_millis(600)); std::process::exit(0); } Err(e) => me.toast(e) }
+            }
+            #[cfg(not(target_os = "linux"))]
+            { let _ = &ver; me.toast("Open the release page to update."); }
+        });
+    }
     pub fn stop(self: &Arc<Self>, id: String) { let me = self.clone(); std::thread::spawn(move || { let _ = me.call("POST", "/stop", Some(json!({"session": id}))); me.load_sessions(); }); }
     pub fn pin(self: &Arc<Self>, id: String, on: bool) { let me = self.clone(); std::thread::spawn(move || { let _ = me.call("POST", "/chat-tags", Some(json!({"id": id, "pin": on}))); me.load_sessions(); }); }
     pub fn set_safety(self: &Arc<Self>, patch: Value) { let me = self.clone(); std::thread::spawn(move || { if let Err(e) = me.call("POST", "/admin/safety", Some(patch)) { me.toast(e); } me.load_safety(); }); }

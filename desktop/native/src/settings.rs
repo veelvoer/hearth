@@ -1,0 +1,368 @@
+//! Settings: the same menu as the web-based app (groups on the left, a search, the cards of one place on the right).
+use crate::api::{self, arr, b, n, s};
+use crate::app::App;
+use crate::svg;
+use crate::theme::{R_L, R_M};
+use crate::ui::{self, Kind};
+use eframe::egui::{self, pos2, vec2, Align, Color32, Id, Layout, Margin, RichText, Rounding, ScrollArea, Sense, Shape, Ui};
+use serde_json::{json, Value};
+
+const INSET: f32 = 104.0;
+/// id, icon, label, group, words the search also looks at
+const NAV: [(&str, &str, &str, &str, &str); 9] = [
+    ("devices", "devices", "Devices", "Connection", "sync your devices computers servers phone pair projects chats"),
+    ("updates", "sync", "Updates", "Connection", "update version github release"),
+    ("notifications", "bell", "Notifications", "App", "alerts call me notify needs your ok question done test"),
+    ("look", "paint", "Appearance", "App", "mode theme dark light accent color animations simple view startup login"),
+    ("routines", "clock", "Routines", "Server", "routine schedule remember notes memory what it did"),
+    ("server", "server", "Server", "Server", "memory usage runs out health check safety backup budget spending plan improve never allow"),
+    ("tools", "tool", "Keys and permissions", "Server", "api key keys permissions root full auto tool command"),
+    ("help", "support", "Help", "More", "support contact email bug"),
+    ("about", "info", "About", "More", "version source release notes"),
+];
+
+impl App {
+    pub fn d(&self, k: &str) -> Value { self.st.lock().unwrap().data.get(k).cloned().unwrap_or(Value::Null) }
+    pub fn flag(&self, k: &str, def: bool) -> bool { self.setting(k).as_bool().unwrap_or(def) }
+    pub fn val(&self, k: &str) -> String { self.form.get(k).cloned().unwrap_or_default() }
+    /// A text field in the surface tones; what you type is kept under `key`.
+    pub fn input(&mut self, ui: &mut Ui, key: &str, hint: &str, pass: bool) {
+        let t = self.t; let sref = self.form.entry(key.to_string()).or_default();
+        egui::Frame::none().fill(t.high).rounding(Rounding::same(R_M)).inner_margin(Margin::symmetric(14.0, 9.0)).show(ui, |ui| { ui.add(egui::TextEdit::singleline(sref).hint_text(hint).password(pass).frame(false).desired_width(f32::INFINITY)); });
+        ui.add_space(6.0);
+    }
+    /// Words on the left, a switch on the right. True when it was pressed.
+    pub fn sw(&self, ui: &mut Ui, title: &str, sub: &str, on: bool) -> bool {
+        let t = self.t; let mut hit = false;
+        ui::row2(ui, 62.0, |ui| { ui.label(RichText::new(title).size(14.0).color(t.on_surface)); if !sub.is_empty() { ui.label(ui::muted(&t, sub, 12.5)); } }, |ui| { hit = ui::toggle(ui, &t, on); });
+        ui.add_space(8.0); hit
+    }
+    /// A switch that is one of the settings of the app.
+    pub fn trow(&self, ui: &mut Ui, key: &str, def: bool, title: &str, sub: &str) { let on = self.flag(key, def); if self.sw(ui, title, sub, on) { self.set_setting(key, json!(!on)); } }
+    /// The note under a card when its data could not be had. True when it was drawn.
+    pub fn failed(&self, ui: &mut Ui, v: &Value) -> bool {
+        if v.is_null() { ui.label(ui::muted(&self.t, "Loading…", 13.0)); return true; }
+        let e = s(v, "_error"); if e.is_empty() { return false; }
+        let msg = if e.contains("404") || e.to_lowercase().contains("not found") || e.to_lowercase().contains("unknown") { "This server is too old for this. Update it first.".to_string() } else { e };
+        ui.label(RichText::new(msg).size(13.0).color(self.t.error)); true
+    }
+    pub fn act(&self, path: &str, body: Value, key: &str, get: &str) { self.api.act(path, body, key, get, false); }
+    pub fn small_btn(&self, ui: &mut Ui, label: &str) -> bool { ui::button(ui, &self.t, label, Kind::Outlined, true).clicked() }
+    pub fn gap(&self, ui: &mut Ui) { ui.add_space(14.0); }
+
+    /// The servers and computers the app knows (the same list the web-based app keeps).
+    pub fn machines(&self) -> Vec<Value> { std::fs::read_to_string(self.dir.join("state.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).map(|j| arr(&j["machines"])).unwrap_or_default() }
+    fn remove_machine(&self, id: &str) {
+        let p = self.dir.join("state.json");
+        if let Some(mut j) = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+            if let Some(a) = j.get_mut("machines").and_then(|m| m.as_array_mut()) { a.retain(|m| s(m, "id") != id); }
+            let tmp = p.with_extension("json.native-tmp"); if std::fs::write(&tmp, j.to_string()).is_ok() { let _ = std::fs::rename(&tmp, &p); }
+        }
+    }
+    pub fn goto_setting(&mut self, id: &str) { self.set_page = id.to_string(); self.set_search.clear(); self.page_t0 = std::time::Instant::now(); self.last_fetch = std::time::Instant::now() - std::time::Duration::from_secs(60); }
+
+    /// Loads what the open page shows (again every few seconds while it is open).
+    pub fn settings_refresh(&mut self) {
+        if self.last_fetch.elapsed().as_secs() < 8 { return; }
+        self.last_fetch = std::time::Instant::now();
+        let (a, page) = (self.api.clone(), self.set_page.clone());
+        std::thread::spawn(move || match page.as_str() {
+            "devices" => { a.hfetch("sync", "/sync/status", true); a.hfetch("hubstatus", "/status", false); a.hfetch("computers", "/computers", true); }
+            "updates" => { a.hfetch("status", "/status", true); a.hfetch("hubstatus", "/status", false); }
+            "routines" => { a.hfetch("routines", "/routines", false); a.hfetch("timeline", "/routines/timeline?tail=12", false); a.hfetch("notes", "/memory", false); }
+            "server" => { a.hfetch("memory", "/admin/memory", false); a.hfetch("opts", "/admin/options", false); a.hfetch("safety2", "/admin/safety", false); a.hfetch("decisions", "/admin/decisions?tail=12", false); }
+            "tools" => { a.hfetch("apikeys", "/admin/apikeys", false); a.hfetch("opts", "/admin/options", false); a.hfetch("mcp", "/mcp/catalog", false); }
+            _ => {}
+        });
+    }
+
+    pub fn settings_page(&mut self, ui: &mut Ui) {
+        self.settings_refresh();
+        let full = ui.max_rect();
+        let nav_w = 300.0f32.min(full.width() * 0.4);
+        let nav = egui::Rect::from_min_max(full.min + vec2(16.0, 12.0), pos2(full.min.x + nav_w, full.max.y));
+        let body = egui::Rect::from_min_max(pos2(nav.max.x + 12.0, full.min.y), pos2(full.max.x, full.max.y));
+        ui.allocate_ui_at_rect(nav, |ui| self.settings_nav(ui));
+        ui.allocate_ui_at_rect(body, |ui| {
+            let t = self.t; let avail = ui.available_width(); let w = (avail - 24.0).min(760.0);
+            ScrollArea::vertical().id_source("settings").auto_shrink([false, false]).show(ui, |ui| {
+                ui.horizontal(|ui| { ui.add_space(4.0); ui.vertical(|ui| {
+                    ui.set_width(w); ui.add_space(20.0);
+                    let q = self.set_search.trim().to_lowercase();
+                    let pages = self.nav_items();
+                    let shown: Vec<&(String, &str, &str, &str, &str)> = pages.iter().filter(|p| q.is_empty() || (p.2.to_string() + " " + p.4).to_lowercase().contains(&q)).collect();
+                    let title = if q.is_empty() { pages.iter().find(|p| p.0 == self.set_page).map(|p| p.2).unwrap_or("Devices") } else { "Search results" };
+                    ui::enter(ui, 0.0, ui::page_age(ui.ctx()), 18.0, |ui| ui.label(RichText::new(title).font(ui::medium(24.0)).color(t.on_surface)));
+                    ui.add_space(12.0);
+                    if q.is_empty() { let id = self.set_page.clone(); self.draw_page(ui, &id); }
+                    else if shown.is_empty() { ui.label(ui::muted(&t, &format!("Nothing matches “{}”.", self.set_search), 13.0)); }
+                    else { let ids: Vec<String> = shown.iter().map(|p| p.0.clone()).collect(); for id in ids { self.draw_page(ui, &id); } }
+                    ui.add_space(INSET + 20.0);
+                }); });
+            });
+        });
+    }
+
+    fn nav_items(&self) -> Vec<(String, &'static str, &'static str, &'static str, &'static str)> {
+        let mut v: Vec<_> = NAV.iter().map(|x| (x.0.to_string(), x.1, x.2, x.3, x.4)).collect();
+        if self.flag("betaUnlocked", false) { let at = v.len() - 1; v.insert(at, ("beta".into(), "tour", "Beta features", "More", "beta fun extra cards numbers")); }
+        v
+    }
+
+    fn settings_nav(&mut self, ui: &mut Ui) {
+        let t = self.t;
+        ui.set_max_height(ui.max_rect().height() - INSET);
+        ui::enter(ui, 0.0, ui::page_age(ui.ctx()), 0.0, |ui| ui.label(RichText::new("Settings").font(ui::medium(30.0)).color(t.on_surface)));
+        ui.add_space(14.0);
+        egui::Frame::none().fill(t.high).rounding(Rounding::same(26.0)).inner_margin(Margin::symmetric(18.0, 14.0)).show(ui, |ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.set_search).hint_text("Find a setting").frame(false).desired_width(f32::INFINITY));
+        });
+        ui.add_space(10.0);
+        let q = self.set_search.trim().to_lowercase();
+        let items = self.nav_items();
+        let marker_id = Id::new("snav_marker");
+        let before = ui.ctx().data(|d| d.get_temp::<(f32, f32)>(marker_id)).map(|x| x.0);
+        let slot = ui.painter().add(Shape::Noop);
+        let mut sel: Option<egui::Rect> = None; let mut last = ""; let mut go: Option<String> = None;
+        ScrollArea::vertical().id_source("snav").auto_shrink([false, false]).show(ui, |ui| {
+            for p in items.iter().filter(|p| q.is_empty() || (p.2.to_string() + " " + p.4).to_lowercase().contains(&q)) {
+                if q.is_empty() && p.3 != last { last = p.3; ui.add_space(12.0); ui.label(ui::label_m(&t, p.3, 12.5).color(t.on_variant)); ui.add_space(4.0); }
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
+                let on = p.0 == self.set_page && q.is_empty();
+                if on { sel = Some(r); }
+                let (h, pr, _) = ui::state(ui, &resp, on, &p.0);
+                let near = before.map(|y| (1.0 - (y - r.top()).abs() / 48.0).clamp(0.0, 1.0)).unwrap_or(if on { 1.0 } else { 0.0 });
+                ui.painter().rect_filled(r.shrink(pr), Rounding::same(24.0), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.07), h * (1.0 - near)));
+                let c = ui::lerp(t.on_variant, t.on_secondary_container, near);
+                svg::icon(ui.painter(), p.1, pos2(r.left() + 26.0, r.center().y), 20.0, c);
+                ui.painter().text(pos2(r.left() + 52.0, r.center().y), egui::Align2::LEFT_CENTER, p.2, ui::medium(14.5), ui::lerp(t.on_surface, t.on_secondary_container, near));
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { go = Some(p.0.clone()); }
+            }
+        });
+        if let Some(r) = sel {
+            let (y, v) = ui::spring(ui.ctx(), marker_id, r.top(), 0.8, 380.0, t.motion);
+            let stretch = (v.abs() * 0.02).min(14.0);
+            ui.painter().set(slot, Shape::rect_filled(egui::Rect::from_min_max(pos2(r.left(), y - stretch * 0.5), pos2(r.right(), y + 48.0 + stretch * 0.5)), Rounding::same(24.0), t.secondary_container));
+        }
+        if let Some(id) = go { self.goto_setting(&id); }
+    }
+
+    fn draw_page(&mut self, ui: &mut Ui, id: &str) {
+        match id {
+            "devices" => self.p_devices(ui), "updates" => self.p_updates(ui), "notifications" => self.p_notifications(ui), "look" => self.p_look(ui),
+            "routines" => self.p_routines(ui), "server" => self.p_server(ui), "tools" => self.p_tools(ui), "help" => self.p_help(ui), "beta" => self.p_beta(ui), _ => self.p_about(ui),
+        }
+    }
+
+    pub fn row_status(&self, ui: &mut Ui, name: &str, sub: &str, ok: bool) {
+        let t = self.t;
+        ui::row2(ui, 70.0, |ui| { ui.label(RichText::new(name).size(14.5).color(t.on_surface)); ui.label(ui::muted(&t, sub, 12.5)); }, |ui| ui::pill(ui, &t, ok));
+        ui.add_space(6.0);
+    }
+
+    // ───────── Devices ─────────
+    fn p_devices(&mut self, ui: &mut Ui) {
+        let t = self.t;
+        let (sync, hub, comps, linked) = (self.d("sync"), self.d("hubstatus"), self.d("computers"), self.st.lock().unwrap().linked.clone());
+        ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
+            ui::card_head(ui, &t, "sync", "Sync", "Your project files and chats are kept the same on this computer, your server and your phone. “Sync now” checks right away.");
+            if !b(&sync, "linked") { ui.label(ui::muted(&t, "Not connected to a server yet. Connect one under “Computers and servers” and your files and chats will stay the same everywhere.", 13.0)); return; }
+            let ago = |at: f64| if at > 0.0 { ui::ago_long(at) } else { "not yet".into() };
+            let (f, c) = (&sync["files"]["last"], &sync["last"]);
+            self.row_status(ui, "Project files", &if f.is_object() { format!("{} files kept the same · last check {}", n(f, "files"), ago(n(f, "at"))) } else { "Waiting for the first check".into() }, b(f, "ok"));
+            self.row_status(ui, "Chats", &if c.is_object() { format!("{} chats · last check {}", n(c, "localChats"), ago(n(c, "at"))) } else { "Waiting for the first check".into() }, b(c, "ok"));
+            let rej = arr(&sync["files"]["rejected"]);
+            if !rej.is_empty() { ui.label(ui::muted(&t, "Projects you said no to (they are not copied to this computer):", 12.5)); ui.add_space(4.0);
+                for r in rej { let name = r.as_str().unwrap_or("").to_string(); ui::row2(ui, 130.0, |ui| { ui.label(RichText::new(&name).size(14.0).color(t.on_surface)); }, |ui| { if self.small_btn(ui, "Offer again") { self.api.act("/sync/projects/allow", json!({"names": [name.clone()]}), "sync", "/sync/status", true); } }); ui.add_space(4.0); } }
+            ui.add_space(4.0);
+            if ui::button_w(ui, &t, "Sync now", Kind::Outlined, true, Some(ui.available_width())).clicked() { self.api.act("/sync/now", json!({}), "sync", "/sync/status", true); }
+        });
+        self.gap(ui);
+        ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
+            ui::card_head(ui, &t, "devices", "Your devices", "How the server, this computer, the synced projects folder and your phone fit together.");
+            let _ = &comps; let server = self.machines().into_iter().find(|m| b(m, "secure")).map(|m| json!({"name": s(&m, "name"), "online": !hub.is_null() && s(&hub, "_error").is_empty()}));
+            match server {
+                None => { ui.label(ui::muted(&t, "Connect your server below (paste the pairing link in “Computers and servers”). Then your laptop, the server and your phone work as one: chats and projects stay in sync, and work moves to your laptop whenever it is online.", 13.0)); }
+                Some(sv) => {
+                    let online = b(&sv, "online"); let q = n(&hub, "queued") as i64;
+                    self.row_status(ui, &format!("Server · {}", s(&sv, "name")), &if online { format!("Online. {}", if q > 0 { format!("{q} task(s) waiting for your laptop.") } else { "Nothing waiting.".into() }) } else { "Cannot be reached right now. It reconnects on its own.".into() }, online);
+                    let me = hostname(); let lap = s(&hub, "laptop"); let ok = online && !lap.is_empty() && lap.eq_ignore_ascii_case(&me);
+                    self.row_status(ui, &format!("This laptop · {me}"), if ok { "Linked: the server hands work to it while it is online." } else if online { "Not linked yet (a moment after startup, or restart the app)." } else { "Waiting for the server." }, ok);
+                    self.row_status(ui, "Phone", if n(&hub, "listeners") > 1.0 { "Connected devices are listening for updates." } else { "No phone is connected right now." }, n(&hub, "listeners") > 1.0);
+                    let code = s(&self.d("phone"), "code");
+                    if code.is_empty() { if self.small_btn(ui, "Add a phone") { let a = self.api.clone(); std::thread::spawn(move || match a.hcall("POST", "/pair/new", Some(json!({}))) { Ok(r) => a.put("phone", r), Err(e) => a.toast(e) }); } }
+                    else { ui.label(ui::muted(&t, "On your phone: Settings → Computers and servers → Add. Enter the address and this code (valid 10 minutes):", 12.5));
+                        let c6 = if code.len() == 6 { format!("{} {}", &code[..3], &code[3..]) } else { code.clone() };
+                        ui.label(RichText::new(c6).monospace().size(30.0).color(t.on_surface));
+                        ui.label(ui::muted(&t, &self.api.hub().0, 12.0)); }
+                }
+            }
+        });
+        self.gap(ui);
+        ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
+            ui::card_head(ui, &t, "server", "Computers and servers", "The computers and servers this app talks to. Chats run on whichever you pick. Add a server with its address and 6-digit code.");
+            let this = json!({"id": "", "name": hostname(), "host": "", "secure": false});
+            for m in std::iter::once(this).chain(self.machines()) { let id = s(&m, "id");
+                ui::row2(ui, 90.0, |ui| { ui.label(RichText::new(s(&m, "name")).size(14.5).color(t.on_surface)); ui.label(ui::muted(&t, &(if id.is_empty() { "This computer".to_string() } else { format!("{} · {}", if b(&m, "secure") { "Server" } else { "Computer" }, s(&m, "host")) }), 12.5)); },
+                    |ui| { if !id.is_empty() && ui::button(ui, &t, "Remove", Kind::Text, true).clicked() { self.remove_machine(&id); } }); ui.add_space(6.0); }
+            if !linked.is_empty() { ui.label(ui::muted(&t, &format!("Linked to {linked}"), 12.5)); ui.add_space(6.0); }
+            if self.val("pair_open").is_empty() { if self.small_btn(ui, "Add a server") { self.form.insert("pair_open".into(), "1".into()); } }
+            else {
+                self.input(ui, "pair_addr", "Pairing link, https://… or 192.168.1.20", false); self.input(ui, "pair_code", "6-digit code", false);
+                ui.horizontal(|ui| { let ok = !self.val("pair_addr").trim().is_empty() && !self.val("pair_code").trim().is_empty() && !self.pairing;
+                    if ui::button(ui, &t, "Connect", Kind::Filled, ok).clicked() { self.pair_addr = self.val("pair_addr"); self.pair_code = self.val("pair_code"); self.pair(); }
+                    if ui::button(ui, &t, "Cancel", Kind::Text, true).clicked() { self.form.remove("pair_open"); } });
+            }
+        });
+    }
+
+    // ───────── Updates ─────────
+    fn p_updates(&mut self, ui: &mut Ui) {
+        let t = self.t; let cur = env!("CARGO_PKG_VERSION");
+        let (up, status, hub) = (self.d("update"), self.d("status"), self.d("hubstatus"));
+        if up.is_null() && self.val("upd_asked").is_empty() { self.form.insert("upd_asked".into(), "1".into()); self.api.check_update(); }
+        ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
+            ui::card_head(ui, &t, "sync", "Updates", "Hearth looks on GitHub for a newer version. The app and your server update themselves; press Update when it shows.");
+            let latest = s(&up, "latest"); let newer = !latest.is_empty() && vnum(&latest) > vnum(cur);
+            let ev = s(&up, "_error");
+            self.row_status(ui, "This app", &if !ev.is_empty() { ev.clone() } else if latest.is_empty() { "Checking…".into() } else if newer { format!("Version {latest} is ready (you have {cur}).") } else { format!("Up to date ({cur}).") }, !newer && ev.is_empty());
+            let sv = s(&hub, "version").to_string(); let sv = if sv.is_empty() { s(&status, "version") } else { sv };
+            if !sv.is_empty() { self.row_status(ui, "Server", &if !latest.is_empty() && vnum(&latest) > vnum(&sv) { format!("Version {latest} is ready (it has {sv}).") } else { format!("Up to date ({sv}).") }, latest.is_empty() || vnum(&latest) <= vnum(&sv)); }
+            self.row_status(ui, "Phone app", "Updates itself.", true);
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui::button(ui, &t, "Check", Kind::Outlined, true).clicked() { self.api.check_update(); }
+                if newer && ui::button(ui, &t, "Update now", Kind::Filled, true).clicked() { if cfg!(target_os = "linux") { self.api.install_update(latest.clone()); } else { open_url(&s(&up, "url")); } }
+                if ui::button(ui, &t, "What changed", Kind::Outlined, true).clicked() { open_url("https://github.com/veelvoer/hearth/releases"); }
+            });
+            if newer && !s(&up, "body").is_empty() { ui.add_space(8.0); egui::Frame::none().fill(t.lowest).rounding(Rounding::same(R_M)).inner_margin(Margin::same(12.0)).show(ui, |ui| { ui.set_width(ui.available_width()); ui.label(ui::muted(&t, &s(&up, "body").chars().take(900).collect::<String>(), 12.5)); }); }
+        });
+    }
+
+    // ───────── Notifications ─────────
+    fn p_notifications(&mut self, ui: &mut Ui) {
+        let t = self.t;
+        ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
+            ui::card_head(ui, &t, "bell", "Alerts", "You get a notification when your usage crosses these levels. “Session reset” tells you when a heavy 5-hour session rolls over and you have a fresh one.");
+            let th: Vec<i64> = self.setting("thresholds").as_array().map(|a| a.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_else(|| vec![75, 90]);
+            ui.horizontal_wrapped(|ui| { for v in [50, 75, 90, 100] { if ui::chip(ui, &t, &format!("{v}%"), th.contains(&v)).clicked() { let mut x = th.clone(); if let Some(i) = x.iter().position(|y| *y == v) { x.remove(i); } else { x.push(v); } self.set_setting("thresholds", json!(x)); } } });
+            ui.add_space(8.0); self.trow(ui, "notifyReset", false, "Session reset", "");
+        });
+        self.gap(ui);
+        ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
+            ui::card_head(ui, &t, "bell", "Notifications", "Hearth asks for your OK inside the app, like a terminal agent. A desktop notification tells you when Claude needs you, so you can answer without watching the window.");
+            for (k, ti, d) in [("notifyPerm", "Needs your OK", "A tool wants to run and you have to allow it."), ("notifyQuestion", "Claude asks a question", "A question with choices waits for you."), ("notifyDone", "Claude is done or hit an error", "A chat finished while you were elsewhere.")] { self.trow(ui, k, true, ti, d); }
+            self.trow(ui, "notifyFocused", false, "Also while the app is open", "Normally you only get a notification when Hearth is in the background.");
+            if self.small_btn(ui, "Send a test notification") { crate::app::notify("Hearth", "This is how a notification looks."); }
+        });
+    }
+
+    // ───────── Appearance ─────────
+    fn p_look(&mut self, ui: &mut Ui) {
+        let t = self.t;
+        ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
+            ui::card_head(ui, &t, "paint", "Appearance", "Auto follows your desktop and switches between light and dark by itself. “My desktop” uses your desktop’s accent color. The app icon follows the color you choose.");
+            ui.label(ui::label_m(&t, "Mode", 13.0).color(t.on_variant)); ui.add_space(4.0);
+            let cur = self.setting("theme").as_str().unwrap_or("system").to_string();
+            ui.horizontal(|ui| { for (k, l) in [("light", "Light"), ("system", "Auto"), ("dark", "Dark")] { if ui::chip(ui, &t, l, cur == k).clicked() { self.set_setting("theme", json!(k)); } } });
+            ui.add_space(12.0); ui.label(ui::label_m(&t, "Accent color", 13.0).color(t.on_variant)); ui.add_space(6.0);
+            let pal = self.setting("palette").as_str().unwrap_or("claude").to_string(); let acc = self.setting("customAccent").as_str().unwrap_or("").to_lowercase();
+            ui.horizontal_wrapped(|ui| {
+                for (hx, name) in [("#C15F3C", "Hearth clay"), ("#3A86E8", "Blue"), ("#2E9A4E", "Green"), ("#8E3FA8", "Purple"), ("#6B8299", "Slate")] {
+                    let c = crate::theme::hex(hx).unwrap_or(t.primary); let (r, resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
+                    let on = if hx == "#C15F3C" { pal == "claude" } else { pal == "custom" && acc == hx.to_lowercase() };
+                    let a = ui.ctx().animate_bool_with_time(resp.id, on, 0.18); let h = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.12);
+                    ui.painter().circle_filled(r.center(), 14.0 + 2.0 * h, c);
+                    if a > 0.0 { ui.painter().circle_stroke(r.center(), 15.0 + 3.0 * a, egui::Stroke::new(2.0 * a, t.on_surface)); }
+                    if resp.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { if hx == "#C15F3C" { self.set_setting("palette", json!("claude")); } else { self.set_setting("customAccent", json!(hx)); self.set_setting("palette", json!("custom")); } }
+                }
+                if ui::chip(ui, &t, "My desktop", pal == "system").clicked() { self.set_setting("palette", json!("system")); }
+                let mut rgb = crate::theme::hex(if acc.is_empty() { "#F0643C" } else { &acc }).map(|c| [c.r(), c.g(), c.b()]).unwrap_or([240, 100, 60]);
+                if ui.color_edit_button_srgb(&mut rgb).changed() { self.set_setting("customAccent", json!(format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]))); self.set_setting("palette", json!("custom")); }
+            });
+            ui.add_space(12.0); ui.label(ui::label_m(&t, "Preview", 13.0).color(t.on_variant)); ui.add_space(6.0);
+            egui::Frame::none().fill(t.lowest).rounding(Rounding::same(R_M)).inner_margin(Margin::same(14.0)).show(ui, |ui| { ui.set_width(ui.available_width());
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| { egui::Frame::none().fill(t.primary_container).rounding(Rounding { nw: 18.0, ne: 18.0, sw: 18.0, se: 6.0 }).inner_margin(Margin::symmetric(12.0, 8.0)).show(ui, |ui| { ui.label(RichText::new("Can you fix the tests?").color(t.on_primary_container)); }); });
+                ui.add_space(6.0); ui.label(RichText::new("Done — all 48 pass.").color(t.on_surface)); ui.add_space(6.0);
+                ui::button(ui, &t, "Primary button", Kind::Filled, true);
+            });
+            ui.add_space(14.0);
+            self.trow(ui, "motion", true, "Animations", "Gliding highlights, fades and springs. Turn off for the lightest, fastest app.");
+            self.trow(ui, "simpleView", false, "Simple view in chats", "Hides the tool and command details, so a chat only shows the conversation.");
+        });
+        self.gap(ui);
+        ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
+            ui::card_head(ui, &t, "settings", "Startup", "Hearth can start when you log in.");
+            let on = autostart_on();
+            if self.sw(ui, "Start when I log in", "", on) { set_autostart(!on); }
+        });
+    }
+
+    // ───────── Help, About, Beta ─────────
+    fn p_help(&mut self, ui: &mut Ui) {
+        let t = self.t;
+        ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
+            ui::card_head(ui, &t, "support", "Support", "Found a bug, have a question or an idea? Write to us. We answer by email.");
+            ui.label(RichText::new("Found a bug, have a question or an idea? Write to us. We answer by email.").size(13.5).color(t.on_surface)); ui.add_space(8.0);
+            if ui::button(ui, &t, "Contact", Kind::Filled, true).clicked() { open_url("mailto:hearth.support1@gmail.com"); }
+            ui.add_space(8.0);
+            egui::Frame::none().fill(t.secondary_container).rounding(Rounding::same(R_M)).inner_margin(Margin::same(12.0)).show(ui, |ui| { ui.set_width(ui.available_width()); ui.label(RichText::new("If it does not open: write an email yourself to hearth.support1@gmail.com. Say what you did and what you saw.").size(12.5).color(t.on_secondary_container)); });
+        });
+    }
+    fn p_about(&mut self, ui: &mut Ui) {
+        let t = self.t; let ver = env!("CARGO_PKG_VERSION");
+        ui::card(ui, &t, t.container, R_L, 24.0, |ui| { ui.set_width(ui.available_width());
+            ui.vertical_centered(|ui| {
+                let (r, resp) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::click());
+                ui::cookie(ui.painter(), r.center(), 34.0, 9, 0.06, t.primary_container); svg::icon(ui.painter(), "sparkle", r.center(), 34.0, t.on_primary_container);
+                if resp.clicked() { let now = ui.input(|i| i.time); let (cnt, last) = (self.val("taps").parse::<u32>().unwrap_or(0), self.val("tap_t").parse::<f64>().unwrap_or(-9.0)); let cnt = if now - last > 2.5 { 1 } else { cnt + 1 };
+                    self.form.insert("taps".into(), cnt.to_string()); self.form.insert("tap_t".into(), now.to_string());
+                    if cnt >= 10 { self.form.insert("taps".into(), "0".into()); if !self.flag("betaUnlocked", false) { self.set_setting("betaUnlocked", json!(true)); self.api.toast("Beta features unlocked. Find them in Settings."); } else { self.api.toast("Beta features are already on."); } }
+                    else if cnt >= 5 && !self.flag("betaUnlocked", false) { self.api.toast(format!("{} more taps…", 10 - cnt)); } }
+                ui.add_space(6.0); ui.label(RichText::new("Hearth").font(ui::medium(22.0)).color(t.on_surface)); ui.label(ui::muted(&t, &format!("Version {ver}"), 12.5));
+                ui.add_space(4.0); ui.label(ui::muted(&t, "Claude Code, on your phone and your computer.", 13.5));
+            });
+        });
+        self.gap(ui);
+        ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
+            for (k, v) in [("Version", ver.to_string()), ("System", format!("{} · Hearth Native (Rust)", std::env::consts::OS)), ("Made by", "Warre and Claude".to_string())] { ui::row2(ui, 220.0, |ui| { ui.label(RichText::new(k).size(14.0).color(t.on_surface)); }, |ui| { ui.label(ui::muted(&t, &v, 12.5)); }); ui.add_space(6.0); }
+        });
+        self.gap(ui);
+        ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
+            for (ic, ti, sub, url) in [("support", "Source code", "github.com/veelvoer/hearth", "https://github.com/veelvoer/hearth"), ("tour", "Release notes", "What changed in every version", "https://github.com/veelvoer/hearth/releases")] {
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click()); let (h, _, _) = ui::state(ui, &resp, false, ti);
+                ui.painter().rect_filled(r, Rounding::same(R_M), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.06), h));
+                svg::icon(ui.painter(), ic, pos2(r.left() + 22.0, r.center().y), 20.0, t.on_variant);
+                ui.painter().text(pos2(r.left() + 48.0, r.top() + 18.0), egui::Align2::LEFT_CENTER, ti, ui::medium(14.0), t.on_surface);
+                ui.painter().text(pos2(r.left() + 48.0, r.top() + 38.0), egui::Align2::LEFT_CENTER, sub, egui::FontId::proportional(12.0), t.on_variant);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { open_url(url); }
+            }
+        });
+        ui.add_space(10.0);
+        ui.label(ui::muted(&t, "Hearth is an independent app, not made by or affiliated with Anthropic. Your usage limits come from what Claude Code reports on your own computer or server; Hearth never sees your Claude login.", 12.0));
+    }
+    fn p_beta(&mut self, ui: &mut Ui) {
+        let t = self.t;
+        ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
+            ui::card_head(ui, &t, "tour", "Beta features", "Extra cards for the Home page. They arrive in Hearth Native step by step.");
+            let on = self.setting("betaOn"); let on = on.as_object().cloned().unwrap_or_default();
+            for (id, ti, d) in [("water", "Water used", "A rough guess of the water that cooling the data centres took."), ("energy", "Energy used", "The electricity behind your replies, shown as phone charges."), ("coffee", "Coffee money", "What your work would have cost at API prices, in cups of coffee."), ("words", "Words written", "How much Claude wrote for you."), ("streak", "Streak", "How many days in a row you used Claude Code.")] {
+                let cur = on.get(id).and_then(|x| x.as_bool()).unwrap_or(false);
+                if self.sw(ui, ti, d, cur) { let mut m = on.clone(); m.insert(id.into(), json!(!cur)); self.set_setting("betaOn", Value::Object(m)); }
+            }
+            ui.add_space(4.0);
+            if self.small_btn(ui, "Hide beta features") { self.set_setting("betaUnlocked", json!(false)); self.goto_setting("about"); }
+        });
+    }
+}
+
+pub fn hostname() -> String { std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).ok().filter(|s| !s.is_empty()).or_else(|| std::env::var("HOSTNAME").ok()).or_else(|| std::env::var("COMPUTERNAME").ok()).unwrap_or_else(|| "this computer".into()) }
+fn vnum(v: &str) -> (u32, u32, u32) { let mut p = v.trim_start_matches('v').split('.').map(|x| x.parse::<u32>().unwrap_or(0)); (p.next().unwrap_or(0), p.next().unwrap_or(0), p.next().unwrap_or(0)) }
+pub fn open_url(u: &str) { let u = u.to_string(); std::thread::spawn(move || { #[cfg(target_os = "linux")] { let _ = std::process::Command::new("xdg-open").arg(&u).status(); } #[cfg(target_os = "macos")] { let _ = std::process::Command::new("open").arg(&u).status(); } #[cfg(windows)] { let _ = std::process::Command::new("cmd").args(["/C", "start", "", &u]).status(); } }); }
+fn autostart_path() -> std::path::PathBuf { hearth_relay::util::home().join(".config/autostart/hearth-native.desktop") }
+fn autostart_on() -> bool { autostart_path().exists() }
+fn set_autostart(on: bool) {
+    let p = autostart_path();
+    if !on { let _ = std::fs::remove_file(&p); return; }
+    if let (Some(d), Ok(exe)) = (p.parent(), std::env::current_exe()) { let _ = std::fs::create_dir_all(d); let _ = std::fs::write(&p, format!("[Desktop Entry]\nType=Application\nName=Hearth\nExec={}\nX-GNOME-Autostart-enabled=true\n", exe.display())); }
+}
