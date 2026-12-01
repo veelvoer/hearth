@@ -2,7 +2,10 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 mod api;
 mod app;
+mod chats;
+mod pages;
 mod md;
+mod svg;
 mod theme;
 mod ui;
 
@@ -39,7 +42,7 @@ fn main() -> eframe::Result {
     let base = format!("http://127.0.0.1:{port}");
     let r = eframe::run_native("Hearth", opts, Box::new(move |cc| {
         let st: api::Shared = Default::default();
-        let api = Arc::new(api::Api { base, token, st, ctx: cc.egui_ctx.clone(), focus: AtomicBool::new(true), watch: Mutex::new(String::new()) });
+        let api = Arc::new(api::Api { base, token, st, ctx: cc.egui_ctx.clone(), focus: AtomicBool::new(true), watch: Mutex::new(String::new()), tab: std::sync::atomic::AtomicU8::new(0) });
         api.start_pollers();
         Ok(Box::new(app::App::new(cc, api, dir)))
     }));

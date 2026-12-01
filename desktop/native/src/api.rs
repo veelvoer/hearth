@@ -12,7 +12,7 @@ pub fn b(v: &Value, k: &str) -> bool { v.get(k).and_then(|x| x.as_bool()).unwrap
 pub fn arr(v: &Value) -> Vec<Value> { v.as_array().cloned().unwrap_or_default() }
 
 #[derive(Clone, Default)]
-pub struct Sess { pub id: String, pub title: String, pub cwd: String, pub mtime: f64, pub busy: bool, pub talk: bool, pub pinned: bool }
+pub struct Sess { pub id: String, pub title: String, pub cwd: String, pub mtime: f64, pub busy: bool, pub talk: bool, pub pinned: bool, pub model: String, pub tokens: f64, pub cost: f64, pub machine: String }
 #[derive(Clone, Default)]
 pub struct Msg { pub role: String, pub text: String, pub name: String, pub detail: String, pub result: String, pub error: bool, pub ts: f64 }
 #[derive(Clone, Default)]
@@ -43,10 +43,11 @@ pub struct Store {
     pub safety: Value,
     pub toast: Option<(String, Instant)>,
     pub improved: Option<String>, pub improving: bool,
+    pub data: HashMap<String, Value>,
 }
 pub type Shared = Arc<Mutex<Store>>;
 
-pub struct Api { pub base: String, pub token: String, pub st: Shared, pub ctx: eframe::egui::Context, pub focus: AtomicBool, pub watch: Mutex<String> }
+pub struct Api { pub base: String, pub token: String, pub st: Shared, pub ctx: eframe::egui::Context, pub focus: AtomicBool, pub watch: Mutex<String>, pub tab: std::sync::atomic::AtomicU8 }
 
 impl Api {
     fn agent(secs: u64) -> ureq::Agent { ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(4)).timeout(Duration::from_secs(secs)).build() }
@@ -69,7 +70,7 @@ impl Api {
                 let tags = self.call("GET", "/chat-tags", None).ok().map(|t| t.get("tags").cloned().unwrap_or(json!({}))).unwrap_or(json!({}));
                 let mut l: Vec<Sess> = arr(&v).iter().filter(|x| !s(x, "id").is_empty()).map(|x| {
                     let id = s(x, "id"); let t = tags.get(&id).cloned().unwrap_or(json!({}));
-                    Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", pinned: b(&t, "pin"), id }
+                    Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", pinned: b(&t, "pin"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: s(x, "machine"), id }
                 }).collect();
                 l.sort_by(|a, c| c.pinned.cmp(&a.pinned).then(c.busy.cmp(&a.busy)).then(c.mtime.partial_cmp(&a.mtime).unwrap_or(std::cmp::Ordering::Equal)));
                 self.set(|st| { st.sessions = l; st.loaded = true; st.online = true; st.err.clear(); });
@@ -112,6 +113,10 @@ impl Api {
             let root = s(&v, "root"); self.set(|st| { st.projects = l; st.root = root; });
         }
     }
+    /// Any page's data, kept as it came: the screens read what they need from it.
+    pub fn fetch(&self, key: &str, path: &str) { if let Ok(v) = self.call("GET", path, None) { let k = key.to_string(); self.set(move |st| { st.data.insert(k, v); }); } }
+    pub fn load_home(&self) { self.fetch("stats", "/stats?days=30"); self.fetch("recap", "/recap?days=7"); self.fetch("weekplan", &format!("/weekplan?tz={}", -chrono::Local::now().offset().local_minus_utc() / 60)); self.fetch("report", "/usage-report?days=30"); }
+    pub fn load_settings_data(&self) { self.fetch("sync", "/sync/status"); self.fetch("status", "/status"); self.fetch("computers", "/computers"); self.fetch("opts", "/admin/options"); self.load_safety(); }
     pub fn load_safety(&self) { if let Ok(v) = self.call("GET", "/admin/safety", None) { self.set(|st| st.safety = v); } }
 
     // ───────── doing ─────────
@@ -124,6 +129,7 @@ impl Api {
             me.load_asks();
         });
     }
+    pub fn set_opts(self: &Arc<Self>, patch: Value) { let me = self.clone(); std::thread::spawn(move || { if let Err(e) = me.call("POST", "/admin/options", Some(patch)) { me.toast(e); } me.fetch("opts", "/admin/options"); }); }
     pub fn stop(self: &Arc<Self>, id: String) { let me = self.clone(); std::thread::spawn(move || { let _ = me.call("POST", "/stop", Some(json!({"session": id}))); me.load_sessions(); }); }
     pub fn pin(self: &Arc<Self>, id: String, on: bool) { let me = self.clone(); std::thread::spawn(move || { let _ = me.call("POST", "/chat-tags", Some(json!({"id": id, "pin": on}))); me.load_sessions(); }); }
     pub fn set_safety(self: &Arc<Self>, patch: Value) { let me = self.clone(); std::thread::spawn(move || { if let Err(e) = me.call("POST", "/admin/safety", Some(patch)) { me.toast(e); } me.load_safety(); }); }
@@ -179,7 +185,7 @@ impl Api {
         let me = self.clone();
         std::thread::spawn(move || {
             let mut t: u64 = 0;
-            me.load_sessions(); me.load_usage(); me.load_asks(); me.load_projects(); me.load_safety();
+            me.load_sessions(); me.load_usage(); me.load_asks(); me.load_projects(); me.load_safety(); me.load_home();
             loop {
                 std::thread::sleep(Duration::from_millis(1000)); t += 1;
                 if !me.focus.load(Ordering::Relaxed) && t % 15 != 0 { continue; }   // in the background: once in 15 s, enough for the title and the badge
@@ -189,6 +195,7 @@ impl Api {
                 if !watch.is_empty() && (running || t % 5 == 0) { me.load_msgs(&watch); }
                 if t % 6 == 0 { me.load_sessions(); }
                 if t % 20 == 0 { me.load_usage(); }
+                match me.tab.load(Ordering::Relaxed) { 1 if t % 30 == 1 => me.load_home(), 3 if t % 6 == 2 => me.load_settings_data(), _ => {} }
             }
         });
     }
