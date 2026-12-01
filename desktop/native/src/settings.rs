@@ -262,7 +262,7 @@ impl App {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 if ui::button(ui, &t, "Check", Kind::Outlined, true).clicked() { self.api.check_update(); }
-                if newer && ui::button(ui, &t, "Update now", Kind::Filled, true).clicked() { if cfg!(target_os = "linux") { self.api.install_update(latest.clone()); } else { open_url(&s(&up, "url")); } }
+                if newer && ui::button(ui, &t, "Update now", Kind::Filled, true).clicked() { if cfg!(any(target_os = "linux", windows)) { self.api.install_update(latest.clone()); } else { open_url(&s(&up, "url")); } }
                 if ui::button(ui, &t, "What changed", Kind::Outlined, true).clicked() { open_url("https://github.com/veelvoer/hearth/releases"); }
             });
             if newer && !s(&up, "body").is_empty() { ui.add_space(8.0); egui::Frame::none().fill(t.lowest).rounding(Rounding::same(R_M)).inner_margin(Margin::same(12.0)).show(ui, |ui| { ui.set_width(ui.available_width()); ui.label(ui::muted(&t, &s(&up, "body").chars().take(900).collect::<String>(), 12.5)); }); }

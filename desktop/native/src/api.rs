@@ -182,7 +182,7 @@ impl Api {
         std::thread::spawn(move || {
             #[cfg(target_os = "linux")]
             {
-                let url = format!("https://github.com/veelvoer/hearth/releases/download/v{ver}/Hearth-native-{ver}-linux-x86_64");
+                let url = format!("https://github.com/veelvoer/hearth/releases/download/v{ver}/Hearth-{ver}-linux-x86_64.AppImage");
                 me.toast("Downloading the new version…");
                 let res = (|| -> Result<(), String> {
                     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -195,7 +195,33 @@ impl Api {
                 })();
                 match res { Ok(()) => { me.toast("Updated. Restarting…"); std::thread::sleep(Duration::from_millis(600)); std::process::exit(0); } Err(e) => me.toast(e) }
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let res = (|| -> Result<(), String> {
+                    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                    let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+                    let tmp = std::env::temp_dir().join("hearth-update"); let _ = std::fs::create_dir_all(&tmp);
+                    let installed = dir.join("uninstall.exe").exists();
+                    let name = if installed { format!("Hearth-{ver}-win-x64.exe") } else { format!("Hearth-{ver}-portable.exe") };
+                    me.toast("Downloading the new version…");
+                    let r = ureq::get(&format!("https://github.com/veelvoer/hearth/releases/download/v{ver}/{name}")).timeout(Duration::from_secs(900)).call().map_err(|e| format!("Download failed: {e}"))?;
+                    let file = tmp.join(&name);
+                    { let mut f = std::fs::File::create(&file).map_err(|e| e.to_string())?; let n = std::io::copy(&mut r.into_reader(), &mut f).map_err(|e| e.to_string())?; if n < 3_000_000 { return Err("The download is too small. Try again later.".into()); } }
+                    if installed {
+                        // the installer runs quietly, then the app starts again
+                        std::process::Command::new("cmd").raw_arg(format!("/c start /wait \"\" \"{}\" /S && start \"\" \"{}\"", file.display(), exe.display())).creation_flags(0x0800_0000).spawn().map_err(|e| e.to_string())?;
+                    } else {
+                        // the portable file: a small script puts the new one in place after this app has closed
+                        let bat = tmp.join("hearth-swap.bat");
+                        std::fs::write(&bat, format!("@echo off\r\nfor /l %%i in (1,1,30) do (move /y \"{f}\" \"{t}\" >nul 2>&1 && goto done)\r\ntimeout /t 1 >nul\r\n:done\r\nstart \"\" \"{t}\"\r\n", f = file.display(), t = exe.display())).map_err(|e| e.to_string())?;
+                        std::process::Command::new("cmd").args(["/c", &bat.to_string_lossy()]).creation_flags(0x0800_0000).spawn().map_err(|e| e.to_string())?;
+                    }
+                    Ok(())
+                })();
+                match res { Ok(()) => { me.toast("Updating. Hearth restarts in a moment…"); std::thread::sleep(Duration::from_millis(600)); std::process::exit(0); } Err(e) => me.toast(e) }
+            }
+            #[cfg(not(any(target_os = "linux", windows)))]
             { let _ = &ver; me.toast("Open the release page to update."); }
         });
     }

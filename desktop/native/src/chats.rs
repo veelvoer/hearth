@@ -17,7 +17,7 @@ impl App {
         let full = ui.max_rect();
         let list_w = 340.0f32.min(full.width() * 0.4);
         let left = egui::Rect::from_min_max(full.min + vec2(12.0, 12.0), pos2(full.min.x + list_w, full.max.y));
-        let right = egui::Rect::from_min_max(pos2(left.max.x + 12.0, full.min.y + 12.0), pos2(full.max.x - 12.0, full.max.y - INSET));
+        let right = egui::Rect::from_min_max(pos2(left.max.x + 12.0, full.min.y + 12.0), pos2(full.max.x - 12.0, full.max.y - if list_w >= 236.0 { 14.0 } else { INSET }));
         ui.allocate_ui_at_rect(left, |ui| self.chat_list(ui));
         ui.allocate_ui_at_rect(right, |ui| {
             let t = self.t;

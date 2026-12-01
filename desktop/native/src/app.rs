@@ -212,7 +212,7 @@ impl App {
                     egui::ScrollArea::vertical().max_height(150.0).id_source("updnotes").show(ui, |ui| { crate::md::render(ui, &body.chars().take(2000).collect::<String>(), &t); }); }); ui.add_space(8.0); }
                 ui.label(ui::muted(&t, "This app downloads the new version and restarts.", 12.5)); ui.add_space(10.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui::button(ui, &t, "Update now", Kind::Filled, true).clicked() { if cfg!(target_os = "linux") { self.api.install_update(latest.clone()); } else { crate::settings::open_url(&api::s(&up, "url")); } }
+                    if ui::button(ui, &t, "Update now", Kind::Filled, true).clicked() { if cfg!(any(target_os = "linux", windows)) { self.api.install_update(latest.clone()); } else { crate::settings::open_url(&api::s(&up, "url")); } }
                     if ui::button(ui, &t, "Later", Kind::Outlined, true).clicked() { self.set_setting("updLater", json!(latest.clone())); }
                 });
             });

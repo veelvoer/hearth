@@ -1,6 +1,6 @@
 [package]
 name = "hearth-native"
-version = "1.51.4"
+version = "1.51.5"
 edition = "2021"
 description = "Hearth for the desktop, native: no web page inside, just fast drawing on the GPU"
 
@@ -18,3 +18,6 @@ lto = "thin"
 codegen-units = 4
 strip = true
 panic = "abort"
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
