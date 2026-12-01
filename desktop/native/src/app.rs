@@ -152,7 +152,7 @@ impl App {
         let h = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.12); let a = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.15);
         ui.painter().rect_filled(rect.shrink2(vec2(0.0, 1.0)), Rounding::same(14.0), ui::lerp(ui::lerp(Color32::TRANSPARENT, p.card, h), p.card2, a));
         let x = rect.left() + 14.0; let w = rect.width() - 28.0 - if s.pinned { 18.0 } else { 0.0 };
-        if s.busy { let t = ui.input(|i| i.time) as f32; let pulse = 0.5 + 0.5 * (t * 4.0).sin(); ui.painter().circle_filled(pos2(x + 3.0, rect.top() + 21.0), 3.0 + pulse, p.accent); ui.ctx().request_repaint_after(std::time::Duration::from_millis(40)); }
+        if s.busy { ui.painter().circle_filled(pos2(x + 3.0, rect.top() + 21.0), 4.0, p.accent); }   // static: an animated dot kept the whole list redrawing
         let off = if s.busy { 14.0 } else { 0.0 };
         one_line(ui, pos2(x + off, rect.top() + 10.0), &s.title, w - off, 14.5, p.ink);
         let folder = s.cwd.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();

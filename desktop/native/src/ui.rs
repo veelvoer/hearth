@@ -77,7 +77,7 @@ pub fn spinner(ui: &mut Ui, p: &Pal, size: f32) {
     let c = rect.center(); let r = size / 2.0 - 1.5;
     arc(ui.painter(), c, r, 0.0, std::f32::consts::TAU, Stroke::new(2.2, p.accent.gamma_multiply(0.25)));
     arc(ui.painter(), c, r, t * 6.0, t * 6.0 + 1.9, Stroke::new(2.2, p.accent));
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+    if ui.ctx().input(|i| i.focused) { ui.ctx().request_repaint_after(std::time::Duration::from_millis(20)); }
 }
 
 pub fn done_mark(ui: &mut Ui, p: &Pal, size: f32) {

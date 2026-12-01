@@ -55,8 +55,9 @@ jobs:
           name: desktop-${{ matrix.os }}
           path: out/*
   native:
-    # the native desktop app (no web page inside): a single file for Linux and one for Windows
+    # the native desktop app (no web page inside): a single file for Linux and one for Windows. A build problem here never holds back the rest of the release.
     needs: check
+    continue-on-error: true
     strategy:
       matrix:
         os: [ubuntu-22.04, windows-latest]
