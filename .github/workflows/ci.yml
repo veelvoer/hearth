@@ -103,6 +103,8 @@ jobs:
         run: cargo build --release --manifest-path desktop/relay-rs/Cargo.toml
       - name: Rust unit tests
         run: cargo test --lib --manifest-path desktop/relay-rs/Cargo.toml
+      - name: The native desktop app compiles
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev pkg-config >/dev/null && cargo check --manifest-path desktop/native/Cargo.toml
       - name: Every test through the Rust front
         run: HEARTH_RUST_FRONT=$PWD/desktop/relay-rs/target/release/hearth-relay sh desktop/test/run-all.sh
       - name: Rust integration tests (hearth-tests, the ported desktop/test suite)

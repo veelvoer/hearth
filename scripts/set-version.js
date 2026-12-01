@@ -21,6 +21,7 @@ fs.writeFileSync(path.join(root, 'desktop/relay/version.js'), `'use strict';\n/*
 edit('desktop/relay-rs/Cargo.toml', (s) => s.replace(/^version = "[^"]+"/m, `version = "${v}"`));
 edit('desktop/tauri/Cargo.toml', (s) => s.replace(/^version = "[^"]+"/m, `version = "${v}"`));
 edit('rs/Cargo.toml', (s) => s.replace(/^version = "[^"]+"/m, `version = "${v}"`));
+edit('desktop/native/Cargo.toml', (s) => s.replace(/^version = "[^"]+"/m, `version = "${v}"`));
 edit('app/build.gradle.kts', (s) => s.replace(/versionCode = \d+/, `versionCode = ${maj * 10000 + min * 100 + pat}`).replace(/versionName = "[^"]+"/, `versionName = "${v}"`));
 edit('wear/build.gradle.kts', (s) => s.replace(/versionCode = \d+/, `versionCode = ${maj * 10000 + min * 100 + pat}`).replace(/versionName = "[^"]+"/, `versionName = "${v}"`));
 const notes = path.join(root, 'release-notes', v + '.md');

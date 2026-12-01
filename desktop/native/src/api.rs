@@ -1,0 +1,195 @@
+//! Everything the app knows, kept in one place and filled by background threads: the window only reads it and draws.
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub fn s(v: &Value, k: &str) -> String { v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string() }
+pub fn n(v: &Value, k: &str) -> f64 { v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0) }
+pub fn b(v: &Value, k: &str) -> bool { v.get(k).and_then(|x| x.as_bool()).unwrap_or(false) }
+pub fn arr(v: &Value) -> Vec<Value> { v.as_array().cloned().unwrap_or_default() }
+
+#[derive(Clone, Default)]
+pub struct Sess { pub id: String, pub title: String, pub cwd: String, pub mtime: f64, pub busy: bool, pub talk: bool, pub pinned: bool }
+#[derive(Clone, Default)]
+pub struct Msg { pub role: String, pub text: String, pub name: String, pub detail: String, pub result: String, pub error: bool, pub ts: f64 }
+#[derive(Clone, Default)]
+pub struct Step { pub text: String, pub status: String }
+#[derive(Clone, Default)]
+pub struct Ask { pub req: String, pub kind: String, pub session: String, pub title: String, pub text: String, pub options: Vec<String>, pub tool: String }
+#[derive(Clone, Default)]
+pub struct Limit { pub pct: f64, pub resets: f64 }
+#[derive(Clone, Default)]
+pub struct Day { pub date: String, pub tokens: f64, pub cost: f64 }
+#[derive(Clone, Default)]
+pub struct Proj { pub name: String, pub path: String }
+
+/// A run that this window started and is watching (what Claude writes and does, live).
+#[derive(Clone, Default)]
+pub struct Run { pub key: String, pub sid: String, pub text: String, pub tools: Vec<(String, String, String)>, pub done: bool, pub error: String }
+
+#[derive(Default)]
+pub struct Store {
+    pub online: bool, pub err: String, pub version: String, pub linked: String,
+    pub sessions: Vec<Sess>, pub loaded: bool,
+    pub msgs: HashMap<String, Vec<Msg>>, pub plans: HashMap<String, Vec<Step>>,
+    pub asks: Vec<Ask>,
+    pub session: Option<Limit>, pub week: Option<Limit>, pub plan_name: String,
+    pub days: Vec<Day>, pub total_cost: f64,
+    pub projects: Vec<Proj>, pub root: String,
+    pub run: Option<Run>,
+    pub safety: Value,
+    pub toast: Option<(String, Instant)>,
+    pub improved: Option<String>, pub improving: bool,
+}
+pub type Shared = Arc<Mutex<Store>>;
+
+pub struct Api { pub base: String, pub token: String, pub st: Shared, pub ctx: eframe::egui::Context, pub focus: AtomicBool, pub watch: Mutex<String> }
+
+impl Api {
+    fn agent(secs: u64) -> ureq::Agent { ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(4)).timeout(Duration::from_secs(secs)).build() }
+    pub fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
+        let req = Self::agent(20).request(method, &format!("{}{}", self.base, path)).set("Authorization", &format!("Bearer {}", self.token));
+        let res = match body { Some(b) => req.send_json(b), None => req.call() };
+        match res {
+            Ok(r) => r.into_json::<Value>().map_err(|e| e.to_string()),
+            Err(ureq::Error::Status(c, r)) => Err(r.into_json::<Value>().ok().map(|j| s(&j, "error")).filter(|e| !e.is_empty()).unwrap_or(format!("The relay said {c}"))),
+            Err(e) => Err(format!("Cannot reach the relay: {e}")),
+        }
+    }
+    pub fn toast(&self, t: impl Into<String>) { self.st.lock().unwrap().toast = Some((t.into(), Instant::now())); self.ctx.request_repaint(); }
+    fn set(&self, f: impl FnOnce(&mut Store)) { f(&mut self.st.lock().unwrap()); self.ctx.request_repaint(); }
+
+    // ───────── loading ─────────
+    pub fn load_sessions(&self) {
+        match self.call("GET", "/sessions", None) {
+            Ok(v) => {
+                let tags = self.call("GET", "/chat-tags", None).ok().map(|t| t.get("tags").cloned().unwrap_or(json!({}))).unwrap_or(json!({}));
+                let mut l: Vec<Sess> = arr(&v).iter().filter(|x| !s(x, "id").is_empty()).map(|x| {
+                    let id = s(x, "id"); let t = tags.get(&id).cloned().unwrap_or(json!({}));
+                    Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", pinned: b(&t, "pin"), id }
+                }).collect();
+                l.sort_by(|a, c| c.pinned.cmp(&a.pinned).then(c.busy.cmp(&a.busy)).then(c.mtime.partial_cmp(&a.mtime).unwrap_or(std::cmp::Ordering::Equal)));
+                self.set(|st| { st.sessions = l; st.loaded = true; st.online = true; st.err.clear(); });
+            }
+            Err(e) => self.set(|st| { st.online = false; st.err = e; }),
+        }
+    }
+    pub fn load_msgs(&self, id: &str) {
+        if let Ok(v) = self.call("GET", &format!("/sessions/{id}/messages?tail=120"), None) {
+            let l: Vec<Msg> = arr(&v).iter().map(|m| Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: { let i = m.get("input").cloned().unwrap_or(Value::Null); ["command", "file_path", "pattern", "path", "url", "description"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default() }, result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts") }).collect();
+            let id = id.to_string(); self.set(move |st| { st.msgs.insert(id, l); });
+        }
+        if let Ok(v) = self.call("GET", &format!("/sessions/{id}/plan"), None) {
+            let p: Vec<Step> = arr(v.get("items").unwrap_or(&Value::Null)).iter().map(|x| Step { text: s(x, "text"), status: s(x, "status") }).collect();
+            let id = id.to_string(); self.set(move |st| { st.plans.insert(id, p); });
+        }
+    }
+    pub fn load_asks(&self) {
+        if let Ok(v) = self.call("GET", "/pending", None) {
+            let l: Vec<Ask> = arr(&v).iter().filter(|x| ["permission", "question"].contains(&s(x, "kind").as_str()) && !s(x, "req").is_empty()).map(|x| Ask { req: s(x, "req"), kind: s(x, "kind"), session: s(x, "session"), title: s(x, "title"), text: s(x, "text"), tool: s(x, "tool"),
+                options: arr(x.get("options").unwrap_or(&Value::Null)).iter().map(|o| o.get("label").and_then(|l| l.as_str()).map(|l| l.to_string()).or_else(|| o.as_str().map(|t| t.to_string())).unwrap_or_default()).collect() }).collect();
+            self.set(|st| st.asks = l);
+        }
+    }
+    pub fn load_usage(&self) {
+        if let Ok(u) = self.call("GET", "/usage", None) {
+            let lim = |k: &str| u.get(k).filter(|x| x.is_object()).map(|x| Limit { pct: n(x, "pct"), resets: n(x, "resetsAt") });
+            self.set(|st| { st.session = lim("session"); st.week = lim("week"); });
+        }
+        if let Ok(r) = self.call("GET", "/usage-report?days=14", None) {
+            let days: Vec<Day> = arr(r.get("days").unwrap_or(&Value::Null)).iter().map(|d| Day { date: s(d, "date"), tokens: n(d, "tokens"), cost: n(d, "cost") }).collect();
+            let cost = r.get("totals").map(|t| n(t, "cost")).unwrap_or(0.0);
+            self.set(|st| { st.days = days; st.total_cost = cost; });
+        }
+        if let Ok(st) = self.call("GET", "/status", None) { let v = s(&st, "version"); self.set(|x| x.version = v); }
+    }
+    pub fn load_projects(&self) {
+        if let Ok(v) = self.call("GET", "/projects", None) {
+            let l: Vec<Proj> = arr(v.get("projects").unwrap_or(&Value::Null)).iter().map(|p| Proj { name: s(p, "name"), path: s(p, "path") }).filter(|p| !p.path.is_empty()).collect();
+            let root = s(&v, "root"); self.set(|st| { st.projects = l; st.root = root; });
+        }
+    }
+    pub fn load_safety(&self) { if let Ok(v) = self.call("GET", "/admin/safety", None) { self.set(|st| st.safety = v); } }
+
+    // ───────── doing ─────────
+    pub fn decide(self: &Arc<Self>, a: Ask, answer: String) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let r = if a.kind == "permission" { me.call("POST", "/decision", Some(json!({"req": a.req, "behavior": answer}))) } else { me.call("POST", "/answer", Some(json!({"req": a.req, "answer": answer}))) };
+            if let Err(e) = r { me.toast(e); }
+            me.set(|st| st.asks.retain(|x| x.req != a.req));
+            me.load_asks();
+        });
+    }
+    pub fn stop(self: &Arc<Self>, id: String) { let me = self.clone(); std::thread::spawn(move || { let _ = me.call("POST", "/stop", Some(json!({"session": id}))); me.load_sessions(); }); }
+    pub fn pin(self: &Arc<Self>, id: String, on: bool) { let me = self.clone(); std::thread::spawn(move || { let _ = me.call("POST", "/chat-tags", Some(json!({"id": id, "pin": on}))); me.load_sessions(); }); }
+    pub fn set_safety(self: &Arc<Self>, patch: Value) { let me = self.clone(); std::thread::spawn(move || { if let Err(e) = me.call("POST", "/admin/safety", Some(patch)) { me.toast(e); } me.load_safety(); }); }
+    pub fn improve(self: &Arc<Self>, text: String) {
+        self.set(|st| { st.improving = true; st.improved = None; });
+        let me = self.clone();
+        std::thread::spawn(move || {
+            match me.call("POST", "/improve", Some(json!({"text": text}))) { Ok(v) => me.set(|st| { st.improved = Some(s(&v, "text")); st.improving = false; }), Err(e) => { me.set(|st| st.improving = false); me.toast(e); } }
+        });
+    }
+
+    /// Sends a message and follows the run live. `id` empty = a new chat in `cwd`.
+    pub fn send(self: &Arc<Self>, id: String, text: String, cwd: String, mode: String, model: String, effort: String, kind: &str) {
+        let key = if id.is_empty() { "new".to_string() } else { id.clone() };
+        self.set(|st| st.run = Some(Run { key: key.clone(), sid: id.clone(), ..Default::default() }));
+        let me = self.clone(); let kind = kind.to_string();
+        std::thread::spawn(move || {
+            let mut body = json!({"text": text, "mode": mode, "model": model, "effort": effort});
+            if id.is_empty() { body["cwd"] = json!(cwd); if kind == "talk" { body["kind"] = json!("talk"); } }
+            let url = format!("{}/sessions/{}/send", me.base, if id.is_empty() { "new" } else { &id });
+            let res = Self::agent(60 * 60).post(&url).set("Authorization", &format!("Bearer {}", me.token)).send_json(body);
+            match res {
+                Ok(r) => {
+                    for line in BufReader::new(r.into_reader()).lines() {
+                        let Ok(line) = line else { break };
+                        let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
+                        me.set(|st| {
+                            let Some(run) = st.run.as_mut() else { return };
+                            match s(&ev, "t").as_str() {
+                                "session" => run.sid = s(&ev, "id"),
+                                "delta" => run.text.push_str(&s(&ev, "text")),
+                                "tool" => { let i = ev.get("input").cloned().unwrap_or(Value::Null); let d = ["command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default(); run.tools.push((s(&ev, "id"), s(&ev, "name"), d)); }
+                                "done" => if b(&ev, "error") { run.error = s(&ev, "text"); },
+                                "fail" => run.error = s(&ev, "text"),
+                                _ => {}
+                            }
+                        });
+                        if s(&ev, "t") == "end" || s(&ev, "t") == "fail" { break; }
+                    }
+                }
+                Err(ureq::Error::Status(c, r)) => { let e = r.into_json::<Value>().ok().map(|j| s(&j, "error")).filter(|e| !e.is_empty()).unwrap_or(format!("The relay said {c}")); me.set(|st| if let Some(r) = st.run.as_mut() { r.error = e; }); }
+                Err(e) => me.set(|st| if let Some(r) = st.run.as_mut() { r.error = format!("Cannot reach the relay: {e}"); }),
+            }
+            let sid = me.st.lock().unwrap().run.as_ref().map(|r| r.sid.clone()).unwrap_or_default();
+            me.set(|st| if let Some(r) = st.run.as_mut() { r.done = true; });
+            me.load_sessions(); if !sid.is_empty() { me.load_msgs(&sid); }
+            me.set(|st| { if st.run.as_ref().map(|r| r.error.is_empty()).unwrap_or(true) { st.run = None; } });
+        });
+    }
+
+    /// Looks at the relay now and then, but only while the window is in front.
+    pub fn start_pollers(self: &Arc<Self>) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let mut t: u64 = 0;
+            me.load_sessions(); me.load_usage(); me.load_asks(); me.load_projects(); me.load_safety();
+            loop {
+                std::thread::sleep(Duration::from_millis(1000)); t += 1;
+                if !me.focus.load(Ordering::Relaxed) && t % 15 != 0 { continue; }   // in the background: once in 15 s, enough for the title and the badge
+                let running = me.st.lock().unwrap().run.is_some();
+                let watch = me.watch.lock().unwrap().clone();
+                if t % 3 == 0 || running { me.load_asks(); }
+                if !watch.is_empty() && (running || t % 5 == 0) { me.load_msgs(&watch); }
+                if t % 6 == 0 { me.load_sessions(); }
+                if t % 20 == 0 { me.load_usage(); }
+            }
+        });
+    }
+}

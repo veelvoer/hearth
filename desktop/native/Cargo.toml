@@ -1,0 +1,20 @@
+[package]
+name = "hearth-native"
+version = "1.51.0"
+edition = "2021"
+description = "Hearth for the desktop, native: no web page inside, just fast drawing on the GPU"
+
+[dependencies]
+hearth-relay = { path = "../relay-rs" }
+eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+ureq = { version = "2", features = ["json"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"

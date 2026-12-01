@@ -54,6 +54,31 @@ jobs:
         with:
           name: desktop-${{ matrix.os }}
           path: out/*
+  native:
+    # the native desktop app (no web page inside): a single file for Linux and one for Windows
+    needs: check
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: What drawing a window needs on Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev pkg-config >/dev/null
+      - name: Build
+        shell: bash
+        run: cargo build --release --manifest-path desktop/native/Cargo.toml
+      - name: Name the file
+        shell: bash
+        run: |
+          V="${GITHUB_REF_NAME#v}"; mkdir out
+          if [ "$RUNNER_OS" = Linux ]; then cp desktop/native/target/release/hearth-native "out/Hearth-native-$V-linux-x86_64"; else cp desktop/native/target/release/hearth-native.exe "out/Hearth-native-$V-win-x64.exe"; fi
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.os }}
+          path: out/*
   relay-front:
     needs: check
     runs-on: ubuntu-latest
@@ -108,7 +133,7 @@ jobs:
             Hearth-*.apk
             Hearth-watch-*.zip
   publish:
-    needs: [desktop, android, relay-front]
+    needs: [desktop, android, relay-front, native]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
