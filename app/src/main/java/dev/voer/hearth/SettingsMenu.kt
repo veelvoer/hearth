@@ -36,6 +36,7 @@ private val PAGES = listOf(
     SPage("updates", "sync", "Updates", "Newest version, what changed", "update version download install release"),
     SPage("notifications", "bell", "Notifications and alerts", "Calls, usage alerts, background", "notify call alert battery background threshold refresh sound status bar", "Alerts"),
     SPage("look", "paint", "Look and feel", "Colors, Home, widgets, voice", "theme dark light color system glass animation widget voice language dashboard home", "Look"),
+    SPage("mods", "sparkle", "Mods", "Change how Hearth looks on the phone", "mod mods add-on accent colour color text size dark light corners animations maker ai share import export", "Mods"),
     SPage("routines", "clock", "Routines", "Goals Claude works on by itself", "routine schedule agent automatic daily digest"),
     SPage("server", "server", "Server", "Sync, memory, usage limit, safety", "sync memory limit continue restart safety backup budget snapshot undo rules"),
     SPage("tools", "tool", "Tools for Claude", "Skills, MCP, API keys, permissions", "skill mcp api key permission root", "Tools"),
@@ -62,7 +63,7 @@ fun SettingsMenu(open: (String) -> Unit) {
     }
     fun row(id: String, last: Boolean) = PAGES.first { it.id == id }.let { p -> @Composable { SettingsRow(p.icon, p.title, p.sub, last) { open(p.id) } } }
     SettingsGroup { row("computers", false)(); row("updates", true)() }
-    SettingsGroup { row("notifications", false)(); row("look", true)() }
+    SettingsGroup { row("mods", false)(); row("notifications", false)(); row("look", true)() }
     SettingsGroup { row("routines", false)(); row("server", false)(); row("tools", true)() }
     SettingsGroup { row("help", true)() }
     SettingsGroup {

@@ -1135,6 +1135,7 @@ fun SettingsScreen() {
             Spacer(Modifier.height(10.dp))
         }
                 }
+                "mods" -> ModsCard()
                 "routines" -> RoutinesPage()
                 "server" -> {
         SyncCard()
@@ -1142,7 +1143,6 @@ fun SettingsScreen() {
         LimitCard()
         DoctorCard()
         SafetyCard()
-        ModsCard()
         RulesCard()
                 }
                 "tools" -> {
