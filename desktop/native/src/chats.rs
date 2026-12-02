@@ -15,10 +15,19 @@ fn is_plan_tool(name: &str) -> bool { matches!(name, "TaskCreate" | "TaskUpdate"
 impl App {
     pub fn chats_page(&mut self, ui: &mut Ui) {
         let full = ui.max_rect();
-        let list_w = 340.0f32.min(full.width() * 0.4);
+        let list_w = self.list_w(full.width());
         let left = egui::Rect::from_min_max(full.min + vec2(12.0, 12.0), pos2(full.min.x + list_w, full.max.y));
         let right = egui::Rect::from_min_max(pos2(left.max.x + 12.0, full.min.y + 12.0), pos2(full.max.x - 12.0, full.max.y - if list_w >= 236.0 { 14.0 } else { INSET }));
         ui.allocate_ui_at_rect(left, |ui| self.chat_list(ui));
+        // a mod can make the divider draggable
+        if self.nm_b("chat-list-resizable") == Some(true) {
+            let t = self.t; let dr = egui::Rect::from_min_max(pos2(left.max.x - 2.0, full.min.y + 12.0), pos2(left.max.x + 14.0, right.max.y));
+            let resp = ui.interact(dr, Id::new("list_divider"), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+            if resp.dragged() { if let Some(p) = resp.interact_pointer_pos() { self.list_w_saved = Some((p.x - full.min.x).clamp(240.0, 520.0)); } }
+            if resp.drag_stopped() { if let Some(w) = self.list_w_saved { self.set_setting("chatListW", json!(w)); } }
+            let a = ui.ctx().animate_bool_with_time(resp.id.with("a"), resp.hovered() || resp.dragged(), 0.15);
+            if a > 0.01 { let c = dr.center(); ui.painter().rect_filled(egui::Rect::from_center_size(pos2(c.x - 1.0, c.y), vec2(4.0, 56.0 + 24.0 * a)), Rounding::same(2.0), t.primary.gamma_multiply(0.85 * a)); }
+        }
         ui.allocate_ui_at_rect(right, |ui| {
             let t = self.t;
             ui::card(ui, &t, t.container, R_L, 0.0, |ui| {
@@ -63,7 +72,7 @@ impl App {
             for (name, f) in &groups {
                 let items: Vec<&Sess> = sessions.iter().filter(|s| f(s) && (q.is_empty() || s.title.to_lowercase().contains(&q))).collect();
                 if items.is_empty() { continue; } any = true;
-                ui.add_space(8.0); ui.label(ui::label_m(&t, &name.to_uppercase(), 11.5).color(t.on_variant)); ui.add_space(2.0);
+                if self.nm_b("chat-list-groups") != Some(false) { ui.add_space(8.0); ui.label(ui::label_m(&t, &name.to_uppercase(), 11.5).color(t.on_variant)); ui.add_space(2.0); }
                 for s in items { let k = { let c = ui.ctx().clone(); c.data_mut(|d| { let n = d.get_temp::<usize>(Id::new("row_i")).unwrap_or(0); d.insert_temp(Id::new("row_i"), n + 1); n }) }; let age = if t.motion { ui::page_age(ui.ctx()) } else { 9.0 }; ui::enter(ui, 0.05 + k.min(12) as f32 * 0.03, age, 22.0, |ui| self.chat_row(ui, s)); }
             }
             if !any { ui.add_space(24.0); ui.vertical_centered(|ui| ui.label(ui::muted(&t, "No chats yet. Start one with +.", 13.0))); }
@@ -72,7 +81,7 @@ impl App {
 
     fn chat_row(&mut self, ui: &mut Ui, s: &Sess) {
         let t = self.t; let on = self.sel.as_deref() == Some(&s.id) && !self.newc;
-        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0 * (0.7 + 0.3 * self.dens())), Sense::click());
         let (h, p, a) = ui::state(ui, &resp, on, &s.id);
         let rr = r.shrink2(vec2(p, p));
         ui.painter().rect_filled(rr, Rounding::same(16.0), ui::lerp(ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.06), h), t.secondary_container, a));
@@ -188,7 +197,8 @@ impl App {
     fn messages(&mut self, ui: &mut Ui, id: &str, h: f32) {
         let t = self.t;
         let (msgs, run, steps) = { let st = self.st.lock().unwrap(); (st.msgs.get(id).cloned().unwrap_or_default(), st.run.clone().filter(|r| r.sid == id), st.plans.get(id).cloned().unwrap_or_default()) };
-        let avail = ui.available_width(); let cw = self.native_mods()["chat-width"].as_f64().unwrap_or(820.0) as f32; let w = (avail - 32.0).min(cw); let pad = (avail - w) / 2.0;
+        let avail = ui.available_width(); let cw = self.chat_col_w(); let w = (avail - 32.0).min(cw); let pad = (avail - w) / 2.0;
+        let (col_left, col_top) = (ui.max_rect().left() + pad, ui.cursor().top());
         ScrollArea::vertical().id_source(("msgs", id)).max_height(h.max(120.0)).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
             ui.add_space(12.0);
             let loaded = self.st.lock().unwrap().msgs.contains_key(id);
@@ -221,6 +231,14 @@ impl App {
             if !steps.is_empty() { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.plan_card(ui, &steps); }); }); }
             ui.add_space(8.0);
         });
+        // a mod can make the chat column draggable: a handle on both edges, the width is remembered
+        if self.nm_b("chat-width-resizable") == Some(true) { let t = self.t;
+            for side in [-1.0f32, 1.0] { let x = if side < 0.0 { col_left } else { col_left + w }; let hr = egui::Rect::from_min_size(pos2(x - 7.0, col_top), vec2(14.0, h.max(120.0)));
+                let resp = ui.interact(hr, Id::new(("col_handle", side as i32)), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+                if resp.dragged() { let dx = resp.drag_delta().x * side; self.chat_w_saved = Some((w + dx * 2.0).clamp(500.0, 1600.0)); ui.ctx().request_repaint(); }
+                if resp.drag_stopped() { if let Some(v) = self.chat_w_saved { self.set_setting("chatW", json!(v)); } }
+                let a = ui.ctx().animate_bool_with_time(resp.id.with("a"), resp.hovered() || resp.dragged(), 0.15);
+                if a > 0.01 { ui.painter().rect_filled(egui::Rect::from_center_size(pos2(x, col_top + h.max(120.0) / 2.0), vec2(4.0, 56.0 + 24.0 * a)), Rounding::same(2.0), t.primary.gamma_multiply(0.85 * a)); } } }
     }
 
     fn message(&mut self, ui: &mut Ui, id: &str, i: usize, m: &Msg) {
@@ -231,7 +249,8 @@ impl App {
                 let (mut atts, mut said): (Vec<String>, Vec<&str>) = (vec![], vec![]);
                 for l in m.text.lines() { let tr = l.trim(); if tr.starts_with("@/") && !tr.contains(char::is_whitespace) { atts.push(tr[1..].to_string()); } else { said.push(l); } }
                 let said = said.join("\n").trim().to_string();
-                egui::Frame::none().fill(t.primary_container).rounding(Rounding { nw: 20.0, ne: 20.0, sw: 20.0, se: 6.0 }).inner_margin(Margin::symmetric(14.0, 10.0)).show(ui, |ui| {
+                let flat = self.nm_s("message-style").as_deref() == Some("flat"); let ts_on = self.nm_b("timestamps") != Some(false);
+                egui::Frame::none().fill(if flat { Color32::TRANSPARENT } else { t.primary_container }).rounding(Rounding { nw: 20.0, ne: 20.0, sw: 20.0, se: 6.0 }).stroke(if flat { egui::Stroke::NONE } else { egui::Stroke::NONE }).inner_margin(Margin::symmetric(14.0, 10.0)).show(ui, |ui| {
                     let mw = ui.available_width() * 0.8;
                     let gw = if said.is_empty() { 0.0 } else { ui.painter().layout(said.clone(), egui::FontId::proportional(14.0), t.on_primary_container, mw).size().x };
                     let imgs = atts.iter().filter(|p| crate::attach::is_image(p)).count();
@@ -239,10 +258,10 @@ impl App {
                     ui.vertical(|ui| {
                         for p in &atts { if crate::attach::is_image(p) { ui.add(egui::Image::new(format!("file://{p}")).max_size(vec2(260.0, 190.0)).rounding(Rounding::same(12.0))); ui.add_space(4.0); }
                             else { ui.horizontal(|ui| { svg::icon(ui.painter(), "file", ui.cursor().min + vec2(8.0, 10.0), 15.0, t.on_primary_container); ui.add_space(20.0); ui.label(RichText::new(p.rsplit('/').next().unwrap_or(p)).size(12.5).color(t.on_primary_container)); }); } }
-                        if !said.is_empty() { ui.label(RichText::new(&said).color(t.on_primary_container).size(14.0)); }
-                        if m.ts > 0.0 { ui.with_layout(Layout::top_down(Align::Max), |ui| ui.label(RichText::new(clock(m.ts)).size(11.0).color(t.on_primary_container.gamma_multiply(0.7)))); } }); }); }); }
+                        if !said.is_empty() { ui.label(RichText::new(&said).color(if flat { t.on_surface } else { t.on_primary_container }).size(14.0)); }
+                        if m.ts > 0.0 && ts_on { ui.with_layout(Layout::top_down(Align::Max), |ui| ui.label(RichText::new(clock(m.ts)).size(11.0).color(if flat { t.on_variant } else { t.on_primary_container.gamma_multiply(0.7) }))); } }); }); }); }
             "tool" => {}
-            _ => { md::render(ui, &m.text, &t); if m.ts > 0.0 && !m.text.contains(" output · ") { ui.label(ui::muted(&t, &clock(m.ts), 11.5)); } }
+            _ => { md::render(ui, &m.text, &t); if m.ts > 0.0 && !m.text.contains(" output · ") && self.nm_b("timestamps") != Some(false) { ui.label(ui::muted(&t, &clock(m.ts), 11.5)); } }
         }
     }
 
@@ -292,7 +311,7 @@ impl App {
 
     fn composer(&mut self, ui: &mut Ui, id: &str, busy: bool) {
         let t = self.t;
-        let avail = ui.available_width(); let cw = self.native_mods()["chat-width"].as_f64().unwrap_or(820.0) as f32; let w = (avail - 32.0).min(cw);
+        let avail = ui.available_width(); let cw = self.chat_col_w(); let w = (avail - 32.0).min(cw);
         // a picture that was pasted in the background
         let pasted = self.d("pasted"); if let Some(pth) = pasted["path"].as_str() { let pth = pth.to_string(); self.api.put("pasted", serde_json::Value::Null); self.add_file(&pth); }
         ui.horizontal(|ui| { ui.add_space((avail - w) / 2.0); ui.vertical(|ui| {

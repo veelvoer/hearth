@@ -20,7 +20,7 @@ pub struct App {
     pub queue: HashMap<String, Vec<String>>, pub open_tools: HashSet<String>,
     pub hist_filter: usize, pub hist_search: String, pub set_page: String, pub set_search: String,
     pub pair_addr: String, pub pair_code: String, pub pairing: bool,
-    pub nat_cache: std::cell::RefCell<(std::time::Instant, Value)>, pub mach_cache: std::cell::RefCell<(std::time::Instant, Vec<Value>)>, pub files: Vec<(String, String)>, pub composer_h: f32, pub rename_id: Option<String>, pub chat_filter: String, pub prefs_for: HashSet<String>, pub mods_sig: String, pub last_mods: std::time::Instant, pub app_t0: std::time::Instant, pub wp_hold: Option<std::time::Instant>, pub wp_ptr: usize, pub wp_drag: Option<(usize, f64)>, pub wp_sel: Option<i64>, pub slide_t0: std::time::Instant, pub form: HashMap<String, String>, pub prev_tab: usize, pub slide: f32, pub msg_known: HashMap<String, usize>, pub msg_seen: HashMap<String, std::time::Instant>, pub page_t0: std::time::Instant, pub last_fetch: std::time::Instant, pub last_pct: HashMap<String, f64>, pub seen_asks: HashSet<String>, pub notified: HashMap<String, std::time::Instant>, pub busy_before: HashSet<String>, pub first_poll_done: bool,
+    pub nat_cache: std::cell::RefCell<(std::time::Instant, Value)>, pub mach_cache: std::cell::RefCell<(std::time::Instant, Vec<Value>)>, pub list_w_saved: Option<f32>, pub chat_w_saved: Option<f32>, pub files: Vec<(String, String)>, pub composer_h: f32, pub rename_id: Option<String>, pub chat_filter: String, pub prefs_for: HashSet<String>, pub mods_sig: String, pub last_mods: std::time::Instant, pub app_t0: std::time::Instant, pub wp_hold: Option<std::time::Instant>, pub wp_ptr: usize, pub wp_drag: Option<(usize, f64)>, pub wp_sel: Option<i64>, pub slide_t0: std::time::Instant, pub form: HashMap<String, String>, pub prev_tab: usize, pub slide: f32, pub msg_known: HashMap<String, usize>, pub msg_seen: HashMap<String, std::time::Instant>, pub page_t0: std::time::Instant, pub last_fetch: std::time::Instant, pub last_pct: HashMap<String, f64>, pub seen_asks: HashSet<String>, pub notified: HashMap<String, std::time::Instant>, pub busy_before: HashSet<String>, pub first_poll_done: bool,
 }
 
 impl App {
@@ -41,9 +41,23 @@ impl App {
         { let a = api.clone(); std::thread::spawn(move || { loop { a.check_update(); std::thread::sleep(std::time::Duration::from_secs(1800)); } }); }
         App { api, st, dir, tab: Tab::Chats, t, sys, sys_ver: ver, seen_ver: 1, sys_dark, sel: None, newc: false, new_cwd: String::new(), new_talk: false, panel: false, search: String::new(), composer: String::new(),
             mode: "auto".into(), model: String::new(), effort: String::new(), project: String::new(), queue: HashMap::new(), open_tools: HashSet::new(), hist_filter: 0, hist_search: String::new(), set_page: "devices".into(), set_search: String::new(),
-            pair_addr: String::new(), pair_code: String::new(), pairing: false, nat_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), Value::Null)), mach_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), vec![])), files: vec![], composer_h: 150.0, rename_id: None, chat_filter: String::new(), prefs_for: HashSet::new(), mods_sig: String::new(), last_mods: std::time::Instant::now() - std::time::Duration::from_secs(60), app_t0: std::time::Instant::now(), wp_hold: None, wp_ptr: 0, wp_drag: None, wp_sel: None, slide_t0: std::time::Instant::now(), form: HashMap::new(), prev_tab: 0, slide: 1.0, msg_known: HashMap::new(), msg_seen: HashMap::new(), page_t0: std::time::Instant::now(), last_fetch: std::time::Instant::now() - std::time::Duration::from_secs(60), last_pct: HashMap::new(), seen_asks: HashSet::new(), notified: HashMap::new(), busy_before: HashSet::new(), first_poll_done: false }
+            pair_addr: String::new(), pair_code: String::new(), pairing: false, nat_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), Value::Null)), mach_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), vec![])), list_w_saved: None, chat_w_saved: None, files: vec![], composer_h: 150.0, rename_id: None, chat_filter: String::new(), prefs_for: HashSet::new(), mods_sig: String::new(), last_mods: std::time::Instant::now() - std::time::Duration::from_secs(60), app_t0: std::time::Instant::now(), wp_hold: None, wp_ptr: 0, wp_drag: None, wp_sel: None, slide_t0: std::time::Instant::now(), form: HashMap::new(), prev_tab: 0, slide: 1.0, msg_known: HashMap::new(), msg_seen: HashMap::new(), page_t0: std::time::Instant::now(), last_fetch: std::time::Instant::now() - std::time::Duration::from_secs(60), last_pct: HashMap::new(), seen_asks: HashSet::new(), notified: HashMap::new(), busy_before: HashSet::new(), first_poll_done: false }
     }
     /// What the enabled mods ask of the native app (the === native === sections, later mods win).
+    pub fn nm_f(&self, k: &str) -> Option<f64> { self.native_mods()[k].as_f64() }
+    pub fn nm_b(&self, k: &str) -> Option<bool> { self.native_mods()[k].as_bool() }
+    pub fn nm_s(&self, k: &str) -> Option<String> { self.native_mods()[k].as_str().map(|x| x.to_lowercase()) }
+    /// The width of the chat list: what a mod asks for (or what you dragged it to, when the mod makes it draggable).
+    pub fn list_w(&self, total: f32) -> f32 {
+        let w = if self.nm_b("chat-list-resizable") == Some(true) { self.list_w_saved.or(self.nm_f("chat-list-width").map(|x| x as f32)) } else { self.nm_f("chat-list-width").map(|x| x as f32) }.unwrap_or(340.0);
+        w.clamp(240.0, 520.0).min(total * 0.45)
+    }
+    /// The width of the chat column.
+    pub fn chat_col_w(&self) -> f32 {
+        let w = if self.nm_b("chat-width-resizable") == Some(true) { self.chat_w_saved.or(self.nm_f("chat-width").map(|x| x as f32)) } else { self.nm_f("chat-width").map(|x| x as f32) }.unwrap_or(820.0);
+        w.clamp(500.0, 1600.0)
+    }
+    pub fn dens(&self) -> f32 { match self.nm_s("density").as_deref() { Some("compact") => 0.84, Some("comfortable") => 1.16, _ => 1.0 } }
     pub fn native_mods(&self) -> Value {
         { let c = self.nat_cache.borrow(); if c.0.elapsed().as_millis() < 700 && !c.1.is_null() { return c.1.clone(); } }
         let mut out = serde_json::Map::new();
@@ -96,11 +110,15 @@ impl eframe::App for App {
     fn clear_color(&self, _v: &egui::Visuals) -> [f32; 4] { self.t.surface.to_normalized_gamma_f32() }
     fn update(&mut self, ctx: &egui::Context, _f: &mut eframe::Frame) {
         let t_start = std::time::Instant::now();
+        if self.list_w_saved.is_none() { self.list_w_saved = self.setting("chatListW").as_f64().map(|x| x as f32); }
+        if self.chat_w_saved.is_none() { self.chat_w_saved = self.setting("chatW").as_f64().map(|x| x as f32); }
+        if self.app_t0.elapsed().as_millis() < 900 && self.form.get("start_done").is_none() && !self.d("mods").is_null() { self.form.insert("start_done".into(), "1".into()); match self.nm_s("start-page").as_deref() { Some("home") => self.tab = Tab::Home, Some("history") => self.tab = Tab::History, Some("settings") => self.tab = Tab::Settings, _ => {} } }
         self.api.focus.store(ctx.input(|i| i.focused), Ordering::Relaxed);
         // a new place: the page travels in on a spring and its cards arrive one after another
         let ti = match self.tab { Tab::Chats => 0, Tab::Home => 1, Tab::History => 2, Tab::Settings => 3 };
         if ti != self.prev_tab { self.slide = if ti > self.prev_tab { 1.0 } else { -1.0 }; self.prev_tab = ti; self.page_t0 = std::time::Instant::now(); self.slide_t0 = self.page_t0; }
         let age = self.page_t0.elapsed().as_secs_f32() / std::env::var("HEARTH_SLOWMO").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
+        { let rad = match self.nm_s("corners").as_deref() { Some("sharp") => 0.3, Some("round") => 1.25, _ => 1.0 }; ui::set_look(self.dens(), rad); }
         ctx.data_mut(|d| { d.insert_temp(Id::new("page_age"), age); d.insert_temp(Id::new("card_i"), 0usize); d.insert_temp(Id::new("row_i"), 0usize); });
         // the look: follows the settings file and the desktop's theme
         let sd = ctx.system_theme().map(|t| t == egui::Theme::Dark).unwrap_or(self.sys_dark);
@@ -162,11 +180,12 @@ impl App {
         let t = self.t;
         let (online, asks) = { let st = self.st.lock().unwrap(); (st.online, st.asks.len()) };
         // on Chats the dock sits at the foot of the chat list; elsewhere it is centered. It glides between the two.
-        let sr = ctx.screen_rect(); let lw = 340.0f32.min(sr.width() * 0.4);
+        let sr = ctx.screen_rect(); let lw = self.list_w(sr.width());
         let side = self.tab == Tab::Chats && lw >= 236.0;
-        let target = if side { sr.left() + (12.0 + lw) / 2.0 } else { sr.center().x };
+        let align = self.nm_s("dock-align").unwrap_or_default(); let pill_off = self.nm_b("dock-status") == Some(false);
+        let target = if side { sr.left() + (12.0 + lw) / 2.0 } else { match align.as_str() { "left" => sr.left() + 20.0 + 330.0, "right" => sr.right() - 20.0 - 330.0, _ => sr.center().x } };
         let (dx, _) = ui::spring(ctx, Id::new("dock_x"), target, 0.8, 300.0, t.motion);
-        let pa = if t.motion { ctx.animate_bool_with_time_and_easing(Id::new("dock_pill"), !side, 0.25, egui::emath::easing::cubic_out) } else if side { 0.0 } else { 1.0 };
+        let pa = if pill_off { 0.0 } else if t.motion { ctx.animate_bool_with_time_and_easing(Id::new("dock_pill"), !side, 0.25, egui::emath::easing::cubic_out) } else if side { 0.0 } else { 1.0 };
         egui::Area::new(Id::new("dock")).order(egui::Order::Foreground).pivot(Align2::CENTER_BOTTOM).fixed_pos(pos2(dx, sr.bottom() - 18.0 + if t.motion { (1.0 - ui::spring_p(self.app_t0.elapsed().as_secs_f32() - 0.1)) * 90.0 } else { 0.0 })).show(ctx, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0 * pa, 0.0);
             ui.horizontal_centered(|ui| {

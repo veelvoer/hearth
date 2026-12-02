@@ -22,7 +22,11 @@ fn at_time(ms: f64, week: bool) -> String { chrono::DateTime::from_timestamp_mil
 fn greeting() -> &'static str { let h = chrono::Local::now().format("%H").to_string().parse::<u32>().unwrap_or(12); if h < 5 { "Late night" } else if h < 12 { "Good morning" } else if h < 18 { "Good afternoon" } else { "Good evening" } }
 
 /// 1 .. n columns of the given widths (stacked when the page is narrow).
-fn grid(ui: &mut Ui, widths: &[f32], mut f: impl FnMut(&mut Ui, usize)) {
+fn grid(ui: &mut Ui, widths: &[f32], f: impl FnMut(&mut Ui, usize)) { grid_h(ui, widths, &[], f) }
+/// The same; the columns marked in `hide` are left out (a mod hid them) and the rest share the width.
+fn grid_h(ui: &mut Ui, widths: &[f32], hide: &[bool], mut f: impl FnMut(&mut Ui, usize)) {
+    let keep: Vec<usize> = (0..widths.len()).filter(|i| !hide.get(*i).copied().unwrap_or(false)).collect(); if keep.is_empty() { return; }
+    let widths: Vec<f32> = keep.iter().map(|i| widths[*i]).collect(); let widths = &widths[..]; let mut f = |ui: &mut Ui, j: usize| f(ui, keep[j]);
     let total = ui.available_width(); let sum: f32 = widths.iter().sum(); let cnt = widths.len(); let gap = 14.0;
     if total < 720.0 && cnt > 1 { for i in 0..cnt { f(ui, i); ui.add_space(gap); } return; }
     let usable = total - gap * (cnt as f32 - 1.0);
@@ -65,6 +69,8 @@ impl App {
         let (online, sessions, plan_name) = { let st = self.st.lock().unwrap(); (st.online, st.sessions.clone(), st.plan_name.clone()) };
         let hr = self.hr(); let label = self.range_label();
         ui::lap("before");
+        let hidden: Vec<String> = self.nm_s("home-hide").map(|v| v.split(',').map(|x| x.trim().to_string()).collect()).unwrap_or_default();
+        let hid = |k: &str| hidden.iter().any(|x| x == k);
         page(ui, "home", |ui| {
             ui::lap("page");
             // last week at a glance, on Monday and Tuesday
@@ -101,10 +107,10 @@ impl App {
             grid(ui, &[1.0, 1.0], |ui, i| { if i == 0 { self.limit_panel(ui, "Session", &sess, 5.0 * 3600e3, &Value::Null); } else { self.limit_panel(ui, "Week", &week, 7.0 * 86400e3, &usage); } });
             ui::lap("limits");
             // the week, day by day
-            self.week_plan(ui, &plan_d); ui.add_space(14.0);
+            if !hid("week") { self.week_plan(ui, &plan_d); ui.add_space(14.0); }
             ui::lap("weekplan");
             // usage and cost
-            self.usage_cost(ui, &report, &label); ui.add_space(14.0);
+            if !hid("usage") { self.usage_cost(ui, &report, &label); ui.add_space(14.0); }
             if !stats.is_object() || stats["_error"].is_string() { ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width()); ui.label(ui::muted(&t, if stats["_error"].is_string() { "The server could not be reached." } else { "Reading your Claude Code activity…" }, 13.0)); }); return; }
             ui::lap("usage cost");
             // numbers
@@ -130,13 +136,15 @@ impl App {
                 ("Cache hit rate".to_string(), (if cr + fresh > 0.0 { (cr / (cr + fresh) * 100.0).round() } else { -1.0 }, 2u8), "Higher is cheaper".to_string(), None)];
             ui::lap("kpi-tiles-built");
             let w = ui.available_width(); let cols = if w >= 720.0 { 4 } else { 2 };
+            if !hid("numbers") {
             for chunk in tiles.chunks(cols) { ui.columns(cols, |c| for (i, (lab, v, sub, d)) in chunk.iter().enumerate() { ui::card(&mut c[i], &t, t.low, R_M, 16.0, |ui| { ui.set_width(ui.available_width());
                 let shown = ui::count(ui, Id::new(("kpi", lab.as_str())), v.0, t.motion); let txt = match v.1 { 0 => fmt_n(shown), 1 => format!("{}", shown.round() as i64), _ => if v.0 < 0.0 { "–".into() } else { format!("{}%", shown.round() as i64) } };
                 ui.label(ui::muted(&t, lab, 12.5)); ui.label(RichText::new(txt).font(ui::medium(32.0)).color(t.on_surface));
                 ui.horizontal_wrapped(|ui| { ui.label(ui::muted(&t, sub, 12.0)); if let Some(d) = d { ui.label(RichText::new(format!("{} {}% {}", if *d > 0.0 { "+" } else { "-" }, d.abs().round() as i64, if hr == 1 { "vs yesterday" } else { "vs before" })).size(12.0).color(if *d > 0.0 { t.ok } else { t.error })); } }); }); }); ui.add_space(12.0); }
+            }
             ui::lap("kpis");
             // fun facts (beta)
-            if self.flag("betaUnlocked", false) {
+            if self.flag("betaUnlocked", false) && !hid("fun") {
                 let on = self.setting("betaOn"); let on = on.as_object().cloned().unwrap_or_default();
                 let lines: Vec<(String, (String, String), String)> = crate::settings::FUN_FEATURES.iter().filter(|f| on.get(f.0).and_then(|x| x.as_bool()).unwrap_or(false)).filter_map(|f| fun_line(f.0, &report).map(|l| (f.1.to_string(), l, f.0.to_string()))).collect();
                 if !lines.is_empty() { ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width()); ui.label(ui::label_m(&t, &format!("Fun facts · {label}"), 13.5).color(t.on_variant)); ui.add_space(8.0);
@@ -149,11 +157,11 @@ impl App {
             ui::lap("fun");
             // charts
             let shown: Vec<Value> = if hr == 0 { days.iter().rev().take(90).rev().cloned().collect() } else if hr == 1 { let d2 = arr(&stats2["days"]); if d2.is_empty() { inr.iter().map(|d| (*d).clone()).collect() } else { d2 } } else { inr.iter().map(|d| (*d).clone()).collect() };
-            grid(ui, &[3.0, 2.0], |ui, i| { if i == 0 { self.tokens_chart(ui, &shown, &stats, &label, hr); } else { self.spark_chart(ui, &hist); } });
+            grid_h(ui, &[3.0, 2.0], &[hid("charts"), hid("charts")], |ui, i| { if i == 0 { self.tokens_chart(ui, &shown, &stats, &label, hr); } else { self.spark_chart(ui, &hist); } });
             ui::lap("charts");
-            grid(ui, &[3.0, 2.0], |ui, i| { if i == 0 { ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width()); ui.label(ui::label_m(&t, &format!("When you work with Claude · {label}"), 13.5).color(t.on_variant)); ui.add_space(10.0); self.heatmap(ui, &stats["heat"]); }); }
+            grid_h(ui, &[3.0, 2.0], &[hid("heatmap"), hid("projects")], |ui, i| { if i == 0 { ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width()); ui.label(ui::label_m(&t, &format!("When you work with Claude · {label}"), 13.5).color(t.on_variant)); ui.add_space(10.0); self.heatmap(ui, &stats["heat"]); }); }
                 else { self.bar_card(ui, &format!("Top projects · {label}"), arr(&stats["projects"]).iter().take(6).map(|p| (s(p, "cwd").trim_end_matches('/').rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/"), n(p, "tokens"), None)).collect(), false); } });
-            grid(ui, &[1.0, 1.0], |ui, i| { if i == 0 {
+            grid_h(ui, &[1.0, 1.0], &[hid("models"), hid("tools")], |ui, i| { if i == 0 {
                 let m: Vec<(String, f64, Option<Color32>)> = FAM.iter().filter_map(|(k, nm)| stats["models"][*k].as_f64().filter(|v| *v > 0.0).map(|v| (nm.to_string(), v, Some(fam_color(&t, k))))).collect();
                 self.bar_card(ui, &format!("Models · {label}"), m, false);
             } else {
@@ -161,6 +169,7 @@ impl App {
                 tl.sort_by(|a, c| c.1.partial_cmp(&a.1).unwrap()); tl.truncate(7); self.bar_card(ui, &format!("Most used tools · {label}"), tl, true); } });
             ui::lap("heat+projects+models");
             // open sessions
+            if !hid("sessions") {
             ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
                 ui.label(ui::label_m(&t, "Open Claude Code sessions", 13.5).color(t.on_variant)); ui.add_space(6.0);
                 let l: Vec<&api::Sess> = sessions.iter().filter(|x| x.live).collect();
@@ -169,6 +178,7 @@ impl App {
                     ui::row2(ui, 90.0, |ui| { ui.horizontal(|ui| { ui::dot(ui, t.ok, 8.0); ui.label(ui::label_m(&t, if x.title.is_empty() { "Chat" } else { &x.title }, 14.0)); }); ui.label(ui::muted(&t, &format!("{}{}", x.cwd.rsplit('/').next().unwrap_or(""), if x.busy { " · working" } else { "" }), 12.0)); },
                         |ui| { if ui::button(ui, &t, "Open", Kind::Outlined, true).clicked() { self.tab = crate::app::Tab::Chats; self.open(&x.id); } }); }); ui.add_space(6.0); }
             });
+            }
         });
     }
 

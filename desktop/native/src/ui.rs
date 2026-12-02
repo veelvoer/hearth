@@ -119,7 +119,12 @@ pub fn icon_button(ui: &mut Ui, t: &Tok, name: &str, tip: &str, kind: Kind, enab
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+thread_local! { static LOOK: std::cell::Cell<(f32, f32)> = std::cell::Cell::new((1.0, 1.0)); }
+/// What mods ask of every card: how roomy (density) and how round (corners).
+pub fn set_look(density: f32, radius: f32) { LOOK.with(|l| l.set((density, radius))); }
+pub fn look() -> (f32, f32) { LOOK.with(|l| l.get()) }
 pub fn card<R>(ui: &mut Ui, t: &Tok, fill: Color32, radius: f32, margin: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let (dens, rad) = look(); let (radius, margin) = (radius * rad, margin * (0.7 + 0.3 * dens));
     let i = card_index(ui.ctx());
     let age = if t.motion { page_age(ui.ctx()) } else { 9.0 };
     enter(ui, 0.04 + i.min(10) as f32 * 0.038, age, 26.0, |ui| egui::Frame::none().fill(fill).rounding(Rounding::same(radius)).inner_margin(egui::Margin::same(margin)).show(ui, add).inner)

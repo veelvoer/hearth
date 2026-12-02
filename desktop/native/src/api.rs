@@ -232,7 +232,7 @@ impl Api {
         let sid = me.st.lock().unwrap().data.get("modai").map(|m| s(m, "sid")).unwrap_or_default();
         me.modai(|m| { m["log"].as_array_mut().map(|l| l.push(json!({"role": "user", "text": text.clone()}))); m["busy"] = json!(true); m["status"] = json!("Working…"); });
         std::thread::spawn(move || {
-            let ctx = "\n\n[Note for the mod maker: the user runs Hearth Native, the Rust desktop app. It has no web page, so CSS and JavaScript do nothing there. For Hearth Native a mod needs a `=== native ===` section with lines like `accent: #rrggbb`, `background: #rrggbb`, `text-scale: 1.1`, `chat-width: 900` or `animations: off`. A mod file must still have a header and at least one section. If what is asked cannot be done with those lines, say so in plain words instead of writing code that cannot run.]";
+            let ctx = "\n\n[Note for the mod maker: the user runs Hearth Native, the Rust desktop app. It has no web page, so CSS and JavaScript do nothing there. A mod for it needs a `=== native ===` section of `key: value` lines (a mod file still needs the header). Keys: accent: #rrggbb; background: #rrggbb; text-scale: 0.8-1.4; animations: on|off; chat-width: 500-1600; chat-width-resizable: on (a drag handle on the chat column edge, remembered); chat-list-width: 240-520; chat-list-resizable: on (a draggable divider between the chat list and the chat); chat-list-groups: off; density: compact|cozy|comfortable; corners: sharp|normal|round; message-style: bubbles|flat; timestamps: off; dock-align: center|left|right; dock-status: off; home-hide: week,usage,numbers,fun,charts,heatmap,projects,models,tools,sessions; start-page: chats|home|history|settings. Use these keys whenever they fit what is asked (a resizable chat bar or list is possible with the resizable keys). Only say something cannot be done when no key fits.]";
             let mut body = json!({"text": format!("{text}{ctx}"), "mode": "acceptEdits"}); if sid.is_empty() { body["kind"] = json!("mod"); }
             let url = format!("{}/sessions/{}/send", me.base, if sid.is_empty() { "new" } else { &sid });
             let mut reply = String::new();
@@ -353,20 +353,16 @@ impl Api {
 
 fn regex_like(name: &str) -> bool { name.contains("Write") || name.contains("Edit") }
 
-/// The `=== native ===` lines of a mod file: accent, background, text-scale, chat-width, animations, simple-view.
+/// The `=== native ===` lines of a mod file, as typed values (on/off, numbers, text). The app knows its own keys and ignores the rest.
 pub fn parse_native(text: &str) -> Value {
     let mut out = serde_json::Map::new(); let mut on = false;
     for l in text.replace("\r\n", "\n").lines() {
         let t = l.trim(); if t.starts_with("=== ") && t.ends_with(" ===") { on = t == "=== native ==="; continue; }
         if !on { continue; }
         let Some((k, v)) = l.split_once(':') else { continue }; let (k, v) = (k.trim(), v.trim());
-        match k {
-            "accent" | "background" if v.len() == 7 && v.starts_with('#') && v[1..].chars().all(|c| c.is_ascii_hexdigit()) => { out.insert(k.into(), json!(v)); }
-            "text-scale" => if let Ok(x) = v.parse::<f64>() { out.insert(k.into(), json!(x.clamp(0.8, 1.4))); },
-            "chat-width" => if let Ok(x) = v.parse::<f64>() { out.insert(k.into(), json!(x.clamp(500.0, 1600.0))); },
-            "animations" => if v == "on" || v == "off" { out.insert(k.into(), json!(v == "on")); },
-            _ => {}
-        }
+        if k.is_empty() || k.len() > 40 || !k.chars().all(|c| c.is_ascii_lowercase() || c == '-') || v.is_empty() || v.len() > 120 { continue; }
+        let val = match v { "on" | "true" => json!(true), "off" | "false" => json!(false), _ => v.parse::<f64>().map(|x| json!(x)).unwrap_or_else(|_| json!(v)) };
+        out.insert(k.into(), val);
     }
     if out.is_empty() { Value::Null } else { Value::Object(out) }
 }
