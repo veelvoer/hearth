@@ -1,6 +1,7 @@
 //! Hearth for the desktop: a native app. The relay runs inside it, the window is drawn on the GPU, there is no web page.
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 mod api;
+mod attach;
 mod app;
 mod chats;
 mod pages;

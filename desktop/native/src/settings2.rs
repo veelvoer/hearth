@@ -27,7 +27,7 @@ impl App {
         let t = self.t;
         let (rt, tl, notes) = (self.d("routines"), self.d("timeline"), self.d("notes"));
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "clock", "Routines", "Claude works on a goal by itself, on a schedule, and writes down what it found. A new routine only reads, unless you let it edit files.");
+            ui::card_head(ui, &t, "calendar_clock", "Routines", "Claude works on a goal by itself, on a schedule, and writes down what it found. A new routine only reads, unless you let it edit files.");
             if self.failed(ui, &rt) { return; }
             for x in arr(&rt["routines"]) {
                 let id = s(&x, "id");
@@ -63,7 +63,7 @@ impl App {
         });
         self.gap(ui);
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "sparkle", "What Claude remembers", "Short notes about you or how you like things. Claude gets them in every chat and routine.");
+            ui::card_head(ui, &t, "brain", "What Claude remembers", "Short notes about you or how you like things. Claude gets them in every chat and routine.");
             if self.failed(ui, &notes) { return; }
             let list = arr(&notes["notes"]);
             if list.is_empty() { ui.label(ui::muted(&t, "Nothing yet. Add a note and Claude will know it from the next message on.", 13.0)); ui.add_space(6.0); }
@@ -78,7 +78,7 @@ impl App {
         let t = self.t;
         let (mem, opts, sf, dec) = (self.d("memory"), self.d("opts"), self.d("safety2"), self.d("decisions"));
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "server", "Server memory", "The most memory the server program may use, as a share of the memory that is free when it starts. 75% is the default. It takes effect when the server starts again.");
+            ui::card_head(ui, &t, "hard_drive", "Server memory", "The most memory the server program may use, as a share of the memory that is free when it starts. 75% is the default. It takes effect when the server starts again.");
             if self.failed(ui, &mem) { return; }
             let cur = n(&mem, "pct") as i64; let picked = self.val("mem_pick").parse::<i64>().unwrap_or(cur); let pk = if self.val("mem_pick").is_empty() { cur } else { picked };
             ui.horizontal_wrapped(|ui| { for (v, l) in [(25, "25%"), (50, "50%"), (75, "75% (default)"), (90, "90%"), (0, "No limit")] { if ui::chip(ui, &t, l, pk == v).clicked() { self.form.insert("mem_pick".into(), v.to_string()); } } });
@@ -91,21 +91,21 @@ impl App {
         });
         self.gap(ui);
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "bell", "When your usage runs out", "A chat that hits your plan limit stops. Hearth can ask you if it should carry on when your usage is back, or carry on without asking.");
+            ui::card_head(ui, &t, "battery_low", "When your usage runs out", "A chat that hits your plan limit stops. Hearth can ask you if it should carry on when your usage is back, or carry on without asking.");
             if self.failed(ui, &opts) { return; }
             let on = b(&opts, "autoContinue");
             if self.sw(ui, "Continue by itself when I have usage again", if on { "The chat carries on after the limit resets, and you get a heads-up." } else { "You get a notification and choose whether to continue." }, on) { self.act("/admin/options", json!({"autoContinue": !on}), "opts", "/admin/options"); }
         });
         self.gap(ui);
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "server", "Health check", "Looks at Claude Code, the projects folder, disk space and the chat files of this server, and says what to do about anything that is wrong.");
+            ui::card_head(ui, &t, "heart_pulse", "Health check", "Looks at Claude Code, the projects folder, disk space and the chat files of this server, and says what to do about anything that is wrong.");
             let doc = self.d("doctor");
             if ui::button(ui, &t, if doc.is_null() { "Check now" } else { "Check again" }, Kind::Outlined, true).clicked() { let a = self.api.clone(); std::thread::spawn(move || a.hfetch("doctor", "/admin/doctor", false)); }
             if !doc.is_null() { ui.add_space(8.0); if !self.failed(ui, &doc) { for c in arr(&doc["checks"]) { self.row_status(ui, &s(&c, "name"), &(s(&c, "text") + &if s(&c, "fix").is_empty() { String::new() } else { format!(" {}", s(&c, "fix")) }), b(&c, "ok")); } } }
         });
         self.gap(ui);
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "shield", "Safety", "Before every run Hearth keeps a copy of the project, so you can undo everything Claude did. A budget stops runs that would cost more than you want. Backups copy your chats every night.");
+            ui::card_head(ui, &t, "shield_check", "Safety", "Before every run Hearth keeps a copy of the project, so you can undo everything Claude did. A budget stops runs that would cost more than you want. Backups copy your chats every night.");
             if self.failed(ui, &sf) { return; }
             let (bu, bk) = (&sf["budget"], &sf["backups"]);
             let go = |me: &App, patch: Value| me.act("/admin/safety", patch, "safety2", "/admin/safety");
@@ -141,7 +141,7 @@ impl App {
         });
         self.gap(ui);
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "lock", "Never allow", "Claude asks before it runs a command. A word you add here is refused at once, without asking: for example \"rm -rf\" or \"sudo\". Below you see what was allowed and refused lately.");
+            ui::card_head(ui, &t, "ban", "Never allow", "Claude asks before it runs a command. A word you add here is refused at once, without asking: for example \"rm -rf\" or \"sudo\". Below you see what was allowed and refused lately.");
             if self.failed(ui, &opts) { return; }
             for r in arr(&opts["denyRules"]) { let id = s(&r, "id"); ui::row2(ui, 100.0, |ui| { ui.label(RichText::new(s(&r, "label")).monospace().size(13.0).color(t.on_surface)); }, |ui| { if self.small_btn(ui, "Remove") { self.act("/admin/options", json!({"removeDeny": id.clone()}), "opts", "/admin/options"); } }); ui.add_space(4.0); }
             self.input(ui, "deny", "Command words, e.g. rm -rf", false);
@@ -158,7 +158,7 @@ impl App {
         let t = self.t;
         let (keys, opts, mcp) = (self.d("apikeys"), self.d("opts"), self.d("mcp"));
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "server", "API keys", "Keys for your own apps. They use your plan's usage instead of credits. Low usage keys may only use light models, high usage keys the strong ones, general keys everything.");
+            ui::card_head(ui, &t, "key_round", "API keys", "Keys for your own apps. They use your plan's usage instead of credits. Low usage keys may only use light models, high usage keys the strong ones, general keys everything.");
             if self.failed(ui, &keys) { return; }
             if !keys["keys"].is_array() { ui.label(ui::muted(&t, "This server has no API keys yet. Update it first.", 13.0)); return; }
             let fresh = self.d("freshkey");
@@ -181,7 +181,7 @@ impl App {
         });
         self.gap(ui);
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "server", "Server permissions", "Choose how much Claude may do on your server. Nothing here applies to your own computers.");
+            ui::card_head(ui, &t, "lock", "Server permissions", "Choose how much Claude may do on your server. Nothing here applies to your own computers.");
             if self.failed(ui, &opts) { return; }
             let go = |me: &App, p: Value| me.act("/admin/options", p, "opts", "/admin/options");
             if b(&opts, "outsideAvailable") { let on = opts["outside"].as_bool().unwrap_or(true); if self.sw(ui, "Work outside the projects folder", "Browse the whole server and start a chat in any folder.", on) { go(self, json!({"outside": !on})); } }

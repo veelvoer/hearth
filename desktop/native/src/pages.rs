@@ -49,7 +49,7 @@ impl App {
                 let w = r.width() - 100.0;
                 ui::fit_text(ui.painter(), pos2(r.left() + 14.0, r.top() + 18.0), egui::Align2::LEFT_CENTER, if s.title.is_empty() { "New chat" } else { &s.title }, ui::medium(14.0), t.on_surface, w);
                 ui::fit_text(ui.painter(), pos2(r.left() + 14.0, r.top() + 39.0), egui::Align2::LEFT_CENTER, &format!("{} · {} tokens", ui::ago(s.mtime), ui::short(s.tokens)), egui::FontId::proportional(12.0), t.on_variant, w);
-                ui.painter().text(pos2(r.right() - 14.0, r.center().y), egui::Align2::RIGHT_CENTER, format!("€{:.2}", s.cost), egui::FontId::proportional(12.5), t.on_variant);
+                ui.painter().text(pos2(r.right() - 14.0, r.center().y), egui::Align2::RIGHT_CENTER, format!("${:.2}", s.cost), egui::FontId::proportional(12.5), t.on_variant);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { open = Some(s.id.clone()); }
                 });
             }

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 type Poly = (Vec<Pos2>, bool);   // points in the 24x24 box, closed?
-static CACHE: OnceLock<Mutex<HashMap<String, Vec<Poly>>>> = OnceLock::new();
+static CACHE: OnceLock<Mutex<HashMap<String, std::sync::Arc<Vec<Poly>>>>> = OnceLock::new();
 static SRC: OnceLock<Value> = OnceLock::new();
 
 fn attr(tag: &str, name: &str) -> Option<String> {
@@ -37,13 +37,15 @@ fn arc(out: &mut Vec<Pos2>, p0: Pos2, rx: f32, ry: f32, phi: f32, fa: bool, fs: 
 fn path(d: &str) -> Vec<Poly> {
     // tokens: command letters and numbers (numbers may run together: "1.5.5" or "-2-3")
     let mut toks: Vec<String> = vec![]; let b: Vec<char> = d.chars().collect(); let mut i = 0;
+    let (mut cur_cmd, mut argn) = (' ', 0usize);
     while i < b.len() {
         let c = b[i];
-        if c.is_ascii_alphabetic() { toks.push(c.to_string()); i += 1; }
-        else if c == '-' || c == '.' || c.is_ascii_digit() { let mut j = i; let mut dot = false; if b[j] == '-' { j += 1; } while j < b.len() { if b[j].is_ascii_digit() { j += 1; } else if b[j] == '.' && !dot { dot = true; j += 1; } else if (b[j] == 'e' || b[j] == 'E') && j + 1 < b.len() { j += 1; if b[j] == '-' { j += 1; } } else { break; } } toks.push(b[i..j].iter().collect()); i = j; }
+        if c.is_ascii_alphabetic() { toks.push(c.to_string()); cur_cmd = c; argn = 0; i += 1; }
+        else if (cur_cmd == 'a' || cur_cmd == 'A') && (argn % 7 == 3 || argn % 7 == 4) && (c == '0' || c == '1') { toks.push(c.to_string()); argn += 1; i += 1; }   // the two flags of an arc are one digit each, often written together: "0 00-2.4"
+        else if c == '-' || c == '.' || c.is_ascii_digit() { let mut j = i; let mut dot = false; if b[j] == '-' { j += 1; } while j < b.len() { if b[j].is_ascii_digit() { j += 1; } else if b[j] == '.' && !dot { dot = true; j += 1; } else if (b[j] == 'e' || b[j] == 'E') && j + 1 < b.len() { j += 1; if b[j] == '-' { j += 1; } } else { break; } } toks.push(b[i..j].iter().collect()); argn += 1; i = j; }
         else { i += 1; }
     }
-    let mut polys: Vec<Poly> = vec![]; let mut cur: Vec<Pos2> = vec![]; let (mut p, mut start) = (pos2(0.0, 0.0), pos2(0.0, 0.0)); let mut cmd = 'M'; let mut last_c = pos2(0.0, 0.0); let mut k = 0;
+    let mut polys: Vec<Poly> = vec![]; let mut cur: Vec<Pos2> = vec![]; let (mut p, mut start) = (pos2(0.0, 0.0), pos2(0.0, 0.0)); let mut cmd = 'M'; let mut last_c = pos2(0.0, 0.0); let mut last_q = pos2(0.0, 0.0); let mut prev_q = false; let mut k = 0;
     let n = |k: &mut usize| -> f32 { let v = toks.get(*k).and_then(|t| t.parse().ok()).unwrap_or(0.0); *k += 1; v };
     let flag = |k: &mut usize| -> bool { let t = toks.get(*k).cloned().unwrap_or_default(); *k += 1; t.starts_with('1') };
     while k < toks.len() {
@@ -56,10 +58,12 @@ fn path(d: &str) -> Vec<Poly> {
             'V' => { let q = pos2(p.x, if rel { p.y } else { 0.0 } + n(&mut k)); cur.push(q); p = q; }
             'C' => { let a = pos2(o.x + n(&mut k), o.y + n(&mut k)); let bb = pos2(o.x + n(&mut k), o.y + n(&mut k)); let e = pos2(o.x + n(&mut k), o.y + n(&mut k)); for t in 1..=10 { let t = t as f32 / 10.0; let u = 1.0 - t; cur.push(pos2(u * u * u * p.x + 3.0 * u * u * t * a.x + 3.0 * u * t * t * bb.x + t * t * t * e.x, u * u * u * p.y + 3.0 * u * u * t * a.y + 3.0 * u * t * t * bb.y + t * t * t * e.y)); } last_c = bb; p = e; }
             'S' => { let a = pos2(2.0 * p.x - last_c.x, 2.0 * p.y - last_c.y); let bb = pos2(o.x + n(&mut k), o.y + n(&mut k)); let e = pos2(o.x + n(&mut k), o.y + n(&mut k)); for t in 1..=10 { let t = t as f32 / 10.0; let u = 1.0 - t; cur.push(pos2(u * u * u * p.x + 3.0 * u * u * t * a.x + 3.0 * u * t * t * bb.x + t * t * t * e.x, u * u * u * p.y + 3.0 * u * u * t * a.y + 3.0 * u * t * t * bb.y + t * t * t * e.y)); } last_c = bb; p = e; }
-            'Q' => { let a = pos2(o.x + n(&mut k), o.y + n(&mut k)); let e = pos2(o.x + n(&mut k), o.y + n(&mut k)); for t in 1..=8 { let t = t as f32 / 8.0; let u = 1.0 - t; cur.push(pos2(u * u * p.x + 2.0 * u * t * a.x + t * t * e.x, u * u * p.y + 2.0 * u * t * a.y + t * t * e.y)); } p = e; }
+            'Q' => { let a = pos2(o.x + n(&mut k), o.y + n(&mut k)); last_q = a; let e = pos2(o.x + n(&mut k), o.y + n(&mut k)); for t in 1..=8 { let t = t as f32 / 8.0; let u = 1.0 - t; cur.push(pos2(u * u * p.x + 2.0 * u * t * a.x + t * t * e.x, u * u * p.y + 2.0 * u * t * a.y + t * t * e.y)); } p = e; }
+            'T' => { let a = if prev_q { pos2(2.0 * p.x - last_q.x, 2.0 * p.y - last_q.y) } else { p }; last_q = a; let e = pos2(o.x + n(&mut k), o.y + n(&mut k)); for t in 1..=8 { let t = t as f32 / 8.0; let u = 1.0 - t; cur.push(pos2(u * u * p.x + 2.0 * u * t * a.x + t * t * e.x, u * u * p.y + 2.0 * u * t * a.y + t * t * e.y)); } p = e; }
             'A' => { let (rx, ry, phi) = (n(&mut k), n(&mut k), n(&mut k)); let fa = flag(&mut k); let fs = flag(&mut k); let e = pos2(o.x + n(&mut k), o.y + n(&mut k)); arc(&mut cur, p, rx, ry, phi, fa, fs, e); p = e; }
             _ => { k += 1; }
         }
+        prev_q = matches!(cmd.to_ascii_uppercase(), 'Q' | 'T');
     }
     if !cur.is_empty() { polys.push((cur, false)); }
     polys
@@ -86,15 +90,42 @@ fn parse(frag: &str) -> Vec<Poly> {
 }
 
 /// Draws the icon `name` (a key of the app's icon set) centred at `c`, `size` px wide.
-pub fn icon(pt: &Painter, name: &str, c: Pos2, size: f32, col: Color32) {
+pub fn icon(pt: &Painter, name: &str, c: Pos2, size: f32, col: Color32) { icon_ex(pt, name, c, size, col, 0.0) }
+/// The same, turned by `angle` radians around its middle.
+pub fn icon_ex(pt: &Painter, name: &str, c: Pos2, size: f32, col: Color32, angle: f32) {
     let src = SRC.get_or_init(|| serde_json::from_str(include_str!("../assets/icons.json")).unwrap_or(Value::Null));
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let polys = { let mut g = cache.lock().unwrap(); g.entry(name.to_string()).or_insert_with(|| src.get(name).and_then(|v| v.as_str()).map(parse).unwrap_or_default()).clone() };
+    let polys = { let mut g = cache.lock().unwrap(); g.entry(name.to_string()).or_insert_with(|| std::sync::Arc::new(src.get(name).and_then(|v| v.as_str()).map(parse).unwrap_or_default())).clone() };
     let s = size / 24.0; let o = pos2(c.x - size / 2.0, c.y - size / 2.0);
     let st = Stroke::new((2.0 * s).max(1.2), col);
-    for (pts, closed) in polys {
-        let v: Vec<Pos2> = pts.iter().map(|p| pos2(o.x + p.x * s, o.y + p.y * s)).collect();
-        if v.len() == 1 { pt.circle_filled(v[0], st.width / 2.0, col); }
-        else if closed { pt.add(Shape::closed_line(v, st)); } else { pt.add(Shape::line(v, st)); }
+    let r = st.width / 2.0;
+    for (pts, closed) in polys.iter() {
+        let (sn, cs) = angle.sin_cos(); let mid = pos2(o.x + 12.0 * s, o.y + 12.0 * s);
+        let mut v: Vec<Pos2> = Vec::with_capacity(pts.len()); for p in pts.iter() { let mut q = pos2(o.x + p.x * s, o.y + p.y * s); if angle != 0.0 { let (dx, dy) = (q.x - mid.x, q.y - mid.y); q = pos2(mid.x + dx * cs - dy * sn, mid.y + dx * sn + dy * cs); } if v.last().map(|l: &Pos2| (l.x - q.x).abs() + (l.y - q.y).abs() > 0.05).unwrap_or(true) { v.push(q); } }
+        if *closed && v.len() > 2 && (v[0].x - v[v.len() - 1].x).abs() + (v[0].y - v[v.len() - 1].y).abs() <= 0.05 { v.pop(); }
+        if v.len() == 1 { pt.circle_filled(v[0], r, col); continue; }
+        // Lucide lines have round ends and round corners: dots at the ends and wherever the line turns
+        if !*closed { pt.circle_filled(v[0], r, col); pt.circle_filled(v[v.len() - 1], r, col); }
+        for w in v.windows(3) { let (a, b2) = ((w[1].x - w[0].x, w[1].y - w[0].y), (w[2].x - w[1].x, w[2].y - w[1].y)); let (la, lb) = ((a.0 * a.0 + a.1 * a.1).sqrt(), (b2.0 * b2.0 + b2.1 * b2.1).sqrt());
+            if la > 0.01 && lb > 0.01 && (a.0 * b2.0 + a.1 * b2.1) / (la * lb) < 0.97 { pt.circle_filled(w[1], r, col); } }
+        if *closed { pt.add(Shape::closed_line(v, st)); } else { pt.add(Shape::line(v, st)); }
+    }
+}
+
+/// The names of all icons.
+pub fn names() -> Vec<&'static str> {
+    let src = SRC.get_or_init(|| serde_json::from_str(include_str!("../assets/icons.json")).unwrap_or(Value::Null));
+    let mut v: Vec<&'static str> = src.as_object().map(|o| o.keys().map(|k| &*Box::leak(k.clone().into_boxed_str())).collect()).unwrap_or_default(); v.sort(); v
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn show() {
+        for n in ["camera", "fire", "pizza"] {
+            let src: serde_json::Value = serde_json::from_str(include_str!("../assets/icons.json")).unwrap();
+            let polys = super::parse(src[n].as_str().unwrap());
+            for (pts, c) in polys { let (mnx, mxx) = pts.iter().fold((99.0f32, -99.0f32), |a, p| (a.0.min(p.x), a.1.max(p.x))); let (mny, mxy) = pts.iter().fold((99.0f32, -99.0f32), |a, p| (a.0.min(p.y), a.1.max(p.y))); println!("{n}: {} pts closed={c} x {mnx:.1}..{mxx:.1} y {mny:.1}..{mxy:.1}", pts.len()); }
+        }
     }
 }

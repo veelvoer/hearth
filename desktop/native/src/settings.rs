@@ -35,17 +35,17 @@ pub const FUN_TOYS: [(&str, &str, &str); 6] = [
     ("ember", "Ember", "A little flame on Home. Poke it."),
     ("verbs", "Playful status words", "Words like Pondering… and Flibbertigibbeting… while Claude is working."),
 ];
-pub fn fun_icon(id: &str) -> &'static str { match id { "co2" => "cloud", "timesaved" => "now", "bulb" => "bulb", "bottles" | "water" => "drop", "pizza" => "pizza", "perprompt" => "coin", "verbs" => "sparkle", "energy" => "bolt", "coffee" => "cup", "words" => "book", "streak" => "fire", "confetti" => "party", "sounds" => "volume", "pep" => "heart", "hello" => "globe", "ember" => "fire", _ => "tour" } }
+pub fn fun_icon(id: &str) -> &'static str { match id { "water" => "droplets", "energy" => "zap", "coffee" => "coffee", "words" => "type", "streak" | "ember" => "flame", "favorite" => "star", "busiest" => "calendar_days", "weekend" => "sun", "longest" => "timer", "cache" => "database", "co2" => "cloud", "timesaved" => "hourglass", "bulb" => "bulb", "bottles" => "cup_soda", "pizza" => "pizza", "perprompt" => "receipt", "confetti" => "party", "sounds" => "volume", "pep" => "heart", "hello" => "hand", "verbs" => "wand_sparkles", _ => "sparkle" } }
 /// id, icon, label, group, words the search also looks at
 const NAV: [(&str, &str, &str, &str, &str); 10] = [
     ("devices", "devices", "Devices", "Connection", "sync your devices computers servers phone pair projects chats"),
-    ("updates", "sync", "Updates", "Connection", "update version github release"),
-    ("mods", "sparkle", "Mods", "App", "mods add-on look change theme code share export import mod maker ai"),
+    ("updates", "cloud_download", "Updates", "Connection", "update version github release"),
+    ("mods", "puzzle", "Mods", "App", "mods add-on look change theme code share export import mod maker ai"),
     ("notifications", "bell", "Notifications", "App", "alerts call me notify needs your ok question done test"),
     ("look", "paint", "Appearance", "App", "mode theme dark light accent color animations startup login"),
-    ("routines", "clock", "Routines", "Server", "routine schedule remember notes memory what it did"),
+    ("routines", "calendar_clock", "Routines", "Server", "routine schedule remember notes memory what it did"),
     ("server", "server", "Server", "Server", "memory usage runs out health check safety backup budget spending plan improve never allow"),
-    ("tools", "tool", "Keys and permissions", "Server", "api key keys permissions root full auto tool command"),
+    ("tools", "key_round", "Keys and permissions", "Server", "api key keys permissions root full auto tool command"),
     ("help", "support", "Help", "More", "support contact email bug"),
     ("about", "info", "About", "More", "version source release notes"),
 ];
@@ -200,7 +200,7 @@ impl App {
         let t = self.t;
         let (sync, hub, comps, linked) = (self.d("sync"), self.d("hubstatus"), self.d("computers"), self.st.lock().unwrap().linked.clone());
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "sync", "Sync", "Your project files and chats are kept the same on this computer, your server and your phone. “Sync now” checks right away.");
+            ui::card_head(ui, &t, "refresh_cw", "Sync", "Your project files and chats are kept the same on this computer, your server and your phone. “Sync now” checks right away.");
             if !b(&sync, "linked") { ui.label(ui::muted(&t, "Not connected to a server yet. Connect one under “Computers and servers” and your files and chats will stay the same everywhere.", 13.0)); return; }
             let ago = |at: f64| if at > 0.0 { ui::ago_long(at) } else { "not yet".into() };
             let (f, c) = (&sync["files"]["last"], &sync["last"]);
@@ -214,7 +214,7 @@ impl App {
         });
         self.gap(ui);
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "devices", "Your devices", "How the server, this computer, the synced projects folder and your phone fit together.");
+            ui::card_head(ui, &t, "monitor_smartphone", "Your devices", "How the server, this computer, the synced projects folder and your phone fit together.");
             let _ = &comps; let server = self.machines().into_iter().find(|m| b(m, "secure")).map(|m| json!({"name": s(&m, "name"), "online": !hub.is_null() && s(&hub, "_error").is_empty()}));
             match server {
                 None => { ui.label(ui::muted(&t, "Connect your server below (paste the pairing link in “Computers and servers”). Then your laptop, the server and your phone work as one: chats and projects stay in sync, and work moves to your laptop whenever it is online.", 13.0)); }
@@ -257,7 +257,7 @@ impl App {
         let (up, status, hub) = (self.d("update"), self.d("status"), self.d("hubstatus"));
         if up.is_null() && self.val("upd_asked").is_empty() { self.form.insert("upd_asked".into(), "1".into()); self.api.check_update(); }
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "sync", "Updates", "Hearth looks on GitHub for a newer version. The app and your server update themselves; press Update when it shows.");
+            ui::card_head(ui, &t, "cloud_download", "Updates", "Hearth looks on GitHub for a newer version. The app and your server update themselves; press Update when it shows.");
             let latest = s(&up, "latest"); let newer = !latest.is_empty() && vnum(&latest) > vnum(cur);
             let ev = s(&up, "_error");
             self.row_status(ui, "This app", &if !ev.is_empty() { ev.clone() } else if latest.is_empty() { "Checking…".into() } else if newer { format!("Version {latest} is ready (you have {cur}).") } else { format!("Up to date ({cur}).") }, !newer && ev.is_empty());
@@ -278,7 +278,7 @@ impl App {
     fn p_notifications(&mut self, ui: &mut Ui) {
         let t = self.t;
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "bell", "Alerts", "You get a notification when your usage crosses these levels. “Session reset” tells you when a heavy 5-hour session rolls over and you have a fresh one.");
+            ui::card_head(ui, &t, "bell_ring", "Alerts", "You get a notification when your usage crosses these levels. “Session reset” tells you when a heavy 5-hour session rolls over and you have a fresh one.");
             let th: Vec<i64> = self.setting("thresholds").as_array().map(|a| a.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_else(|| vec![75, 90]);
             ui.horizontal_wrapped(|ui| { for v in [50, 75, 90, 100] { if ui::chip(ui, &t, &format!("{v}%"), th.contains(&v)).clicked() { let mut x = th.clone(); if let Some(i) = x.iter().position(|y| *y == v) { x.remove(i); } else { x.push(v); } self.set_setting("thresholds", json!(x)); } } });
             ui.add_space(8.0); self.trow(ui, "notifyReset", false, "Session reset", "");
@@ -312,8 +312,20 @@ impl App {
                     if resp.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { if hx == "#C15F3C" { self.set_setting("palette", json!("claude")); } else { self.set_setting("customAccent", json!(hx)); self.set_setting("palette", json!("custom")); } }
                 }
                 if ui::chip(ui, &t, "My desktop", pal == "system").clicked() { self.set_setting("palette", json!("system")); }
-                let mut rgb = crate::theme::hex(if acc.is_empty() { "#F0643C" } else { &acc }).map(|c| [c.r(), c.g(), c.b()]).unwrap_or([240, 100, 60]);
-                if ui.color_edit_button_srgb(&mut rgb).changed() { self.set_setting("customAccent", json!(format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]))); self.set_setting("palette", json!("custom")); }
+                // your own color: a round swatch that opens a color picker
+                let own = crate::theme::hex(if acc.is_empty() { "#F0643C" } else { &acc }).unwrap_or(t.primary);
+                let (r, resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
+                let on = pal == "custom" && !["#c15f3c", "#3a86e8", "#2e9a4e", "#8e3fa8", "#6b8299"].contains(&acc.as_str());
+                let h = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.12);
+                ui.painter().circle_filled(r.center(), 14.0 + 2.0 * h, own); ui.painter().circle_stroke(r.center(), 15.0 + 3.0 * h, egui::Stroke::new(if on { 2.0 } else { 1.0 }, if on { t.on_surface } else { t.outline }));
+                svg::icon(ui.painter(), "pencil", r.center(), 14.0, if crate::theme::lum_of(own) > 0.6 { Color32::BLACK } else { Color32::WHITE });
+                let pid = Id::new("accent_picker");
+                if resp.on_hover_text("Pick your own color").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { ui.memory_mut(|m| m.toggle_popup(pid)); }
+                let anchor = ui.interact(r, Id::new("accent_anchor"), Sense::hover());
+                egui::popup_below_widget(ui, pid, &anchor, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                    ui.set_min_width(240.0); let mut c = own;
+                    if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) { self.set_setting("customAccent", json!(format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b()))); self.set_setting("palette", json!("custom")); }
+                });
             });
             ui.add_space(12.0); ui.label(ui::label_m(&t, "Preview", 13.0).color(t.on_variant)); ui.add_space(6.0);
             egui::Frame::none().fill(t.lowest).rounding(Rounding::same(R_M)).inner_margin(Margin::same(14.0)).show(ui, |ui| { ui.set_width(ui.available_width());
@@ -326,7 +338,7 @@ impl App {
         });
         self.gap(ui);
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "settings", "Startup", "Hearth can start when you log in.");
+            ui::card_head(ui, &t, "rocket", "Startup", "Hearth can start when you log in.");
             let on = autostart_on();
             if self.sw(ui, "Start when I log in", "", on) { set_autostart(!on); }
         });

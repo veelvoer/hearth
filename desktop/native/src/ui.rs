@@ -13,6 +13,31 @@ pub fn state(ui: &Ui, r: &Response, on: bool, id: &str) -> (f32, f32, f32) {
     (h, p, a)
 }
 
+/// Adds speed to a spring (a flick), so it overshoots on its way.
+pub fn spring_kick(ctx: &egui::Context, id: Id, vel: f32) { let (x, v) = ctx.data(|d| d.get_temp::<(f32, f32)>(id)).unwrap_or((1.0, 0.0)); ctx.data_mut(|d| d.insert_temp(id, (x, v + vel))); ctx.request_repaint(); }
+/// The elastic press of Material 3 Expressive: the thing sinks, leans toward the pointer and stretches that way, then springs back past rest.
+pub fn elastic_rect(ui: &Ui, r: &Response, rect: Rect, t: &Tok) -> Rect {
+    if !t.motion { return rect; }
+    let down = r.is_pointer_button_down_on(); let big = rect.width().max(rect.height());
+    let (mut tx, mut ty) = (0.0f32, 0.0f32);
+    if down { if let Some(p) = ui.input(|i| i.pointer.interact_pos()) { tx = ((p.x - rect.center().x) / (rect.width() / 2.0).max(1.0)).clamp(-1.0, 1.0); ty = ((p.y - rect.center().y) / (rect.height() / 2.0).max(1.0)).clamp(-1.0, 1.0); } }
+    let ctx = ui.ctx(); let id = r.id.with("el");
+    let target = if down { (1.0 - 10.0 / big.max(1.0)).clamp(0.94, 0.985) } else { 1.0 };
+    let sc = spring_eps(ctx, id.with("s"), target, if down { 1.0 } else { 0.55 }, if down { 1400.0 } else { 420.0 }, true, 0.0006, 0.01).0;
+    let (z, k) = if down { (0.82, 550.0) } else { (0.52, 350.0) };
+    let dx = spring_eps(ctx, id.with("x"), tx, z, k, true, 0.002, 0.02).0; let dy = spring_eps(ctx, id.with("y"), ty, z, k, true, 0.002, 0.02).0;
+    let (travel, stretch) = if big > 160.0 { (1.5, 0.025) } else { (2.5, 0.06) };
+    let sx = sc * (1.0 + stretch * dx.abs() - 0.03 * dy.abs()); let sy = sc * (1.0 + stretch * 1.06 * dy.abs() - 0.03 * dx.abs());
+    Rect::from_center_size(rect.center() + vec2(dx * travel, dy * travel), vec2(rect.width() * sx, rect.height() * sy))
+}
+/// A soft light under the pointer while something is pressed.
+pub fn glow(ui: &Ui, r: &Response, rect: Rect, color: Color32, t: &Tok) {
+    let a = if t.motion { ui.ctx().animate_bool_with_time(r.id.with("glow"), r.is_pointer_button_down_on(), 0.18) } else { 0.0 };
+    if a < 0.01 { return; }
+    if let Some(p) = ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())) { let big = rect.width().max(rect.height()) * 0.9; let pt = ui.painter().with_clip_rect(rect.shrink(0.5));
+        for (k, al) in [(1.0f32, 0.05f32), (0.7, 0.05), (0.4, 0.06)] { pt.circle_filled(p, big * k, color.gamma_multiply(al * a)); } }
+}
+
 /// Pressed things sink a little and spring back past rest (Material 3 Expressive): the scale to draw with.
 pub fn press_scale(ui: &Ui, r: &Response, t: &Tok, depth: f32) -> f32 {
     let target = if r.is_pointer_button_down_on() { 1.0 - depth } else { 1.0 };
@@ -51,8 +76,7 @@ pub fn button_w(ui: &mut Ui, t: &Tok, label: &str, kind: Kind, enabled: bool, w:
     let g = ui.painter().layout_no_wrap(label.to_string(), font.clone(), t.on_surface);
     let (rect, resp) = ui.allocate_exact_size(vec2(w.unwrap_or(g.size().x + 32.0), 40.0), if enabled { Sense::click() } else { Sense::hover() });
     let (h, _, _) = state(ui, &resp, false, "b");
-    let sc = press_scale(ui, &resp, t, 0.06);
-    let r = Rect::from_center_size(rect.center(), rect.size() * sc);
+    let r = elastic_rect(ui, &resp, rect, t);
     let (fill, fg, stroke) = match kind {
         Kind::Filled => (lerp(t.primary, lerp(t.primary, t.on_primary, 0.12), h), t.on_primary, Stroke::NONE),
         Kind::Tonal => (lerp(t.secondary_container, lerp(t.secondary_container, t.on_secondary_container, 0.1), h), t.on_secondary_container, Stroke::NONE),
@@ -61,7 +85,7 @@ pub fn button_w(ui: &mut Ui, t: &Tok, label: &str, kind: Kind, enabled: bool, w:
     };
     let k = if enabled { 1.0 } else { 0.4 };
     ui.painter().rect(r, Rounding::same(r.height() / 2.0), fill.gamma_multiply(k), Stroke::new(stroke.width, stroke.color.gamma_multiply(k)));
-    if enabled { ripple(ui, &resp, r, fg.gamma_multiply(0.22), t); }
+    if enabled { glow(ui, &resp, r, fg, t); ripple(ui, &resp, r, fg.gamma_multiply(0.22), t); }
     ui.painter().text(r.center(), Align2::CENTER_CENTER, label, font, fg.gamma_multiply(k));
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
@@ -72,7 +96,7 @@ pub fn chip(ui: &mut Ui, t: &Tok, label: &str, on: bool) -> Response {
     let g = ui.painter().layout_no_wrap(label.to_string(), font.clone(), t.on_surface);
     let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 30.0, 32.0), Sense::click());
     let (h, _, a) = state(ui, &resp, on, "c");
-    let r = Rect::from_center_size(rect.center(), rect.size() * press_scale(ui, &resp, t, 0.07));
+    let r = elastic_rect(ui, &resp, rect, t);
     let fill = lerp(lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.08), h), t.secondary_container, a);
     ui.painter().rect(r, Rounding::same(r.height() / 2.0), fill, Stroke::new(1.0, lerp(t.outline, Color32::TRANSPARENT, a)));
     ripple(ui, &resp, r, t.on_surface.gamma_multiply(0.14), t);
@@ -86,7 +110,7 @@ impl Opaque for Color32 { fn max_alpha(self) -> Color32 { Color32::from_rgb(self
 pub fn icon_button(ui: &mut Ui, t: &Tok, name: &str, tip: &str, kind: Kind, enabled: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(40.0, 40.0), if enabled { Sense::click() } else { Sense::hover() });
     let (h, _, _) = state(ui, &resp, false, "i");
-    let r = Rect::from_center_size(rect.center(), rect.size() * press_scale(ui, &resp, t, 0.12));
+    let r = elastic_rect(ui, &resp, rect, t);
     let (fill, fg) = match kind { Kind::Filled => (lerp(t.primary, lerp(t.primary, t.on_primary, 0.14), h), t.on_primary), Kind::Tonal => (lerp(t.secondary_container, t.on_secondary_container.gamma_multiply(0.9), h * 0.12), t.on_secondary_container), _ => (lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.1), h), t.on_variant) };
     let k = if enabled { 1.0 } else { 0.4 };
     ui.painter().circle_filled(r.center(), r.width() / 2.0, fill.gamma_multiply(k));
@@ -265,15 +289,7 @@ pub fn popup_menu(ui: &mut Ui, t: &Tok, id: Id, anchor: &Response, items: &[(Str
     if anchor.clicked() { let now = ui.input(|i| i.time); ui.ctx().data_mut(|d| d.insert_temp(id.with("t0"), now)); }
     let age = if t.motion { (ui.input(|i| i.time) - ui.ctx().data(|d| d.get_temp::<f64>(id.with("t0"))).unwrap_or(-9.0)) as f32 } else { 9.0 };
     egui::popup_below_widget(ui, id, anchor, egui::PopupCloseBehavior::CloseOnClick, |ui| enter(ui, 0.0, age, 10.0, |ui| {
-        ui.set_min_width(w); ui.spacing_mut().item_spacing.y = 2.0;
-        for (i, (label, on)) in items.iter().enumerate() {
-            let (r, resp) = ui.allocate_exact_size(vec2(w, 38.0), Sense::click());
-            let (h, _, _) = state(ui, &resp, *on, label);
-            ui.painter().rect_filled(r, Rounding::same(12.0), lerp(if *on { t.secondary_container } else { Color32::TRANSPARENT }, t.on_surface.gamma_multiply(0.08), h * 0.8));
-            ui.painter().text(pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER, label, if *on { medium(13.5) } else { FontId::proportional(13.5) }, if *on { t.on_secondary_container } else { t.on_surface });
-            if *on { svg::icon(ui.painter(), "check", pos2(r.right() - 18.0, r.center().y), 16.0, t.on_secondary_container); }
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { picked = Some(i); }
-        }
+        ui.set_min_width(w); picked = menu_rows(ui, t, items, w);
     }));
     picked
 }
@@ -298,4 +314,22 @@ pub fn lap(name: &str) {
     if !PROF.with(|p| *p) { return; }
     let now = std::time::Instant::now();
     LAP.with(|l| { if let Some(t) = l.get() { let ms = (now - t).as_secs_f32() * 1000.0; if ms > 1.5 { eprintln!("  {name}: {ms:.1} ms"); } } l.set(Some(now)); });
+}
+
+/// The rows of a menu (an icon and a words each; the chosen one is marked). Returns the index that was pressed.
+pub fn menu_rows(ui: &mut Ui, t: &Tok, items: &[(String, bool)], w: f32) -> Option<usize> {
+    let mut picked = None; ui.spacing_mut().item_spacing.y = 2.0;
+    for (i, (label, on)) in items.iter().enumerate() {
+        let (r, resp) = ui.allocate_exact_size(vec2(w.max(ui.available_width()), 38.0), Sense::click());
+        let (h, _, _) = state(ui, &resp, *on, label);
+        ui.painter().rect_filled(r, Rounding::same(12.0), lerp(if *on { t.secondary_container } else { Color32::TRANSPARENT }, t.on_surface.gamma_multiply(0.08), h * 0.8));
+        ripple(ui, &resp, r, t.on_surface.gamma_multiply(0.14), t);
+        let (ic, text) = match label.split_once('|') { Some((a, b)) => (Some(a), b), None => (None, label.as_str()) };
+        let fg = if *on { t.on_secondary_container } else { t.on_surface };
+        if let Some(ic) = ic { svg::icon(ui.painter(), ic, pos2(r.left() + 24.0, r.center().y), 18.0, if *on { t.on_secondary_container } else { t.on_variant }); }
+        ui.painter().text(pos2(r.left() + if ic.is_some() { 44.0 } else { 14.0 }, r.center().y), Align2::LEFT_CENTER, text, if *on { medium(13.5) } else { FontId::proportional(13.5) }, fg);
+        if *on { svg::icon(ui.painter(), "check", pos2(r.right() - 18.0, r.center().y), 16.0, t.on_secondary_container); }
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { picked = Some(i); }
+    }
+    picked
 }

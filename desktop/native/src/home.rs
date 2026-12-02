@@ -86,7 +86,7 @@ impl App {
                 let g = if self.flag("hello", false) { hello_word() } else { format!("{}.", greeting()) };
                 ui.label(RichText::new(g).font(ui::medium(44.0)).color(t.on_surface));
                 ui.label(RichText::new(format!("{}{}", chrono::Local::now().format("%A, %B %-d"), if plan_name.is_empty() { String::new() } else { format!("  ·  Claude {plan_name}") })).size(14.5).color(t.on_variant));
-            }, |ui| { if ui::icon_button(ui, &t, "refresh", "Refresh the numbers now", Kind::Text, true).clicked() { let a = self.api.clone(); std::thread::spawn(move || { a.load_usage(); a.load_home(); }); } });
+            }, |ui| { if ui::icon_button(ui, &t, "refresh_cw", "Refresh the numbers now", Kind::Text, true).clicked() { let a = self.api.clone(); std::thread::spawn(move || { a.load_usage(); a.load_home(); }); } });
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 if !online { let (r, _) = ui.allocate_exact_size(vec2(160.0, 26.0), Sense::hover()); ui.painter().rect_filled(r, Rounding::same(13.0), t.high); ui.painter().circle_filled(pos2(r.left() + 14.0, r.center().y), 4.0, Color32::from_rgb(217, 164, 65)); ui.painter().text(pos2(r.left() + 26.0, r.center().y), egui::Align2::LEFT_CENTER, "Server unreachable", egui::FontId::proportional(12.5), t.on_surface); }

@@ -19,6 +19,7 @@ fn from_lab(v: [f32; 3]) -> Color32 {
 /// `a` at `pct` percent, the rest `b` (like CSS color-mix in oklab).
 pub fn mix(a: Color32, b: Color32, pct: f32) -> Color32 { let (x, y) = (to_lab(a), to_lab(b)); let t = pct / 100.0; from_lab([x[0] * t + y[0] * (1.0 - t), x[1] * t + y[1] * (1.0 - t), x[2] * t + y[2] * (1.0 - t)]) }
 pub fn hex(s: &str) -> Option<Color32> { let s = s.trim().trim_start_matches('#'); if s.len() < 6 || !s[..6].chars().all(|c| c.is_ascii_hexdigit()) { return None; } Some(Color32::from_rgb(u8::from_str_radix(&s[0..2], 16).ok()?, u8::from_str_radix(&s[2..4], 16).ok()?, u8::from_str_radix(&s[4..6], 16).ok()?)) }
+pub fn lum_of(c: Color32) -> f32 { lum(c) }
 fn lum(c: Color32) -> f32 { (0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32) / 255.0 }
 
 // ───────── what the desktop says ─────────

@@ -40,7 +40,7 @@ impl App {
         let mut view = if token.is_empty() { "login".to_string() } else { match self.val("sp_view").as_str() { "" | "login" => "home".to_string(), v => v.to_string() } };
         if token.is_empty() { view = "login".into(); }
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::row2(ui, 90.0, |ui| { ui::card_head(ui, &t, "support", "Support", "Found a bug, have a question or an idea? Write to us. We answer by email."); }, |ui| { if !token.is_empty() && ui::button(ui, &t, "Sign out", Kind::Text, true).clicked() { let (a, tk) = (self.api.clone(), token.clone()); std::thread::spawn(move || { let _ = a.support_call("POST", "/auth/logout", Some(json!({})), &tk); }); self.set_setting("supportToken", json!("")); self.set_setting("supportEmail", json!("")); self.sp_set("sp_view", "login"); } });
+            ui::row2(ui, 90.0, |ui| { ui::card_head(ui, &t, "support", "Support", ""); }, |ui| { if !token.is_empty() && ui::button(ui, &t, "Sign out", Kind::Text, true).clicked() { let (a, tk) = (self.api.clone(), token.clone()); std::thread::spawn(move || { let _ = a.support_call("POST", "/auth/logout", Some(json!({})), &tk); }); self.set_setting("supportToken", json!("")); self.set_setting("supportEmail", json!("")); self.sp_set("sp_view", "login"); } });
             let msg = self.val("sp_msg"); if !msg.is_empty() { ui.label(RichText::new(&msg).size(13.0).color(t.error)); ui.add_space(6.0); }
             match view.as_str() {
                 "login" => self.sp_login(ui),

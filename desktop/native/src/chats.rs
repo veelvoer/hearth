@@ -85,7 +85,17 @@ impl App {
         ui::fit_text(ui.painter(), pos2(x, rr.top() + 18.0), egui::Align2::LEFT_CENTER, &title, ui::medium(13.5), c, w);
         let sub = format!("{}{}", ui::ago(s.mtime), if s.cwd.is_empty() { String::new() } else { format!(" · {}", s.cwd.rsplit('/').next().unwrap_or("")) });
         ui::fit_text(ui.painter(), pos2(x, rr.top() + 36.0), egui::Align2::LEFT_CENTER, &sub, egui::FontId::proportional(11.5), ui::lerp(t.on_variant, t.on_secondary_container, a * 0.8), w);
-        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.open(&s.id); }
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if resp.clicked() { self.open(&s.id); }
+        // right-click: pin, rename, copy
+        let mut act: Option<usize> = None;
+        resp.context_menu(|ui| {
+            let items = vec![(if s.pinned { "pin_off|Unpin this chat".to_string() } else { "pin|Pin this chat".to_string() }, false), ("pencil|Rename…".to_string(), false), ("copy|Copy the conversation".to_string(), false)];
+            ui.set_max_width(230.0); act = ui::menu_rows(ui, &t, &items, 220.0); if act.is_some() { ui.close_menu(); }
+        });
+        match act { Some(0) => self.api.pin(s.id.clone(), !s.pinned), Some(1) => { self.rename_id = Some(s.id.clone()); self.form.insert("rename".into(), s.title.clone()); }
+            Some(2) => { let a = self.api.clone(); let id = s.id.clone(); let ctx = ui.ctx().clone(); std::thread::spawn(move || { a.load_msgs(&id); let txt: String = a.st.lock().unwrap().msgs.get(&id).map(|m| m.iter().filter(|x| x.role == "user" || x.role == "assistant").map(|x| format!("{}: {}", if x.role == "user" { "You" } else { "Claude" }, x.text)).collect::<Vec<_>>().join("\n\n")).unwrap_or_default(); ctx.copy_text(txt); a.toast("Conversation copied."); }); }
+            _ => {} }
     }
 
     fn chat_pane(&mut self, ui: &mut Ui, id: &str) {
@@ -105,20 +115,17 @@ impl App {
         ui::fit_text(ui.painter(), pos2(hr.left() + 22.0, hr.top() + 50.0), egui::Align2::LEFT_CENTER, &sub, egui::FontId::proportional(12.5), t.on_variant, hr.width() - 150.0);
         let ir = egui::Rect::from_min_size(pos2(hr.right() - 120.0, hr.top() + 14.0), vec2(112.0, 40.0));
         ui.allocate_ui_at_rect(ir, |ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui::icon_button(ui, &t, "panel", "Plan and details", if self.panel { Kind::Tonal } else { Kind::Text }, true).clicked() { self.panel = !self.panel; }
+            if ui::icon_button(ui, &t, "panel_right", "Plan and details", if self.panel { Kind::Tonal } else { Kind::Text }, true).clicked() { self.panel = !self.panel; }
             let more = ui::icon_button(ui, &t, "more", "More", Kind::Text, true);
-            let mut it = vec![(if pinned { "Unpin this chat".to_string() } else { "Pin this chat".to_string() }, pinned), ("Rename…".to_string(), false), ("Copy the conversation".to_string(), false)]; if busy { it.push(("Stop Claude".to_string(), false)); }
+            let mut it = vec![(if pinned { "pin_off|Unpin this chat".to_string() } else { "pin|Pin this chat".to_string() }, false), ("pencil|Rename…".to_string(), false), ("copy|Copy the conversation".to_string(), false)]; if busy { it.push(("stop|Stop Claude".to_string(), false)); }
             if let Some(i) = ui::popup_menu(ui, &t, Id::new("chatmenu"), &more, &it) { match i {
                 0 => self.api.pin(id.to_string(), !pinned),
-                1 => { self.form.insert("rename".into(), title.clone()); }
+                1 => { self.rename_id = Some(id.to_string()); self.form.insert("rename".into(), title.clone()); }
                 2 => { let txt: String = self.st.lock().unwrap().msgs.get(id).map(|m| m.iter().filter(|x| x.role == "user" || x.role == "assistant").map(|x| format!("{}: {}", if x.role == "user" { "You" } else { "Claude" }, x.text)).collect::<Vec<_>>().join("\n\n")).unwrap_or_default(); ui.ctx().copy_text(txt); self.api.toast("Conversation copied."); }
                 _ => self.api.stop(id.to_string()) } }
         }));
-        if self.form.contains_key("rename") { ui.horizontal(|ui| { ui.add_space(20.0); let mut v = self.val("rename"); ui.add(egui::TextEdit::singleline(&mut v).desired_width(ui.available_width() - 190.0)); self.form.insert("rename".into(), v.clone());
-            if ui::button(ui, &t, "Save", Kind::Filled, !v.trim().is_empty()).clicked() { let (a, idc, nm) = (self.api.clone(), id.to_string(), v.trim().to_string()); std::thread::spawn(move || { let _ = a.call("POST", "/chat-tags", Some(json!({"id": idc, "name": nm}))); a.load_sessions(); }); self.form.remove("rename"); }
-            if ui::button(ui, &t, "Cancel", Kind::Text, true).clicked() { self.form.remove("rename"); } }); ui.add_space(6.0); }
         ui.painter().line_segment([pos2(hr.left(), hr.bottom()), pos2(hr.right(), hr.bottom())], egui::Stroke::new(1.0, t.outline_variant));
-        let bottom = 168.0;
+        let bottom = self.composer_h.clamp(120.0, 330.0) + 14.0;
         let total_h = ui.available_height();
         let h = total_h - bottom;
         if self.panel {
@@ -132,6 +139,36 @@ impl App {
     }
 
     /// The plan of the chat and what it costs.
+    /// A small window to give a chat a new name.
+    pub fn rename_dialog(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.rename_id.clone() else { return };
+        let t = self.t; let mut close = false;
+        let sr = ctx.screen_rect();
+        egui::Area::new(Id::new("rename_scrim")).order(egui::Order::Foreground).fixed_pos(sr.min).show(ctx, |ui| { let (r, resp) = ui.allocate_exact_size(sr.size(), Sense::click()); ui.painter().rect_filled(r, Rounding::ZERO, Color32::from_black_alpha(110)); if resp.clicked() { close = true; } });
+        let age = ctx.input(|i| i.time) - ctx.data(|d| d.get_temp::<f64>(Id::new("rename_t0"))).unwrap_or_else(|| { let n = ctx.input(|i| i.time); ctx.data_mut(|d| d.insert_temp(Id::new("rename_t0"), n)); n });
+        let sc = if t.motion { 0.92 + 0.08 * ui::spring_p(age as f32) } else { 1.0 }; if age < 0.9 { ctx.request_repaint(); }
+        egui::Area::new(Id::new("rename_box")).order(egui::Order::Tooltip).pivot(egui::Align2::CENTER_CENTER).fixed_pos(sr.center() - vec2(0.0, 40.0)).show(ctx, |ui| {
+            ui.set_opacity((age as f32 / 0.12).clamp(0.0, 1.0));
+            egui::Frame::none().fill(t.container).rounding(Rounding::same(28.0)).inner_margin(Margin::same(22.0)).shadow(egui::epaint::Shadow { offset: vec2(0.0, 8.0), blur: 28.0, spread: 0.0, color: Color32::from_black_alpha(110) }).show(ui, |ui| {
+                ui.set_width(380.0 * sc);
+                ui.label(RichText::new("Rename the chat").font(ui::medium(18.0)).color(t.on_surface)); ui.add_space(10.0);
+                let fid = Id::new("rename_in"); let stroke = ui::focus_ring(ui, &t, fid, true);
+                let mut v = self.val("rename");
+                let resp = egui::Frame::none().fill(t.high).rounding(Rounding::same(14.0)).stroke(stroke).inner_margin(Margin::symmetric(14.0, 10.0)).show(ui, |ui| ui.add(egui::TextEdit::singleline(&mut v).id(fid).frame(false).desired_width(f32::INFINITY))).inner;
+                if !ctx.memory(|m| m.has_focus(fid)) && age < 0.5 { resp.request_focus(); }
+                self.form.insert("rename".into(), v.clone());
+                let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                ui.add_space(14.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui::button(ui, &t, "Save", Kind::Filled, !v.trim().is_empty()).clicked() || (enter && !v.trim().is_empty()) { let (a, idc, nm) = (self.api.clone(), id.clone(), v.trim().to_string()); std::thread::spawn(move || { let _ = a.call("POST", "/chat-tags", Some(json!({"id": idc, "name": nm}))); a.load_sessions(); }); close = true; }
+                    if ui::button(ui, &t, "Cancel", Kind::Text, true).clicked() { close = true; }
+                });
+            });
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) { close = true; }
+        if close { self.rename_id = None; self.form.remove("rename"); ctx.data_mut(|d| d.remove::<f64>(Id::new("rename_t0"))); }
+    }
+
     fn side_panel(&mut self, ui: &mut Ui, id: &str, sess: &Sess) {
         let t = self.t;
         let steps = self.st.lock().unwrap().plans.get(id).cloned().unwrap_or_default();
@@ -166,9 +203,21 @@ impl App {
             }
             if let Some(r) = &run { if !r.done { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w);
                 if !r.text.is_empty() { md::render(ui, &r.text, &t); }
-                let status = r.tools.iter().rev().find(|x| !is_plan_tool(&x.0)).map(|x| match x.0.as_str() { "Bash" => "Running a command…", "Read" => "Reading files…", "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => "Writing code…", "Grep" | "Glob" | "WebSearch" | "WebFetch" => "Looking things up…", _ => "Working…" }).unwrap_or(if r.text.is_empty() { "Thinking…" } else { "Writing…" });
+                let status = r.tools.iter().rev().find(|x| !is_plan_tool(&x.0)).map(|x| status_word(&x.0)).unwrap_or(if r.text.is_empty() { "Thinking…" } else { "Writing…" });
                 ui.horizontal(|ui| { ui::spinner(ui, &t, 16.0); ui.label(ui::muted(&t, status, 13.0)); });
             }); }); } }
+            // a chat that Claude is working on elsewhere (or that has only commands so far): say what it is doing
+            let live_here = run.as_ref().map(|r| !r.done).unwrap_or(false);
+            let sbusy = self.st.lock().unwrap().sessions.iter().any(|x| x.id == id && x.busy);
+            let visible = msgs.iter().any(|m| m.role != "tool");
+            if sbusy && !live_here {
+                let word = msgs.iter().rev().find(|m| m.role == "tool" && !is_plan_tool(&m.name)).map(|m| status_word(&m.name)).unwrap_or("Thinking…");
+                ui.horizontal(|ui| { ui.add_space(pad); ui::spinner(ui, &t, 16.0); ui.label(ui::muted(&t, word, 13.0)); });
+            } else if !visible && !live_here && !msgs.is_empty() {
+                ui.horizontal(|ui| { ui.add_space(pad); ui.label(ui::muted(&t, "Claude only ran commands here. Nothing to show in the simple view.", 13.0)); });
+            } else if msgs.is_empty() && !live_here && self.st.lock().unwrap().msgs.contains_key(id) {
+                ui.horizontal(|ui| { ui.add_space(pad); ui.label(ui::muted(&t, "No messages yet. Write the first one below.", 13.0)); });
+            }
             if !steps.is_empty() { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.plan_card(ui, &steps); }); }); }
             ui.add_space(8.0);
         });
@@ -178,9 +227,19 @@ impl App {
         let t = self.t;
         match m.role.as_str() {
             "user" => { ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                // lines like "@/home/me/picture.png" are attachments: they show as pictures and file chips
+                let (mut atts, mut said): (Vec<String>, Vec<&str>) = (vec![], vec![]);
+                for l in m.text.lines() { let tr = l.trim(); if tr.starts_with("@/") && !tr.contains(char::is_whitespace) { atts.push(tr[1..].to_string()); } else { said.push(l); } }
+                let said = said.join("\n").trim().to_string();
                 egui::Frame::none().fill(t.primary_container).rounding(Rounding { nw: 20.0, ne: 20.0, sw: 20.0, se: 6.0 }).inner_margin(Margin::symmetric(14.0, 10.0)).show(ui, |ui| {
-                    let mw = ui.available_width() * 0.8; let gw = ui.painter().layout(m.text.clone(), egui::FontId::proportional(14.0), t.on_primary_container, mw).size().x; ui.set_width(gw.max(70.0).min(mw) + 2.0);
-                    ui.vertical(|ui| { ui.label(RichText::new(&m.text).color(t.on_primary_container).size(14.0));
+                    let mw = ui.available_width() * 0.8;
+                    let gw = if said.is_empty() { 0.0 } else { ui.painter().layout(said.clone(), egui::FontId::proportional(14.0), t.on_primary_container, mw).size().x };
+                    let imgs = atts.iter().filter(|p| crate::attach::is_image(p)).count();
+                    ui.set_width((gw.max(if imgs > 0 { 190.0 } else { 70.0 })).min(mw) + 2.0);
+                    ui.vertical(|ui| {
+                        for p in &atts { if crate::attach::is_image(p) { ui.add(egui::Image::new(format!("file://{p}")).max_size(vec2(260.0, 190.0)).rounding(Rounding::same(12.0))); ui.add_space(4.0); }
+                            else { ui.horizontal(|ui| { svg::icon(ui.painter(), "file", ui.cursor().min + vec2(8.0, 10.0), 15.0, t.on_primary_container); ui.add_space(20.0); ui.label(RichText::new(p.rsplit('/').next().unwrap_or(p)).size(12.5).color(t.on_primary_container)); }); } }
+                        if !said.is_empty() { ui.label(RichText::new(&said).color(t.on_primary_container).size(14.0)); }
                         if m.ts > 0.0 { ui.with_layout(Layout::top_down(Align::Max), |ui| ui.label(RichText::new(clock(m.ts)).size(11.0).color(t.on_primary_container.gamma_multiply(0.7)))); } }); }); }); }
             "tool" => {}
             _ => { md::render(ui, &m.text, &t); if m.ts > 0.0 && !m.text.contains(" output · ") { ui.label(ui::muted(&t, &clock(m.ts), 11.5)); } }
@@ -234,15 +293,44 @@ impl App {
     fn composer(&mut self, ui: &mut Ui, id: &str, busy: bool) {
         let t = self.t;
         let avail = ui.available_width(); let cw = self.native_mods()["chat-width"].as_f64().unwrap_or(820.0) as f32; let w = (avail - 32.0).min(cw);
+        // a picture that was pasted in the background
+        let pasted = self.d("pasted"); if let Some(pth) = pasted["path"].as_str() { let pth = pth.to_string(); self.api.put("pasted", serde_json::Value::Null); self.add_file(&pth); }
         ui.horizontal(|ui| { ui.add_space((avail - w) / 2.0); ui.vertical(|ui| {
-            ui.set_width(w);
+            ui.set_width(w); ui.set_max_height(520.0);
             let queued = self.queue.get(id).map(|q| q.len()).unwrap_or(0);
             if queued > 0 { ui.label(ui::muted(&t, &format!("{queued} message(s) waiting for Claude"), 12.0)); }
             let cid = Id::new("composer_in"); let cstroke = ui::focus_ring(ui, &t, cid, ui.memory(|m| m.has_focus(cid)));
-            egui::Frame::none().fill(t.high).rounding(Rounding::same(R_L)).stroke(cstroke).inner_margin(Margin::same(12.0)).show(ui, |ui| {
-                let te = ui.add(egui::TextEdit::multiline(&mut self.composer).id(cid).hint_text(if busy { "Claude is working — add a message to the queue" } else { "Message Claude" }).frame(false).desired_rows(2).desired_width(f32::INFINITY));
-                let enter = te.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
+            let fr = egui::Frame::none().fill(t.high).rounding(Rounding::same(R_L)).stroke(cstroke).inner_margin(Margin::same(12.0)).show(ui, |ui| {
+                ui.set_width(w - 24.0);
+                // what is attached
+                if !self.files.is_empty() {
+                    let mut remove: Option<usize> = None;
+                    ui.horizontal_wrapped(|ui| { for (i, (name, path)) in self.files.iter().enumerate() {
+                        let img = crate::attach::is_image(path);
+                        let size = if img { vec2(72.0, 72.0) } else { vec2(ui.painter().layout_no_wrap(name.clone(), egui::FontId::proportional(12.5), t.on_surface).size().x + 44.0, 34.0) };
+                        let (r, resp) = ui.allocate_exact_size(size, Sense::hover());
+                        let age = ui.ctx().animate_bool_with_time(Id::new(("att_in", path)), true, if t.motion { 0.25 } else { 0.0 });
+                        let r = egui::Rect::from_center_size(r.center(), r.size() * (0.8 + 0.2 * age));
+                        if img { egui::Image::new(format!("file://{path}")).fit_to_exact_size(r.size()).rounding(Rounding::same(12.0)).paint_at(ui, r); }
+                        else { ui.painter().rect_filled(r, Rounding::same(17.0), t.highest); svg::icon(ui.painter(), "file", pos2(r.left() + 18.0, r.center().y), 16.0, t.on_variant); ui::fit_text(ui.painter(), pos2(r.left() + 32.0, r.center().y), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(12.5), t.on_surface, r.width() - 40.0); }
+                        let xr = egui::Rect::from_center_size(pos2(r.right() - 8.0, r.top() + 8.0), vec2(20.0, 20.0));
+                        let xresp = ui.interact(xr, Id::new(("att_x", i)), Sense::click());
+                        if resp.hovered() || xresp.hovered() || !img { ui.painter().circle_filled(xr.center(), 9.0, t.lowest.gamma_multiply(0.9)); svg::icon(ui.painter(), "x", xr.center(), 11.0, t.on_surface); }
+                        if xresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { remove = Some(i); } } });
+                    if let Some(i) = remove { self.files.remove(i); }
+                    ui.add_space(6.0);
+                }
+                // the message: it grows with what you write and scrolls past a few lines
+                let mut enter = false;
+                egui::ScrollArea::vertical().id_source("compscroll").max_height(190.0).auto_shrink([false, true]).show(ui, |ui| {
+                    let te = ui.add(egui::TextEdit::multiline(&mut self.composer).id(cid).hint_text(if busy { "Claude is working — add a message to the queue" } else { "Message Claude" }).frame(false).desired_rows(2).desired_width(f32::INFINITY));
+                    enter = te.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
+                    // Ctrl+V with a picture on the clipboard attaches it (text pastes as usual)
+                    if te.has_focus() && ui.input(|i| i.key_pressed(egui::Key::V) && i.modifiers.command) { let a = self.api.clone(); std::thread::spawn(move || { if let Some(p) = crate::attach::clipboard_image() { a.put("pasted", serde_json::json!({"path": p.to_string_lossy()})); } }); }
+                });
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
+                    if ui::icon_button(ui, &t, "paperclip", "Attach pictures or files", Kind::Text, true).clicked() { let a = self.api.clone(); std::thread::spawn(move || { let f = crate::attach::pick_files(); if !f.is_empty() { a.put("picked", serde_json::json!(f.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>())); } }); }
                     let modes = [("auto", "Auto"), ("acceptEdits", "Edits"), ("plan", "Plan only"), ("manual", "Ask me"), ("bypassPermissions", "Full auto")];
                     let models = [("", "Default model"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("fable", "Fable")];
                     let efforts = [("", "Default effort"), ("low", "Low effort"), ("medium", "Medium effort"), ("high", "High effort"), ("xhigh", "Extra high"), ("max", "Max effort")];
@@ -255,23 +343,38 @@ impl App {
                     }
                     if changed && !id.is_empty() { self.api.act(&format!("/sessions/{id}/prefs"), json!({"mode": self.mode, "model": self.model, "effort": self.effort}), &format!("prefs_{id}"), &format!("/sessions/{id}/prefs"), true); }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let can = !self.composer.trim().is_empty();
-                        if ui::icon_button(ui, &t, "send", if busy { "Queue this message" } else { "Send (Enter)" }, Kind::Filled, can).clicked() || (enter && can) { self.submit(id, busy); }
+                        let can = !self.composer.trim().is_empty() || !self.files.is_empty();
+                        if ui::icon_button(ui, &t, "arrow_up", if busy { "Queue this message" } else { "Send (Enter)" }, Kind::Filled, can).clicked() || (enter && can) { self.submit(id, busy); }
                         if busy && !id.is_empty() && ui::icon_button(ui, &t, "stop", "Stop Claude", Kind::Tonal, true).clicked() { self.api.stop(id.to_string()); }
-                        if ui::button(ui, &t, "Improve", Kind::Outlined, can).on_hover_text("Improve the message").clicked() { self.api.improve(self.composer.clone()); }
+                        if ui::button(ui, &t, "Improve", Kind::Outlined, !self.composer.trim().is_empty()).on_hover_text("Improve the message").clicked() { self.api.improve(self.composer.clone()); }
                     });
                 });
                 if enter { ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(s) if s == "\n"))); }
             });
+            self.composer_h = fr.response.rect.height() + 14.0 + if queued > 0 { 20.0 } else { 0.0 } + if self.mode == "bypassPermissions" { 20.0 } else { 0.0 };
             if self.mode == "bypassPermissions" { ui.label(RichText::new("Full auto lets Claude run any command on this computer without asking.").size(12.0).color(t.error)); }
             let imp = { let mut st = self.st.lock().unwrap(); st.improved.take() };
             if let Some(x) = imp { self.composer = x; }
         }); });
     }
 
+    /// Puts a file next to the message. Pictures show as small previews.
+    pub fn add_file(&mut self, path: &str) {
+        let p = std::path::Path::new(path);
+        let Ok(meta) = std::fs::metadata(p) else { self.api.toast("That file could not be read."); return; };
+        if meta.is_dir() { self.api.toast("Pick a file, not a folder."); return; }
+        if meta.len() > 25_000_000 { self.api.toast("That file is over 25 MB."); return; }
+        let up = crate::attach::usable_path(p).to_string_lossy().to_string();
+        if self.files.iter().any(|f| f.1 == up) || self.files.len() >= 10 { return; }
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
+        self.files.push((name, up));
+    }
+
     pub fn submit(&mut self, id: &str, busy: bool) {
-        let text = self.composer.trim().to_string(); if text.is_empty() { return; }
-        self.composer.clear();
+        if self.composer.trim().is_empty() && self.files.is_empty() { return; }
+        let refs: String = self.files.iter().map(|f| format!("\n@{}", f.1)).collect();
+        let text = format!("{}{}", self.composer.trim(), refs).trim().to_string();
+        self.composer.clear(); self.files.clear();
         if busy { self.queue.entry(id.to_string()).or_default().push(text); return; }
         let cwd = if id.is_empty() { if self.new_cwd.is_empty() { self.st.lock().unwrap().root.clone() } else { self.new_cwd.clone() } } else { String::new() };
         let kind = if id.is_empty() && self.new_talk { "talk" } else { "code" };
@@ -307,3 +410,8 @@ pub fn pretty_model(m: &str) -> String {
     if nums.is_empty() { n } else { format!("{n} {}", nums.join(".")) }
 }
 fn clock(ms: f64) -> String { chrono::DateTime::from_timestamp_millis(ms as i64).map(|d| d.with_timezone(&chrono::Local).format("%I:%M %p").to_string()).unwrap_or_default() }
+
+/// What Claude is doing, in a few plain words (the simple view shows no commands).
+fn status_word(tool: &str) -> &'static str {
+    match tool { "Bash" => "Running a command…", "Read" => "Reading files…", "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => "Writing code…", "Grep" | "Glob" | "WebSearch" | "WebFetch" => "Looking things up…", "Task" => "Asking a helper…", _ => "Working…" }
+}
