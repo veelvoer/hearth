@@ -10,6 +10,8 @@ mod settings;
 mod settings2;
 mod settings3;
 mod settings4;
+mod settings5;
+mod connect;
 mod md;
 mod svg;
 mod theme;

@@ -234,21 +234,7 @@ impl App {
             }
         });
         self.gap(ui);
-        ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "server", "Computers and servers", "The computers and servers this app talks to. Chats run on whichever you pick. Add a server with its address and 6-digit code.");
-            let this = json!({"id": "", "name": hostname(), "host": "", "secure": false});
-            for m in std::iter::once(this).chain(self.machines()) { let id = s(&m, "id");
-                ui::row2(ui, 90.0, |ui| { ui.label(RichText::new(s(&m, "name")).size(14.5).color(t.on_surface)); ui.label(ui::muted(&t, &(if id.is_empty() { "This computer".to_string() } else { format!("{} · {}", if b(&m, "secure") { "Server" } else { "Computer" }, s(&m, "host")) }), 12.5)); },
-                    |ui| { if !id.is_empty() && ui::button(ui, &t, "Remove", Kind::Text, true).clicked() { self.remove_machine(&id); } }); ui.add_space(6.0); }
-            if !linked.is_empty() { ui.label(ui::muted(&t, &format!("Linked to {linked}"), 12.5)); ui.add_space(6.0); }
-            if self.val("pair_open").is_empty() { if self.small_btn(ui, "Add a server") { self.form.insert("pair_open".into(), "1".into()); } }
-            else {
-                self.input(ui, "pair_addr", "Pairing link, https://… or 192.168.1.20", false); self.input(ui, "pair_code", "6-digit code", false);
-                ui.horizontal(|ui| { let ok = !self.val("pair_addr").trim().is_empty() && !self.val("pair_code").trim().is_empty() && !self.pairing;
-                    if ui::button(ui, &t, "Connect", Kind::Filled, ok).clicked() { self.pair_addr = self.val("pair_addr"); self.pair_code = self.val("pair_code"); self.pair(); }
-                    if ui::button(ui, &t, "Cancel", Kind::Text, true).clicked() { self.form.remove("pair_open"); } });
-            }
-        });
+        self.computers_card(ui);
     }
 
     // ───────── Updates ─────────

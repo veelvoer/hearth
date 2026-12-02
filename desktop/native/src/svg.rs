@@ -1,6 +1,6 @@
 //! The icons of the app: the same Lucide icons the web-based app uses, drawn as lines (so they stay sharp at any size).
 //! A tiny SVG reader: path (M L H V C S Q A Z, relative too), rect, circle, line, polyline, ellipse.
-use eframe::egui::{pos2, Color32, Painter, Pos2, Shape, Stroke};
+use eframe::egui::{self, pos2, Color32, Painter, Pos2, Shape};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -56,10 +56,10 @@ fn path(d: &str) -> Vec<Poly> {
             'L' => { let q = pos2(o.x + n(&mut k), o.y + n(&mut k)); cur.push(q); p = q; }
             'H' => { let q = pos2(if rel { p.x } else { 0.0 } + n(&mut k), p.y); cur.push(q); p = q; }
             'V' => { let q = pos2(p.x, if rel { p.y } else { 0.0 } + n(&mut k)); cur.push(q); p = q; }
-            'C' => { let a = pos2(o.x + n(&mut k), o.y + n(&mut k)); let bb = pos2(o.x + n(&mut k), o.y + n(&mut k)); let e = pos2(o.x + n(&mut k), o.y + n(&mut k)); for t in 1..=10 { let t = t as f32 / 10.0; let u = 1.0 - t; cur.push(pos2(u * u * u * p.x + 3.0 * u * u * t * a.x + 3.0 * u * t * t * bb.x + t * t * t * e.x, u * u * u * p.y + 3.0 * u * u * t * a.y + 3.0 * u * t * t * bb.y + t * t * t * e.y)); } last_c = bb; p = e; }
-            'S' => { let a = pos2(2.0 * p.x - last_c.x, 2.0 * p.y - last_c.y); let bb = pos2(o.x + n(&mut k), o.y + n(&mut k)); let e = pos2(o.x + n(&mut k), o.y + n(&mut k)); for t in 1..=10 { let t = t as f32 / 10.0; let u = 1.0 - t; cur.push(pos2(u * u * u * p.x + 3.0 * u * u * t * a.x + 3.0 * u * t * t * bb.x + t * t * t * e.x, u * u * u * p.y + 3.0 * u * u * t * a.y + 3.0 * u * t * t * bb.y + t * t * t * e.y)); } last_c = bb; p = e; }
-            'Q' => { let a = pos2(o.x + n(&mut k), o.y + n(&mut k)); last_q = a; let e = pos2(o.x + n(&mut k), o.y + n(&mut k)); for t in 1..=8 { let t = t as f32 / 8.0; let u = 1.0 - t; cur.push(pos2(u * u * p.x + 2.0 * u * t * a.x + t * t * e.x, u * u * p.y + 2.0 * u * t * a.y + t * t * e.y)); } p = e; }
-            'T' => { let a = if prev_q { pos2(2.0 * p.x - last_q.x, 2.0 * p.y - last_q.y) } else { p }; last_q = a; let e = pos2(o.x + n(&mut k), o.y + n(&mut k)); for t in 1..=8 { let t = t as f32 / 8.0; let u = 1.0 - t; cur.push(pos2(u * u * p.x + 2.0 * u * t * a.x + t * t * e.x, u * u * p.y + 2.0 * u * t * a.y + t * t * e.y)); } p = e; }
+            'C' => { let a = pos2(o.x + n(&mut k), o.y + n(&mut k)); let bb = pos2(o.x + n(&mut k), o.y + n(&mut k)); let e = pos2(o.x + n(&mut k), o.y + n(&mut k)); for t in 1..=16 { let t = t as f32 / 16.0; let u = 1.0 - t; cur.push(pos2(u * u * u * p.x + 3.0 * u * u * t * a.x + 3.0 * u * t * t * bb.x + t * t * t * e.x, u * u * u * p.y + 3.0 * u * u * t * a.y + 3.0 * u * t * t * bb.y + t * t * t * e.y)); } last_c = bb; p = e; }
+            'S' => { let a = pos2(2.0 * p.x - last_c.x, 2.0 * p.y - last_c.y); let bb = pos2(o.x + n(&mut k), o.y + n(&mut k)); let e = pos2(o.x + n(&mut k), o.y + n(&mut k)); for t in 1..=16 { let t = t as f32 / 16.0; let u = 1.0 - t; cur.push(pos2(u * u * u * p.x + 3.0 * u * u * t * a.x + 3.0 * u * t * t * bb.x + t * t * t * e.x, u * u * u * p.y + 3.0 * u * u * t * a.y + 3.0 * u * t * t * bb.y + t * t * t * e.y)); } last_c = bb; p = e; }
+            'Q' => { let a = pos2(o.x + n(&mut k), o.y + n(&mut k)); last_q = a; let e = pos2(o.x + n(&mut k), o.y + n(&mut k)); for t in 1..=12 { let t = t as f32 / 12.0; let u = 1.0 - t; cur.push(pos2(u * u * p.x + 2.0 * u * t * a.x + t * t * e.x, u * u * p.y + 2.0 * u * t * a.y + t * t * e.y)); } p = e; }
+            'T' => { let a = if prev_q { pos2(2.0 * p.x - last_q.x, 2.0 * p.y - last_q.y) } else { p }; last_q = a; let e = pos2(o.x + n(&mut k), o.y + n(&mut k)); for t in 1..=12 { let t = t as f32 / 12.0; let u = 1.0 - t; cur.push(pos2(u * u * p.x + 2.0 * u * t * a.x + t * t * e.x, u * u * p.y + 2.0 * u * t * a.y + t * t * e.y)); } p = e; }
             'A' => { let (rx, ry, phi) = (n(&mut k), n(&mut k), n(&mut k)); let fa = flag(&mut k); let fs = flag(&mut k); let e = pos2(o.x + n(&mut k), o.y + n(&mut k)); arc(&mut cur, p, rx, ry, phi, fa, fs, e); p = e; }
             _ => { k += 1; }
         }
@@ -91,24 +91,50 @@ fn parse(frag: &str) -> Vec<Poly> {
 
 /// Draws the icon `name` (a key of the app's icon set) centred at `c`, `size` px wide.
 pub fn icon(pt: &Painter, name: &str, c: Pos2, size: f32, col: Color32) { icon_ex(pt, name, c, size, col, 0.0) }
-/// The same, turned by `angle` radians around its middle.
-pub fn icon_ex(pt: &Painter, name: &str, c: Pos2, size: f32, col: Color32, angle: f32) {
+
+static TEX: OnceLock<Mutex<HashMap<(String, u32), egui::TextureHandle>>> = OnceLock::new();
+
+/// One icon drawn by a real rasterizer (round ends, round corners, smooth edges) at exactly the pixels it will be shown at.
+fn texture(ctx: &egui::Context, name: &str, px: u32) -> Option<egui::TextureId> {
+    let tex = TEX.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut g = tex.lock().unwrap();
+    if let Some(h) = g.get(&(name.to_string(), px)) { return Some(h.id()); }
     let src = SRC.get_or_init(|| serde_json::from_str(include_str!("../assets/icons.json")).unwrap_or(Value::Null));
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let polys = { let mut g = cache.lock().unwrap(); g.entry(name.to_string()).or_insert_with(|| std::sync::Arc::new(src.get(name).and_then(|v| v.as_str()).map(parse).unwrap_or_default())).clone() };
-    let s = size / 24.0; let o = pos2(c.x - size / 2.0, c.y - size / 2.0);
-    let st = Stroke::new((2.0 * s).max(1.2), col);
-    let r = st.width / 2.0;
+    let polys = { let mut c = cache.lock().unwrap(); c.entry(name.to_string()).or_insert_with(|| std::sync::Arc::new(src.get(name).and_then(|v| v.as_str()).map(parse).unwrap_or_default())).clone() };
+    let mut pm = tiny_skia::Pixmap::new(px, px)?;
+    let mut paint = tiny_skia::Paint::default(); paint.set_color_rgba8(255, 255, 255, 255); paint.anti_alias = true;
+    let stroke = tiny_skia::Stroke { width: 2.0, line_cap: tiny_skia::LineCap::Round, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
+    let tf = tiny_skia::Transform::from_scale(px as f32 / 24.0, px as f32 / 24.0);
     for (pts, closed) in polys.iter() {
-        let (sn, cs) = angle.sin_cos(); let mid = pos2(o.x + 12.0 * s, o.y + 12.0 * s);
-        let mut v: Vec<Pos2> = Vec::with_capacity(pts.len()); for p in pts.iter() { let mut q = pos2(o.x + p.x * s, o.y + p.y * s); if angle != 0.0 { let (dx, dy) = (q.x - mid.x, q.y - mid.y); q = pos2(mid.x + dx * cs - dy * sn, mid.y + dx * sn + dy * cs); } if v.last().map(|l: &Pos2| (l.x - q.x).abs() + (l.y - q.y).abs() > 0.05).unwrap_or(true) { v.push(q); } }
-        if *closed && v.len() > 2 && (v[0].x - v[v.len() - 1].x).abs() + (v[0].y - v[v.len() - 1].y).abs() <= 0.05 { v.pop(); }
-        if v.len() == 1 { pt.circle_filled(v[0], r, col); continue; }
-        // Lucide lines have round ends and round corners: dots at the ends and wherever the line turns
-        if !*closed { pt.circle_filled(v[0], r, col); pt.circle_filled(v[v.len() - 1], r, col); }
-        for w in v.windows(3) { let (a, b2) = ((w[1].x - w[0].x, w[1].y - w[0].y), (w[2].x - w[1].x, w[2].y - w[1].y)); let (la, lb) = ((a.0 * a.0 + a.1 * a.1).sqrt(), (b2.0 * b2.0 + b2.1 * b2.1).sqrt());
-            if la > 0.01 && lb > 0.01 && (a.0 * b2.0 + a.1 * b2.1) / (la * lb) < 0.97 { pt.circle_filled(w[1], r, col); } }
-        if *closed { pt.add(Shape::closed_line(v, st)); } else { pt.add(Shape::line(v, st)); }
+        let mut v: Vec<Pos2> = Vec::with_capacity(pts.len()); for p in pts.iter() { if v.last().map(|l: &Pos2| (l.x - p.x).abs() + (l.y - p.y).abs() > 0.004).unwrap_or(true) { v.push(*p); } }
+        let mut pb = tiny_skia::PathBuilder::new();
+        if v.len() == 1 { pb.push_circle(v[0].x, v[0].y, 0.01); } else if v.len() > 1 { pb.move_to(v[0].x, v[0].y); for p in &v[1..] { pb.line_to(p.x, p.y); } if *closed { pb.close(); } }
+        if let Some(path) = pb.finish() { pm.stroke_path(&path, &paint, &stroke, tf, None); }
+    }
+    let img = egui::ColorImage::from_rgba_premultiplied([px as usize, px as usize], pm.data());
+    let h = ctx.load_texture(format!("icon-{name}-{px}"), img, egui::TextureOptions::LINEAR);
+    let id = h.id(); g.insert((name.to_string(), px), h); Some(id)
+}
+
+/// The same, turned by `angle` radians around its middle.
+pub fn icon_ex(pt: &Painter, name: &str, c: Pos2, size: f32, col: Color32, angle: f32) {
+    let ctx = pt.ctx(); let ppp = ctx.pixels_per_point();
+    let px = (((size * ppp) / 2.0).round() * 2.0).clamp(8.0, 320.0) as u32;
+    let Some(tid) = texture(ctx, name, px) else { return };
+    let half = size / 2.0; let uv = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    if angle == 0.0 {
+        // sit on whole pixels so the lines stay sharp
+        let mut min = pos2(c.x - half, c.y - half);
+        if ((size * ppp) - px as f32).abs() < 0.75 { min = pos2((min.x * ppp).round() / ppp, (min.y * ppp).round() / ppp); }
+        pt.image(tid, egui::Rect::from_min_size(min, egui::vec2(size, size)), uv, col);
+    } else {
+        let (sn, cs) = angle.sin_cos(); let corner = |dx: f32, dy: f32| pos2(c.x + dx * cs - dy * sn, c.y + dx * sn + dy * cs);
+        let mut mesh = egui::Mesh::with_texture(tid);
+        let i = mesh.vertices.len() as u32;
+        for (p, u) in [(corner(-half, -half), pos2(0.0, 0.0)), (corner(half, -half), pos2(1.0, 0.0)), (corner(half, half), pos2(1.0, 1.0)), (corner(-half, half), pos2(0.0, 1.0))] { mesh.vertices.push(egui::epaint::Vertex { pos: p, uv: u, color: col }); }
+        mesh.indices.extend_from_slice(&[i, i + 1, i + 2, i, i + 2, i + 3]);
+        pt.add(Shape::mesh(mesh));
     }
 }
 

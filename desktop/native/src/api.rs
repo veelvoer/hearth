@@ -62,10 +62,8 @@ impl Api {
     }
     /// The place the settings cards talk to: the linked server when there is one, else this computer.
     pub fn hub(&self) -> (String, String) {
-        if let Ok(t) = std::fs::read_to_string(self.dir.join("link.json")) { if let Ok(j) = serde_json::from_str::<Value>(&t) { let (u, k) = (s(&j, "url"), s(&j, "token")); if !u.is_empty() && !k.is_empty() { return (u.trim_end_matches('/').to_string(), k); } } }
-        if let Ok(t) = std::fs::read_to_string(self.dir.join("state.json")) { if let Ok(j) = serde_json::from_str::<Value>(&t) { if let Some(m) = arr(&j["machines"]).into_iter().find(|m| b(m, "secure")) {
-            let (h, p, k) = (s(&m, "host"), n(&m, "port") as u32, s(&m, "token"));
-            if !h.is_empty() && !k.is_empty() { return (if p == 443 { format!("https://{h}") } else { format!("http://{h}:{p}") }, k); } } } }
+        if let Ok(x) = std::fs::read_to_string(self.dir.join("link.json")) { if let Ok(j) = serde_json::from_str::<Value>(&x) { let (u, k) = (s(&j, "url"), s(&j, "token")); if !u.is_empty() && !k.is_empty() { return (u.trim_end_matches('/').to_string(), k); } } }
+        if let Some(m) = crate::connect::server(&self.dir) { let port = n(&m, "port") as u16; return (crate::connect::base_url(&s(&m, "host"), if port == 0 { 443 } else { port }, b(&m, "secure")), s(&m, "token")); }
         (self.base.clone(), self.token.clone())
     }
     pub fn hcall(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {

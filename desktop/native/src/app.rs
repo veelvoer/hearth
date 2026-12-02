@@ -123,7 +123,7 @@ impl eframe::App for App {
             if let Some(x) = v.strip_prefix("attach:") { self.tab = Tab::Chats; self.newc = true; for f in x.split(',') { self.add_file(f); } self.composer = "Look at these".into(); }
             else if v == "paste" { self.tab = Tab::Chats; self.newc = true; self.composer = (1..=24).map(|i| format!("line {i} of a long pasted text that goes on a bit")).collect::<Vec<_>>().join("\n"); }
             else if let Some(x) = v.strip_prefix("send:") { self.tab = Tab::Chats; self.newc = true; self.new_talk = true; self.composer = x.to_string(); self.submit("", false); }
-            else if let Some(x) = v.strip_prefix("settings:") { self.tab = Tab::Settings; self.set_page = x.to_string(); }
+            else if let Some(x) = v.strip_prefix("settings:") { self.tab = Tab::Settings; let (pg, extra) = x.split_once(':').unwrap_or((x, "")); self.set_page = pg.to_string(); if extra == "add" { self.form.insert("pair_open".into(), "1".into()); } }
             else { match v.as_str() { "icons" => self.form.insert("icons".into(), "1".into()).map(|_| ()).unwrap_or(()), "home" => self.tab = Tab::Home, "history" => self.tab = Tab::History, "settings" => self.tab = Tab::Settings, "new" => { self.newc = true; }
                 "chat" => { let id = self.st.lock().unwrap().sessions.iter().find(|s| !s.busy).map(|s| s.id.clone()); if let Some(id) = id { self.open(&id); } else { std::env::set_var("HEARTH_UI", "chat"); } } _ => {} } } }
         // a new chat that got its id: follow it
@@ -227,7 +227,9 @@ impl App {
                 let rr = ui::elastic_rect(ui, &resp, r, &t);
                 ui.painter().rect_filled(rr, Rounding::same(22.0), ui::lerp(t.primary_container, t.on_primary_container.gamma_multiply(0.9), h * 0.12));
                 ui::glow(ui, &resp, rr, t.on_primary_container, &t); ui::ripple(ui, &resp, rr, t.on_primary_container.gamma_multiply(0.25), &t);
-                svg::icon(ui.painter(), "plus", rr.center(), 28.0, t.on_primary_container);
+                // the plus turns a quarter turn on a quick spring while you hover (and a touch more when pressed)
+                let (spin, _) = ui::spring_eps(ctx, Id::new("fab_spin"), if resp.hovered() { std::f32::consts::FRAC_PI_2 } else { 0.0 }, 0.62, 650.0, t.motion, 0.002, 0.02);
+                svg::icon_ex(ui.painter(), "plus", rr.center(), 28.0, t.on_primary_container, spin);
                 if resp.on_hover_text("New chat").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.tab = Tab::Chats; self.newc = true; self.sel = None; self.composer.clear(); *self.api.watch.lock().unwrap() = String::new(); }
             });
         });
