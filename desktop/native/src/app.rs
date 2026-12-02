@@ -139,6 +139,8 @@ impl eframe::App for App {
         // test hook: HEARTH_UI=home|history|settings|chat|new|send:text
         if let Ok(v) = std::env::var("HEARTH_UI") { std::env::remove_var("HEARTH_UI");
             if let Some(x) = v.strip_prefix("attach:") { self.tab = Tab::Chats; self.newc = true; for f in x.split(',') { self.add_file(f); } self.composer = "Look at these".into(); }
+            else if v == "browse" { self.tab = Tab::Chats; self.newc = true; self.form.insert("fs_open".into(), "1".into()); let r = hearth_relay::util::home().join("projects").to_string_lossy().to_string(); self.fs_load(&r); }
+            else if let Some(x) = v.strip_prefix("open:") { let id = self.st.lock().unwrap().sessions.iter().find(|s| s.title.to_lowercase().contains(&x.to_lowercase())).map(|s| s.id.clone()); if let Some(id) = id { self.open(&id); } else { std::env::set_var("HEARTH_UI", &v); } }
             else if v == "paste" { self.tab = Tab::Chats; self.newc = true; self.composer = (1..=24).map(|i| format!("line {i} of a long pasted text that goes on a bit")).collect::<Vec<_>>().join("\n"); }
             else if let Some(x) = v.strip_prefix("send:") { self.tab = Tab::Chats; self.newc = true; self.new_talk = true; self.composer = x.to_string(); self.submit("", false); }
             else if let Some(x) = v.strip_prefix("settings:") { self.tab = Tab::Settings; let (pg, extra) = x.split_once(':').unwrap_or((x, "")); self.set_page = pg.to_string(); if extra == "add" { self.form.insert("pair_open".into(), "1".into()); } }
@@ -169,6 +171,7 @@ impl eframe::App for App {
         }
         self.update_popup(ctx);
         self.rename_dialog(ctx);
+        self.folder_browser(ctx);
         self.toast(ctx);
         if std::env::var("HEARTH_PROF").is_ok() { let ms = t_start.elapsed().as_secs_f32() * 1000.0; if ms > 5.0 { eprintln!("frame {:.1} ms", ms); } }
     }

@@ -178,6 +178,30 @@ impl App {
         if close { self.rename_id = None; self.form.remove("rename"); ctx.data_mut(|d| d.remove::<f64>(Id::new("rename_t0"))); }
     }
 
+    /// A few quiet lines that say what Claude did (the commands themselves stay hidden).
+    fn activity(&self, ui: &mut Ui, pad: f32, w: f32, tools: &[&Msg]) {
+        let t = self.t;
+        let names = |kinds: &[&str]| -> Vec<String> { tools.iter().filter(|m| kinds.contains(&m.name.as_str())).map(|m| short_name(&m.detail)).filter(|x| !x.is_empty()).collect() };
+        let count = |kinds: &[&str]| tools.iter().filter(|m| kinds.contains(&m.name.as_str())).count();
+        let many = |verb: &str, list: Vec<String>, n: usize, noun: &str| -> String { let mut u: Vec<String> = vec![]; for x in list { if !u.contains(&x) { u.push(x); } }
+            match u.len() { 0 => if n == 1 { format!("{verb} a {noun}") } else { format!("{verb} {n} {noun}s") }, 1 => format!("{verb} {}", u[0]), k => format!("{verb} {} and {} more {noun}{}", u[0], k - 1, if k - 1 == 1 { "" } else { "s" }) } };
+        let mut lines: Vec<(&str, String)> = vec![];
+        let n = count(&["Read"]); if n > 0 { lines.push(("file", many("Read", names(&["Read"]), n, "file"))); }
+        let n = count(&["Edit", "MultiEdit", "NotebookEdit"]); if n > 0 { lines.push(("pencil", many("Edited", names(&["Edit", "MultiEdit", "NotebookEdit"]), n, "file"))); }
+        let n = count(&["Write"]); if n > 0 { lines.push(("pencil", many("Wrote", names(&["Write"]), n, "file"))); }
+        let n = count(&["Bash"]); if n > 0 { lines.push(("terminal", if n == 1 { "Ran a command".to_string() } else { format!("Ran {n} commands") })); }
+        let n = count(&["Grep", "Glob"]); if n > 0 { lines.push(("search", "Searched the project".to_string())); }
+        let n = count(&["WebSearch", "WebFetch"]); if n > 0 { lines.push(("globe", "Looked something up online".to_string())); }
+        let n = count(&["Task"]); if n > 0 { lines.push(("bot", "Asked a helper".to_string())); }
+        let other = tools.iter().filter(|m| !["Read", "Edit", "MultiEdit", "NotebookEdit", "Write", "Bash", "Grep", "Glob", "WebSearch", "WebFetch", "Task"].contains(&m.name.as_str())).count();
+        if other > 0 { lines.push(("tool", if other == 1 { "Used a tool".to_string() } else { format!("Used {other} tools") })); }
+        if lines.is_empty() { return; }
+        ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w);
+            for (ic, text) in &lines { ui.horizontal(|ui| { let (r, _) = ui.allocate_exact_size(vec2(18.0, 20.0), Sense::hover()); svg::icon(ui.painter(), ic, r.center(), 14.0, t.on_variant); ui.label(ui::muted(&t, text, 12.5)); }); }
+        }); });
+        ui.add_space(6.0);
+    }
+
     fn side_panel(&mut self, ui: &mut Ui, id: &str, sess: &Sess) {
         let t = self.t;
         let steps = self.st.lock().unwrap().plans.get(id).cloned().unwrap_or_default();
@@ -204,8 +228,11 @@ impl App {
             let loaded = self.st.lock().unwrap().msgs.contains_key(id);
             if loaded && !self.msg_known.contains_key(id) { self.msg_known.insert(id.to_string(), msgs.len()); }
             let known = self.msg_known.get(id).copied().unwrap_or(usize::MAX);
+            let mut group: Vec<&Msg> = vec![];
             for (i, m) in msgs.iter().enumerate() {
-                if m.role == "tool" { continue; }   // the simple view is always on: a chat shows the conversation, not the commands
+                // the simple view: the commands are not shown, but a sentence says what Claude did before it answered
+                if m.role == "tool" { if !is_plan_tool(&m.name) { group.push(m); } continue; }
+                if !group.is_empty() { self.activity(ui, pad, w, &group); group.clear(); }
                 let key = format!("{id}:{i}");
                 let age = if i >= known && t.motion { self.msg_seen.entry(key).or_insert_with(std::time::Instant::now).elapsed().as_secs_f32() } else { 9.0 };
                 ui::enter(ui, 0.0, age, 40.0, |ui| { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.message(ui, id, i, m); }); }); });
@@ -213,16 +240,17 @@ impl App {
             }
             if let Some(r) = &run { if !r.done { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w);
                 if !r.text.is_empty() { md::render(ui, &r.text, &t); }
-                let status = r.tools.iter().rev().find(|x| !is_plan_tool(&x.0)).map(|x| status_word(&x.0)).unwrap_or(if r.text.is_empty() { "Thinking…" } else { "Writing…" });
-                ui.horizontal(|ui| { ui::spinner(ui, &t, 16.0); ui.label(ui::muted(&t, status, 13.0)); });
+                let status = r.tools.iter().rev().find(|x| !is_plan_tool(&x.0)).map(|x| status_line(&x.0, &x.1)).unwrap_or_else(|| (if r.text.is_empty() { "Thinking…" } else { "Writing…" }).to_string());
+                ui.horizontal(|ui| { ui::spinner(ui, &t, 16.0); ui.label(ui::muted(&t, &status, 13.0)); });
             }); }); } }
+            if !group.is_empty() { self.activity(ui, pad, w, &group); group.clear(); }
             // a chat that Claude is working on elsewhere (or that has only commands so far): say what it is doing
             let live_here = run.as_ref().map(|r| !r.done).unwrap_or(false);
             let sbusy = self.st.lock().unwrap().sessions.iter().any(|x| x.id == id && x.busy);
             let visible = msgs.iter().any(|m| m.role != "tool");
             if sbusy && !live_here {
-                let word = msgs.iter().rev().find(|m| m.role == "tool" && !is_plan_tool(&m.name)).map(|m| status_word(&m.name)).unwrap_or("Thinking…");
-                ui.horizontal(|ui| { ui.add_space(pad); ui::spinner(ui, &t, 16.0); ui.label(ui::muted(&t, word, 13.0)); });
+                let word = msgs.iter().rev().find(|m| m.role == "tool" && !is_plan_tool(&m.name)).map(|m| status_line(&m.name, &m.detail)).unwrap_or_else(|| "Thinking…".to_string());
+                ui.horizontal(|ui| { ui.add_space(pad); ui::spinner(ui, &t, 16.0); ui.label(ui::muted(&t, &word, 13.0)); });
             } else if !visible && !live_here && !msgs.is_empty() {
                 ui.horizontal(|ui| { ui.add_space(pad); ui.label(ui::muted(&t, "Claude only ran commands here. Nothing to show in the simple view.", 13.0)); });
             } else if msgs.is_empty() && !live_here && self.st.lock().unwrap().msgs.contains_key(id) {
@@ -400,6 +428,57 @@ impl App {
         self.api.send(id.to_string(), text, cwd, self.mode.clone(), self.model.clone(), self.effort.clone(), kind);
     }
 
+    /// Reads a folder of this computer (the browser below shows it).
+    pub fn fs_load(&self, path: &str) {
+        let (a, p, hidden) = (self.api.clone(), path.to_string(), self.val("fs_hidden") == "1");
+        std::thread::spawn(move || { let q = format!("/fs?path={}{}", p.replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('&', "%26"), if hidden { "&hidden=1" } else { "" }); let r = a.call("GET", &q, None); a.put("fs", match r { Ok(v) => v, Err(e) => json!({"_error": e}) }); });
+    }
+    /// A window to browse folders, make a new one and choose where to work.
+    pub fn folder_browser(&mut self, ctx: &egui::Context) {
+        if self.val("fs_open").is_empty() { return; }
+        let t = self.t; let mut close = false; let sr = ctx.screen_rect();
+        let fs = self.d("fs");
+        egui::Area::new(Id::new("fs_scrim")).order(egui::Order::Foreground).fixed_pos(sr.min).show(ctx, |ui| { let (r, resp) = ui.allocate_exact_size(sr.size(), Sense::click()); ui.painter().rect_filled(r, Rounding::ZERO, Color32::from_black_alpha(110)); if resp.clicked() { close = true; } });
+        egui::Area::new(Id::new("fs_box")).order(egui::Order::Tooltip).pivot(egui::Align2::CENTER_CENTER).fixed_pos(sr.center()).show(ctx, |ui| {
+            egui::Frame::none().fill(t.container).rounding(Rounding::same(28.0)).inner_margin(Margin::same(22.0)).shadow(egui::epaint::Shadow { offset: vec2(0.0, 8.0), blur: 28.0, spread: 0.0, color: Color32::from_black_alpha(110) }).show(ui, |ui| {
+                ui.set_width(520.0f32.min(sr.width() - 80.0));
+                ui::row2(ui, 50.0, |ui| { ui.label(RichText::new("Pick a folder").font(ui::medium(18.0)).color(t.on_surface)); }, |ui| { if ui::icon_button(ui, &t, "x", "Close", Kind::Text, true).clicked() { close = true; } });
+                if let Some(e) = fs["_error"].as_str() { ui.label(RichText::new(e).size(13.0).color(t.error)); }
+                let cur = s_str(&fs, "path");
+                ui::fit_text(ui.painter(), pos2(ui.cursor().left() + 2.0, ui.cursor().top() + 10.0), egui::Align2::LEFT_CENTER, &cur, egui::FontId::monospace(12.0), t.on_variant, ui.available_width()); ui.add_space(22.0);
+                let mut go: Option<String> = None;
+                egui::ScrollArea::vertical().id_source("fslist").max_height(300.0).min_scrolled_height(220.0).auto_shrink([false, false]).show(ui, |ui| {
+                    if let Some(par) = fs["parent"].as_str() { let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click()); let (h, _, _) = ui::state(ui, &resp, false, "up");
+                        ui.painter().rect_filled(r, Rounding::same(12.0), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.07), h)); svg::icon(ui.painter(), "back", pos2(r.left() + 22.0, r.center().y), 18.0, t.on_variant); ui.painter().text(pos2(r.left() + 44.0, r.center().y), egui::Align2::LEFT_CENTER, "Up one folder", egui::FontId::proportional(13.5), t.on_variant);
+                        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { go = Some(par.to_string()); } }
+                    let dirs = serde_json::Value::as_array(&fs["dirs"]).cloned().unwrap_or_default();
+                    for d in &dirs { let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click()); let (h, _, _) = ui::state(ui, &resp, false, &s_str(d, "path"));
+                        ui.painter().rect_filled(r, Rounding::same(12.0), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.07), h)); ui::ripple(ui, &resp, r, t.on_surface.gamma_multiply(0.12), &t);
+                        svg::icon(ui.painter(), "folder", pos2(r.left() + 22.0, r.center().y), 18.0, t.primary); ui::fit_text(ui.painter(), pos2(r.left() + 44.0, r.center().y), egui::Align2::LEFT_CENTER, &s_str(d, "name"), egui::FontId::proportional(13.5), t.on_surface, r.width() - 110.0);
+                        if d["git"].as_bool() == Some(true) { ui.painter().text(pos2(r.right() - 14.0, r.center().y), egui::Align2::RIGHT_CENTER, "git", egui::FontId::proportional(11.5), t.on_variant); }
+                        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { go = Some(s_str(d, "path")); } }
+                    if dirs.is_empty() && fs["_error"].is_null() && !fs.is_null() { ui.label(ui::muted(&t, "No folders in here.", 13.0)); }
+                });
+                if let Some(p) = go { self.fs_load(&p); }
+                ui.add_space(10.0);
+                // a new folder here
+                let nid = Id::new("fs_new_in"); let stroke = ui::focus_ring(ui, &t, nid, ui.memory(|m| m.has_focus(nid))); let mut nv = self.val("fs_new");
+                ui.horizontal(|ui| { egui::Frame::none().fill(t.high).rounding(Rounding::same(22.0)).stroke(stroke).inner_margin(Margin::symmetric(16.0, 8.0)).show(ui, |ui| { ui.set_width(300.0f32.min(ui.available_width() - 150.0).max(120.0)); ui.add(egui::TextEdit::singleline(&mut nv).id(nid).hint_text("New folder name").frame(false).desired_width(f32::INFINITY)); });
+                    self.form.insert("fs_new".into(), nv.clone());
+                    if ui::button(ui, &t, "Make folder", Kind::Tonal, !nv.trim().is_empty() && !cur.is_empty()).clicked() { let (a, path, name) = (self.api.clone(), cur.clone(), nv.trim().to_string()); self.form.remove("fs_new");
+                        std::thread::spawn(move || match a.call("POST", "/fs/mkdir", Some(json!({"path": path, "name": name}))) { Ok(r) => { let np = s_str(&r, "path"); let q = format!("/fs?path={}", np.replace('%', "%25").replace(' ', "%20")); if let Ok(v) = a.call("GET", &q, None) { a.put("fs", v); } } Err(e) => a.toast(e) }); } });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    let hid = self.val("fs_hidden") == "1";
+                    if ui::chip(ui, &t, "Show hidden folders", hid).clicked() { self.form.insert("fs_hidden".into(), if hid { "0".into() } else { "1".into() }); self.fs_load(&cur); }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| { if ui::button(ui, &t, "Work in this folder", Kind::Filled, !cur.is_empty()).clicked() { self.new_cwd = cur.clone(); close = true; } });
+                });
+            });
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) { close = true; }
+        if close { self.form.remove("fs_open"); }
+    }
+
     fn new_chat(&mut self, ui: &mut Ui) {
         let t = self.t;
         let projects = self.st.lock().unwrap().projects.clone();
@@ -410,8 +489,22 @@ impl App {
             ui.horizontal_wrapped(|ui| { ui.add_space((ui.available_width() - 360.0).max(0.0) / 2.0);
                 if ui::chip(ui, &t, "Code", !self.new_talk).clicked() { self.new_talk = false; }
                 if ui::chip(ui, &t, "Talk", self.new_talk).clicked() { self.new_talk = true; } });
-            if !self.new_talk { ui.horizontal_wrapped(|ui| { ui.add_space((ui.available_width() - 420.0).max(0.0) / 2.0);
-                for p in projects.iter().take(6) { if ui::chip(ui, &t, &p.name, self.new_cwd == p.path).clicked() { self.new_cwd = p.path.clone(); } } }); }
+            if !self.new_talk {
+                ui.horizontal_wrapped(|ui| { ui.add_space((ui.available_width() - 520.0).max(0.0) / 2.0);
+                    for p in projects.iter().take(5) { if ui::chip(ui, &t, &p.name, self.new_cwd == p.path).clicked() { self.new_cwd = p.path.clone(); } }
+                    if ui::chip(ui, &t, "Browse…", false).clicked() { self.form.insert("fs_open".into(), "1".into()); let p = self.new_cwd.clone(); self.fs_load(&p); } });
+                // a chosen folder that is not one of the chips
+                if !self.new_cwd.is_empty() && !projects.iter().any(|p| p.path == self.new_cwd) { ui.add_space(4.0); ui.label(ui::muted(&t, &format!("Working in {}", self.new_cwd), 12.5)); }
+                ui.add_space(8.0);
+                // a new project: a folder with that name in your projects folder
+                ui.horizontal(|ui| { ui.add_space((ui.available_width() - 440.0).max(0.0) / 2.0);
+                    let id = Id::new("newproj_in"); let stroke = ui::focus_ring(ui, &t, id, ui.memory(|m| m.has_focus(id))); let mut v = self.val("newproj");
+                    egui::Frame::none().fill(t.high).rounding(Rounding::same(22.0)).stroke(stroke).inner_margin(Margin::symmetric(16.0, 8.0)).show(ui, |ui| { ui.set_width(250.0); ui.add(egui::TextEdit::singleline(&mut v).id(id).hint_text("New project name, e.g. budget-app").frame(false).desired_width(f32::INFINITY)); });
+                    self.form.insert("newproj".into(), v.clone());
+                    if ui::button(ui, &t, "Create project", Kind::Tonal, !v.trim().is_empty()).clicked() { let (a, name) = (self.api.clone(), v.trim().to_string()); self.form.remove("newproj");
+                        std::thread::spawn(move || match a.call("POST", "/projects", Some(json!({"name": name}))) { Ok(r) => { a.put("newproj_made", r); a.load_projects(); } Err(e) => a.toast(e) }); } });
+                if let Some(pth) = self.d("newproj_made")["path"].as_str() { self.new_cwd = pth.to_string(); self.api.put("newproj_made", serde_json::Value::Null); self.api.toast("Project made. Tell Claude what to build."); }
+            }
         });
         ui.add_space(16.0);
         self.composer(ui, "", false);
@@ -430,7 +523,15 @@ pub fn pretty_model(m: &str) -> String {
 }
 fn clock(ms: f64) -> String { chrono::DateTime::from_timestamp_millis(ms as i64).map(|d| d.with_timezone(&chrono::Local).format("%I:%M %p").to_string()).unwrap_or_default() }
 
-/// What Claude is doing, in a few plain words (the simple view shows no commands).
-fn status_word(tool: &str) -> &'static str {
-    match tool { "Bash" => "Running a command…", "Read" => "Reading files…", "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => "Writing code…", "Grep" | "Glob" | "WebSearch" | "WebFetch" => "Looking things up…", "Task" => "Asking a helper…", _ => "Working…" }
+/// The last part of a path or command, short.
+fn short_name(d: &str) -> String { let d = d.trim(); let last = d.rsplit('/').next().unwrap_or(d); let t: String = last.chars().take(40).collect(); t }
+/// What Claude is doing right now, in a few plain words ("Reading chats.rs…").
+fn status_line(tool: &str, detail: &str) -> String {
+    let f = short_name(detail);
+    match tool {
+        "Bash" => "Running a command…".into(), "Read" if !f.is_empty() => format!("Reading {f}…"), "Read" => "Reading files…".into(),
+        "Edit" | "MultiEdit" | "NotebookEdit" if !f.is_empty() => format!("Editing {f}…"), "Write" if !f.is_empty() => format!("Writing {f}…"),
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => "Writing code…".into(),
+        "Grep" | "Glob" => "Searching the project…".into(), "WebSearch" | "WebFetch" => "Looking something up online…".into(), "Task" => "Asking a helper…".into(), _ => "Working…".into(),
+    }
 }
