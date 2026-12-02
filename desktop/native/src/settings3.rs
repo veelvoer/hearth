@@ -33,18 +33,32 @@ impl App {
                 ui::card(ui, &t, t.low, R_M, 14.0, |ui| { ui.set_width(ui.available_width());
                     ui::row2(ui, 62.0, |ui| { ui.horizontal(|ui| {
                             if selecting { let mut on = !self.val(&format!("mod_pick_{id}")).is_empty(); if ui.checkbox(&mut on, "").changed() { pick_change = Some(on); } }
-                            ui.vertical(|ui| { ui.horizontal_wrapped(|ui| { ui.label(ui::label_m(&t, &s(m, "name"), 14.0)); ui.label(ui::muted(&t, &format!("v{}{}{}", s(m, "version"), if s(m, "author").is_empty() { String::new() } else { format!(" · {}", s(m, "author")) }, if b(m, "hasJs") { " · code" } else if b(m, "hasNative") && !b(m, "hasCss") { " · native" } else { " · look only" }), 12.0)); });
+                            ui.vertical(|ui| { ui.horizontal_wrapped(|ui| { ui.label(ui::label_m(&t, &s(m, "name"), 14.0)); ui.label(ui::muted(&t, &format!("v{}{}{}", s(m, "version"), if s(m, "author").is_empty() { String::new() } else { format!(" · {}", s(m, "author")) }, if b(m, "hasNative") { " · works in Hearth Native" } else { " · web app only" }), 12.0)); });
                                 if !s(m, "description").is_empty() { ui.label(ui::muted(&t, &s(m, "description"), 12.5)); } }); }); },
                         |ui| { if ui::toggle(ui, &t, b(m, "enabled")) { self.mod_post(json!({"id": id.clone(), "enabled": !b(m, "enabled")})); } });
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                        if ui::button(ui, &t, "Edit", Kind::Outlined, true).clicked() { match self.mod_text(&id) { Ok(tx) => { self.form.insert(format!("mod_edit_{id}"), tx); } Err(e) => self.api.toast(e) } }
+                        if ui::button(ui, &t, "Edit", if self.form.contains_key(&format!("mod_ask_{id}")) { Kind::Tonal } else { Kind::Outlined }, true).clicked() { let k = format!("mod_ask_{id}"); if self.form.contains_key(&k) { self.form.remove(&k); } else { self.form.insert(k, String::new()); } }
                         if ui::button(ui, &t, "Export", Kind::Outlined, true).clicked() { match self.mod_text(&id) { Ok(tx) => self.export_text(&format!("{id}.hearthmod"), &tx, ui), Err(e) => self.api.toast(e) } }
                         if ui::button(ui, &t, "Delete", Kind::Outlined, true).clicked() { self.form.insert(format!("mod_del_{id}"), "1".into()); }
                     });
                     if !self.val(&format!("mod_del_{id}")).is_empty() { ui.add_space(6.0); ui.horizontal_wrapped(|ui| { ui.label(RichText::new(format!("Delete “{}”? Export it first if you want to keep it.", s(m, "name"))).size(12.5).color(t.on_surface));
                         if ui::button(ui, &t, "Delete", Kind::Filled, true).clicked() { self.mod_post(json!({"id": id.clone(), "delete": true})); self.form.remove(&format!("mod_del_{id}")); }
                         if ui::button(ui, &t, "Cancel", Kind::Text, true).clicked() { self.form.remove(&format!("mod_del_{id}")); } }); }
+                    // Edit: just tell the AI what should change
+                    let ak = format!("mod_ask_{id}");
+                    if self.form.contains_key(&ak) { ui.add_space(8.0);
+                        let busy = b(&ai, "busy");
+                        egui::Frame::none().fill(t.high).rounding(Rounding::same(R_M)).inner_margin(Margin::symmetric(14.0, 10.0)).show(ui, |ui| { let txt = self.form.get_mut(&ak).unwrap(); ui.add(egui::TextEdit::multiline(txt).hint_text("What should change? e.g. “make the handle wider” or “it does not work, fix it”").desired_rows(2).desired_width(f32::INFINITY).frame(false)); });
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if ui::button(ui, &t, if busy { "Working…" } else { "Ask the AI" }, Kind::Filled, !busy && !self.val(&ak).trim().is_empty()).clicked() {
+                                let ask = format!("Change the mod “{}” ({}.hearthmod): {}", s(m, "name"), id, self.val(&ak).trim()); self.form.insert(ak.clone(), String::new()); self.api.mod_send(ask); }
+                            if ui::button(ui, &t, "Edit the file by hand", Kind::Text, true).clicked() { match self.mod_text(&id) { Ok(tx) => { self.form.insert(format!("mod_edit_{id}"), tx); } Err(e) => self.api.toast(e) } }
+                            if busy { ui::spinner(ui, &t, 16.0); ui.label(ui::muted(&t, &if s(&ai, "status").is_empty() { "Working…".to_string() } else { s(&ai, "status") }, 12.5)); }
+                        });
+                        if !busy { if let Some(last) = arr(&ai["log"]).last() { if s(last, "role") == "assistant" { ui.add_space(6.0); egui::Frame::none().fill(t.low).rounding(Rounding::same(R_M)).inner_margin(Margin::symmetric(12.0, 8.0)).show(ui, |ui| { ui.set_width(ui.available_width()); ui.label(RichText::new(s(last, "text")).size(12.5).color(t.on_surface)); }); } } }
+                    }
                     let ek = format!("mod_edit_{id}");
                     if self.form.contains_key(&ek) { ui.add_space(8.0);
                         egui::Frame::none().fill(t.lowest).rounding(Rounding::same(R_M)).inner_margin(Margin::same(10.0)).show(ui, |ui| { let txt = self.form.get_mut(&ek).unwrap(); egui::ScrollArea::vertical().min_scrolled_height(260.0).max_height(300.0).auto_shrink([false, false]).show(ui, |ui| { ui.add(egui::TextEdit::multiline(txt).code_editor().desired_rows(12).desired_width(f32::INFINITY).frame(false)); }); });

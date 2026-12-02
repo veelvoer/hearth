@@ -232,7 +232,8 @@ impl Api {
         let sid = me.st.lock().unwrap().data.get("modai").map(|m| s(m, "sid")).unwrap_or_default();
         me.modai(|m| { m["log"].as_array_mut().map(|l| l.push(json!({"role": "user", "text": text.clone()}))); m["busy"] = json!(true); m["status"] = json!("Working…"); });
         std::thread::spawn(move || {
-            let mut body = json!({"text": text, "mode": "acceptEdits"}); if sid.is_empty() { body["kind"] = json!("mod"); }
+            let ctx = "\n\n[Note for the mod maker: the user runs Hearth Native, the Rust desktop app. It has no web page, so CSS and JavaScript do nothing there. For Hearth Native a mod needs a `=== native ===` section with lines like `accent: #rrggbb`, `background: #rrggbb`, `text-scale: 1.1`, `chat-width: 900` or `animations: off`. A mod file must still have a header and at least one section. If what is asked cannot be done with those lines, say so in plain words instead of writing code that cannot run.]";
+            let mut body = json!({"text": format!("{text}{ctx}"), "mode": "acceptEdits"}); if sid.is_empty() { body["kind"] = json!("mod"); }
             let url = format!("{}/sessions/{}/send", me.base, if sid.is_empty() { "new" } else { &sid });
             let mut reply = String::new();
             match Self::agent(60 * 30).post(&url).set("Authorization", &format!("Bearer {}", me.token)).send_json(body) {
