@@ -31,7 +31,7 @@ fn grid(ui: &mut Ui, widths: &[f32], mut f: impl FnMut(&mut Ui, usize)) {
 }
 /// What a beta feature says about the period: (value, small line).
 pub fn fun_line(id: &str, r: &Value) -> Option<(String, String)> {
-    let t = &r["totals"]; if !t.is_object() { return None; } let out = n(t, "out"); let days = arr(&r["days"]); let cost = n(t, "cost");
+    let t = &r["totals"]; if !t.is_object() { return None; } let out = n(t, "out"); let days: &[Value] = r["days"].as_array().map(|a| &a[..]).unwrap_or(&[]); let cost = n(t, "cost");
     let hm = |h: f64| if h < 1.0 { format!("{} min", (h * 60.0).round() as i64) } else { format!("{h:.1} hours") };
     match id {
         "water" => (out > 0.0).then(|| { let ml = out / 1000.0 * 2.0; (format!("≈ {}", if ml < 1000.0 { format!("{} ml", ml.round() as i64) } else { format!("{:.1} L", ml / 1000.0) }), "A rough guess: about 2 ml per 1,000 tokens written".into()) }),
@@ -41,7 +41,7 @@ pub fn fun_line(id: &str, r: &Value) -> Option<(String, String)> {
         "streak" => Some((format!("{} day{}", n(t, "currentStreak") as i64, if n(t, "currentStreak") == 1.0 { "" } else { "s" }), format!("Best streak: {} days", n(t, "longestStreak") as i64))),
         "favorite" => (!s(r, "favorite").is_empty()).then(|| (s(r, "favorite"), "Did most of your work".into())),
         "busiest" => days.iter().max_by(|a, c| n(a, "tokens").partial_cmp(&n(c, "tokens")).unwrap()).filter(|d| n(d, "tokens") > 0.0).map(|d| (s(d, "date"), format!("{} tokens that day", fmt_big(n(d, "tokens"))))),
-        "weekend" => { let (mut we, mut all) = (0.0, 0.0); for d in &days { all += n(d, "tokens"); if let Ok(dt) = chrono::NaiveDate::parse_from_str(&s(d, "date"), "%Y-%m-%d") { use chrono::Datelike; let w = dt.weekday().num_days_from_sunday(); if w == 0 || w == 6 { we += n(d, "tokens"); } } } (all > 0.0).then(|| (format!("{}%", (we / all * 100.0).round() as i64), "Of your work is on a Saturday or Sunday".into())) }
+        "weekend" => { let (mut we, mut all) = (0.0, 0.0); for d in days { all += n(d, "tokens"); if let Ok(dt) = chrono::NaiveDate::parse_from_str(&s(d, "date"), "%Y-%m-%d") { use chrono::Datelike; let w = dt.weekday().num_days_from_sunday(); if w == 0 || w == 6 { we += n(d, "tokens"); } } } (all > 0.0).then(|| (format!("{}%", (we / all * 100.0).round() as i64), "Of your work is on a Saturday or Sunday".into())) }
         "longest" => { let m = (n(t, "longestSessionMs") / 60000.0).round() as i64; (m > 0).then(|| (if m >= 60 { format!("{}h {}m", m / 60, m % 60) } else { format!("{m}m") }, "Your longest session in one go".into())) }
         "co2" => (out > 0.0).then(|| { let g = out / 1000.0 * 0.3 * 0.4; (format!("≈ {}", if g < 1000.0 { format!("{} g", g.round() as i64) } else { format!("{:.1} kg", g / 1000.0) }), format!("Like driving {} meters in a car", (g / 0.12).round() as i64)) }),
         "timesaved" => (out > 0.0).then(|| (format!("≈ {}", hm(out * 0.75 / 40.0 / 60.0)), "Of typing, at 40 words a minute".into())),
@@ -64,7 +64,9 @@ impl App {
         let (stats, stats2, recap, report, usage, plan_d, hist) = (self.d("stats"), self.d("stats2"), self.d("recap"), self.d("report"), self.d("usage"), self.d("weekplan"), self.d("history"));
         let (online, sessions, plan_name) = { let st = self.st.lock().unwrap(); (st.online, st.sessions.clone(), st.plan_name.clone()) };
         let hr = self.hr(); let label = self.range_label();
+        ui::lap("before");
         page(ui, "home", |ui| {
+            ui::lap("page");
             // last week at a glance, on Monday and Tuesday
             let wd = chrono::Local::now().format("%u").to_string().parse::<u32>().unwrap_or(0);
             let wk = chrono::Local::now().format("%G-%V").to_string();
@@ -77,6 +79,7 @@ impl App {
                         |ui| { if ui::button(ui, &t, "Close", Kind::Outlined, true).clicked() { self.set_setting("recapClosed", json!(wk.clone())); } });
                 }); ui.add_space(14.0);
             }
+            ui::lap("recap");
             // greeting
             let sess_n = sessions.len(); let _ = sess_n;
             ui::row2(ui, 100.0, |ui| {
@@ -92,18 +95,25 @@ impl App {
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| { ui.label(ui::muted(&t, "Show", 12.5)); for (v, l) in RANGES { if ui::chip(ui, &t, l, hr == v).clicked() { self.set_setting("homeRange", json!(v)); self.api.range.store(v, Ordering::Relaxed); let a = self.api.clone(); std::thread::spawn(move || a.load_home()); } } });
             ui.add_space(14.0);
+            ui::lap("greeting+chips");
             // the two limits
             let (sess, week) = (limit_of(&usage["session"]), limit_of(&usage["week"]));
             grid(ui, &[1.0, 1.0], |ui, i| { if i == 0 { self.limit_panel(ui, "Session", &sess, 5.0 * 3600e3, &Value::Null); } else { self.limit_panel(ui, "Week", &week, 7.0 * 86400e3, &usage); } });
+            ui::lap("limits");
             // the week, day by day
             self.week_plan(ui, &plan_d); ui.add_space(14.0);
+            ui::lap("weekplan");
             // usage and cost
             self.usage_cost(ui, &report, &label); ui.add_space(14.0);
             if !stats.is_object() || stats["_error"].is_string() { ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width()); ui.label(ui::muted(&t, if stats["_error"].is_string() { "The server could not be reached." } else { "Reading your Claude Code activity…" }, 13.0)); }); return; }
+            ui::lap("usage cost");
             // numbers
-            let days = arr(&stats["days"]);
+            ui::lap("c0");
+            let days: &[Value] = stats["days"].as_array().map(|a| &a[..]).unwrap_or(&[]);
+            ui::lap("c1-days");
             let inr: Vec<&Value> = if hr == 0 { days.iter().collect() } else { days.iter().rev().take(hr as usize).rev().collect() };
-            let prev: Vec<Value> = { let d2 = arr(&stats2["days"]); if hr > 0 && d2.len() > days.len().min(hr as usize) { d2[..d2.len().saturating_sub(hr as usize)].to_vec() } else { vec![] } };
+            let prev: &[Value] = { let d2: &[Value] = stats2["days"].as_array().map(|a| &a[..]).unwrap_or(&[]); if hr > 0 && d2.len() > days.len().min(hr as usize) { &d2[..d2.len().saturating_sub(hr as usize)] } else { &[] } };
+            ui::lap("c2-prev");
             let work = |d: &Value| n(d, "in") + n(d, "out") + n(d, "cw");
             let sum = |l: &[&Value], f: &dyn Fn(&Value) -> f64| l.iter().map(|d| f(d)).sum::<f64>();
             let (tt, cr) = (sum(&inr, &work), sum(&inr, &|d| n(d, "cr"))); let fresh = sum(&inr, &|d| n(d, "in") + n(d, "cw"));
@@ -111,16 +121,20 @@ impl App {
             let pv: Vec<&Value> = prev.iter().collect();
             let (pt, pm, ps) = (sum(&pv, &work), sum(&pv, &|d| n(d, "msgs")), sum(&pv, &|d| n(d, "sessions")));
             let per = if hr == 1 { "today".to_string() } else { format!("· {label}") }; let vs = if hr == 1 { "vs yesterday".to_string() } else { format!("vs the {label} before") };
+            ui::lap("kpi-calc");
             let live = sessions.iter().filter(|x| x.live).count();
             let dl = |a: f64, p: f64| if p > 0.0 { Some((a - p) / p * 100.0) } else { None };
-            let tiles = [(format!("Tokens {per}"), fmt_n(tt), format!("{} written · {} cached reads", fmt_n(sum(&inr, &|d| n(d, "out"))), fmt_n(cr)), dl(tt, pt)),
-                (format!("Messages {per}"), format!("{}", msgs as i64), if pv.is_empty() { String::new() } else { format!("{} {vs}", pm as i64) }, dl(msgs, pm)),
-                (format!("Sessions {per}"), format!("{}", sess_c as i64), format!("{live} open right now"), dl(sess_c, ps)),
-                ("Cache hit rate".to_string(), if cr + fresh > 0.0 { format!("{}%", (cr / (cr + fresh) * 100.0).round() as i64) } else { "–".into() }, "Higher is cheaper".to_string(), None)];
+            let tiles = [(format!("Tokens {per}"), (tt, 0u8), format!("{} written · {} cached reads", fmt_n(sum(&inr, &|d| n(d, "out"))), fmt_n(cr)), dl(tt, pt)),
+                (format!("Messages {per}"), (msgs, 1u8), if pv.is_empty() { String::new() } else { format!("{} {vs}", pm as i64) }, dl(msgs, pm)),
+                (format!("Sessions {per}"), (sess_c, 1u8), format!("{live} open right now"), dl(sess_c, ps)),
+                ("Cache hit rate".to_string(), (if cr + fresh > 0.0 { (cr / (cr + fresh) * 100.0).round() } else { -1.0 }, 2u8), "Higher is cheaper".to_string(), None)];
+            ui::lap("kpi-tiles-built");
             let w = ui.available_width(); let cols = if w >= 720.0 { 4 } else { 2 };
             for chunk in tiles.chunks(cols) { ui.columns(cols, |c| for (i, (lab, v, sub, d)) in chunk.iter().enumerate() { ui::card(&mut c[i], &t, t.low, R_M, 16.0, |ui| { ui.set_width(ui.available_width());
-                ui.label(ui::muted(&t, lab, 12.5)); ui.label(RichText::new(v).font(ui::medium(32.0)).color(t.on_surface));
+                let shown = ui::count(ui, Id::new(("kpi", lab.as_str())), v.0, t.motion); let txt = match v.1 { 0 => fmt_n(shown), 1 => format!("{}", shown.round() as i64), _ => if v.0 < 0.0 { "–".into() } else { format!("{}%", shown.round() as i64) } };
+                ui.label(ui::muted(&t, lab, 12.5)); ui.label(RichText::new(txt).font(ui::medium(32.0)).color(t.on_surface));
                 ui.horizontal_wrapped(|ui| { ui.label(ui::muted(&t, sub, 12.0)); if let Some(d) = d { ui.label(RichText::new(format!("{} {}% {}", if *d > 0.0 { "+" } else { "-" }, d.abs().round() as i64, if hr == 1 { "vs yesterday" } else { "vs before" })).size(12.0).color(if *d > 0.0 { t.ok } else { t.error })); } }); }); }); ui.add_space(12.0); }
+            ui::lap("kpis");
             // fun facts (beta)
             if self.flag("betaUnlocked", false) {
                 let on = self.setting("betaOn"); let on = on.as_object().cloned().unwrap_or_default();
@@ -132,9 +146,11 @@ impl App {
                         ui.label(RichText::new(v).font(ui::medium(20.0)).color(t.on_surface)); ui.label(ui::label_m(&t, title, 13.0)); ui.label(ui::muted(&t, sub, 11.5)); }); }); ui.add_space(8.0); } }); ui.add_space(14.0); }
                 if self.flag("pep", false) { ui.label(ui::muted(&t, pep_line(), 14.0)); ui.add_space(12.0); }
             }
+            ui::lap("fun");
             // charts
             let shown: Vec<Value> = if hr == 0 { days.iter().rev().take(90).rev().cloned().collect() } else if hr == 1 { let d2 = arr(&stats2["days"]); if d2.is_empty() { inr.iter().map(|d| (*d).clone()).collect() } else { d2 } } else { inr.iter().map(|d| (*d).clone()).collect() };
             grid(ui, &[3.0, 2.0], |ui, i| { if i == 0 { self.tokens_chart(ui, &shown, &stats, &label, hr); } else { self.spark_chart(ui, &hist); } });
+            ui::lap("charts");
             grid(ui, &[3.0, 2.0], |ui, i| { if i == 0 { ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width()); ui.label(ui::label_m(&t, &format!("When you work with Claude · {label}"), 13.5).color(t.on_variant)); ui.add_space(10.0); self.heatmap(ui, &stats["heat"]); }); }
                 else { self.bar_card(ui, &format!("Top projects · {label}"), arr(&stats["projects"]).iter().take(6).map(|p| (s(p, "cwd").trim_end_matches('/').rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/"), n(p, "tokens"), None)).collect(), false); } });
             grid(ui, &[1.0, 1.0], |ui, i| { if i == 0 {
@@ -143,6 +159,7 @@ impl App {
             } else {
                 let mut tl: Vec<(String, f64, Option<Color32>)> = stats["tools"].as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_f64().unwrap_or(0.0), None)).collect()).unwrap_or_default();
                 tl.sort_by(|a, c| c.1.partial_cmp(&a.1).unwrap()); tl.truncate(7); self.bar_card(ui, &format!("Most used tools · {label}"), tl, true); } });
+            ui::lap("heat+projects+models");
             // open sessions
             ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
                 ui.label(ui::label_m(&t, "Open Claude Code sessions", 13.5).color(t.on_variant)); ui.add_space(6.0);
@@ -153,6 +170,13 @@ impl App {
                         |ui| { if ui::button(ui, &t, "Open", Kind::Outlined, true).clicked() { self.tab = crate::app::Tab::Chats; self.open(&x.id); } }); }); ui.add_space(6.0); }
             });
         });
+    }
+
+    /// Sets a day's share. The bar keeps showing what you dragged until the answer of the server has arrived, so nothing jumps back.
+    fn wp_post(&mut self, day: f64, pct: Value) {
+        let tz = -chrono::Local::now().offset().local_minus_utc() / 60; let a = self.api.clone();
+        self.wp_hold = Some(std::time::Instant::now()); self.wp_ptr = std::sync::Arc::as_ptr(&self.d("weekplan")) as usize;
+        std::thread::spawn(move || match a.hcall("POST", "/weekplan", Some(json!({"day": day, "pct": pct, "tz": tz}))) { Ok(r) => a.put("weekplan", r), Err(e) => { a.toast(e); a.hfetch("weekplan", &format!("/weekplan?tz={tz}"), false); } });
     }
 
     fn limit_panel(&mut self, ui: &mut Ui, name: &str, l: &Option<api::Limit>, win: f64, usage: &Value) {
@@ -196,6 +220,7 @@ impl App {
             if let Some(e) = p["_error"].as_str() { ui.label(RichText::new(e).size(13.0).color(t.error)); return; }
             if p["unavailable"].is_string() { ui.label(ui::muted(&t, &s(p, "unavailable"), 13.0)); return; }
             let days = arr(&p["days"]); if days.is_empty() { ui.label(ui::muted(&t, "No weekly reading yet.", 13.0)); return; }
+            if let Some(t0) = self.wp_hold { if std::sync::Arc::as_ptr(&self.d("weekplan")) as usize != self.wp_ptr || t0.elapsed().as_secs() > 6 { self.wp_hold = None; self.wp_drag = None; } else { ui.ctx().request_repaint_after(std::time::Duration::from_millis(60)); } }
             let mut planned: Vec<f64> = days.iter().map(|d| n(d, "planned").max(0.0)).collect();
             if let Some((k, v)) = self.wp_drag { // the days after the dragged handle share what is left, evenly
                 let before: f64 = planned[..k].iter().sum(); planned[k] = v;
@@ -227,8 +252,7 @@ impl App {
                 if resp.drag_stopped() { drag_end = self.wp_drag; }
                 ui.painter().rect_filled(kr, Rounding::same(12.0), t.lowest); for dx in [-2.5f32, 2.5] { ui.painter().line_segment([pos2(kr.center().x + dx, kr.center().y - 7.0), pos2(kr.center().x + dx, kr.center().y + 7.0)], egui::Stroke::new(1.6, t.on_surface.gamma_multiply(if resp.hovered() || resp.dragged() { 1.0 } else { 0.7 }))); }
                 if resp.dragged() { if let Some((_, v)) = self.wp_drag { ui.painter().text(pos2(bounds[k], bar.top() - 10.0), egui::Align2::CENTER_BOTTOM, format!("{} {}%", WD_FULL[n(d, "wd") as usize % 7], v), ui::medium(12.5), t.on_surface); } } }
-            if let Some((k, v)) = drag_end { self.wp_drag = None; let d = &days[k]; let tz = -chrono::Local::now().offset().local_minus_utc() / 60;
-                self.api.act("/weekplan", json!({"day": n(d, "wd"), "pct": v, "tz": tz}), "weekplan", &format!("/weekplan?tz={tz}"), false); }
+            if let Some((k, v)) = drag_end { self.wp_post(n(&days[k], "wd"), json!(v)); }
             // the names under their own piece of the bar; names that would touch step down a line
             let mut last = [-1e9f32; 3]; let mut rows = 1usize; let mut label_rects = vec![];
             for (k, d) in days.iter().enumerate() { let c = centers[k]; let mut r = 0; while r < 2 && c - last[r] < 46.0 { r += 1; } last[r] = c; rows = rows.max(r + 1);
@@ -253,9 +277,8 @@ impl App {
                     if !self.form.contains_key("wp_val") { self.form.insert("wp_val".into(), format!("{}", if b(d, "fixed") { n(d, "target") } else { n(d, "planned").round() })); }
                     let mut v = self.val("wp_val"); ui.add(egui::TextEdit::singleline(&mut v).desired_width(70.0)); self.form.insert("wp_val".into(), v);
                     ui.label(ui::muted(&t, "%", 13.0));
-                    let tz = -chrono::Local::now().offset().local_minus_utc() / 60; let path = format!("/weekplan?tz={tz}");
-                    if ui::button(ui, &t, "Pin", Kind::Filled, true).clicked() { if let Ok(x) = self.val("wp_val").trim().parse::<f64>() { if (0.0..=100.0).contains(&x) { self.api.act("/weekplan", json!({"day": wd, "pct": x, "tz": tz}), "weekplan", &path, false); self.wp_sel = None; self.form.remove("wp_val"); } } }
-                    if b(d, "fixed") && ui::button(ui, &t, "Share evenly", Kind::Outlined, true).clicked() { self.api.act("/weekplan", json!({"day": wd, "pct": Value::Null, "tz": tz}), "weekplan", &path, false); self.wp_sel = None; self.form.remove("wp_val"); }
+                                        if ui::button(ui, &t, "Pin", Kind::Filled, true).clicked() { if let Ok(x) = self.val("wp_val").trim().parse::<f64>() { if (0.0..=100.0).contains(&x) { self.wp_post(wd as f64, json!(x)); self.wp_sel = None; self.form.remove("wp_val"); } } }
+                    if b(d, "fixed") && ui::button(ui, &t, "Share evenly", Kind::Outlined, true).clicked() { self.wp_post(wd as f64, Value::Null); self.wp_sel = None; self.form.remove("wp_val"); }
                     if ui::button(ui, &t, "Close", Kind::Outlined, true).clicked() { self.wp_sel = None; self.form.remove("wp_val"); }
                 }); } } }
         });
@@ -280,14 +303,14 @@ impl App {
                 ("Longest session", dur_ms(n(tt, "longestSessionMs")), since)];
             let cols = if ui.available_width() >= 720.0 { 4 } else { 2 };
             for chunk in tiles.chunks(cols) { ui.columns(cols, |c| for (i, (lab, v, sub)) in chunk.iter().enumerate() { ui::card(&mut c[i], &t, t.low, R_M, 12.0, |ui| { ui.set_width(ui.available_width()); ui.label(ui::muted(&t, lab, 12.0)); ui.label(RichText::new(v).font(ui::medium(21.0)).color(t.on_surface)); ui.label(ui::muted(&t, sub, 11.5)); }); }); ui.add_space(8.0); }
-            let mut bars = arr(&r["days"]); let weekly = bars.len() > 100;
-            if weekly { bars = bars.chunks(7).map(|c| json!({"date": s(&c[0], "date"), "cost": c.iter().map(|x| n(x, "cost")).sum::<f64>(), "tokens": c.iter().map(|x| n(x, "tokens")).sum::<f64>()})).collect(); }
+            let rd: &[Value] = r["days"].as_array().map(|a| &a[..]).unwrap_or(&[]); let weekly = rd.len() > 100;
+            let bars: Vec<(String, f64, f64)> = if weekly { rd.chunks(7).map(|c| (s(&c[0], "date"), c.iter().map(|x| n(x, "cost")).sum::<f64>(), c.iter().map(|x| n(x, "tokens")).sum::<f64>())).collect() } else { rd.iter().map(|d| (s(d, "date"), n(d, "cost"), n(d, "tokens"))).collect() };
             ui.label(ui::muted(&t, &format!("Cost per {}", if weekly { "week" } else { "day" }), 12.5)); ui.add_space(4.0);
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 90.0), Sense::hover());
-            let mx = bars.iter().map(|d| n(d, "cost")).fold(0.0001, f64::max); let bw = rect.width() / bars.len().max(1) as f32;
-            for (i, d) in bars.iter().enumerate() { let h = if n(d, "cost") > 0.0 { ((n(d, "cost") / mx) as f32 * rect.height()).max(3.0) } else { 0.0 };
-                ui.painter().rect_filled(egui::Rect::from_min_max(pos2(rect.left() + i as f32 * bw + 1.0, rect.bottom() - h), pos2(rect.left() + (i as f32 + 1.0) * bw - 1.0, rect.bottom())), Rounding::same(2.0), t.primary); }
-            if let Some(pp) = resp.hover_pos() { let i = ((pp.x - rect.left()) / bw) as usize; if let Some(d) = bars.get(i) { resp.on_hover_text(format!("{}: {} · {} tokens", s(d, "date"), money(n(d, "cost")), fm(n(d, "tokens")))); } }
+            let mx = bars.iter().map(|d| d.1).fold(0.0001, f64::max); let bw = rect.width() / bars.len().max(1) as f32;
+            for (i, d) in bars.iter().enumerate() { let h = if d.1 > 0.0 { ((d.1 / mx) as f32 * rect.height()).max(3.0) } else { 0.0 };
+                if h > 0.0 { ui.painter().rect_filled(egui::Rect::from_min_max(pos2(rect.left() + i as f32 * bw + bw.min(2.0) / 2.0, rect.bottom() - h), pos2(rect.left() + (i as f32 + 1.0) * bw - bw.min(2.0) / 2.0, rect.bottom())), Rounding::same(2.0), t.primary); } }
+            if let Some(pp) = resp.hover_pos() { let i = ((pp.x - rect.left()) / bw) as usize; if let Some(d) = bars.get(i) { resp.on_hover_text(format!("{}: {} · {} tokens", d.0, money(d.1), fm(d.2))); } }
             ui.add_space(10.0);
             let total = n(tt, "cost");
             let rows: [(&str, Vec<(String, f64, String, f64)>); 2] = [

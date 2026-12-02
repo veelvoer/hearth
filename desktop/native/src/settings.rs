@@ -42,7 +42,7 @@ const NAV: [(&str, &str, &str, &str, &str); 10] = [
     ("updates", "sync", "Updates", "Connection", "update version github release"),
     ("mods", "sparkle", "Mods", "App", "mods add-on look change theme code share export import mod maker ai"),
     ("notifications", "bell", "Notifications", "App", "alerts call me notify needs your ok question done test"),
-    ("look", "paint", "Appearance", "App", "mode theme dark light accent color animations simple view startup login"),
+    ("look", "paint", "Appearance", "App", "mode theme dark light accent color animations startup login"),
     ("routines", "clock", "Routines", "Server", "routine schedule remember notes memory what it did"),
     ("server", "server", "Server", "Server", "memory usage runs out health check safety backup budget spending plan improve never allow"),
     ("tools", "tool", "Keys and permissions", "Server", "api key keys permissions root full auto tool command"),
@@ -51,13 +51,13 @@ const NAV: [(&str, &str, &str, &str, &str); 10] = [
 ];
 
 impl App {
-    pub fn d(&self, k: &str) -> Value { self.st.lock().unwrap().data.get(k).cloned().unwrap_or(Value::Null) }
+    pub fn d(&self, k: &str) -> std::sync::Arc<Value> { self.st.lock().unwrap().data.get(k).cloned().unwrap_or_else(|| std::sync::Arc::new(Value::Null)) }
     pub fn flag(&self, k: &str, def: bool) -> bool { self.setting(k).as_bool().unwrap_or(def) }
     pub fn val(&self, k: &str) -> String { self.form.get(k).cloned().unwrap_or_default() }
     /// A text field in the surface tones; what you type is kept under `key`.
     pub fn input(&mut self, ui: &mut Ui, key: &str, hint: &str, pass: bool) {
-        let t = self.t; let sref = self.form.entry(key.to_string()).or_default();
-        egui::Frame::none().fill(t.high).rounding(Rounding::same(R_M)).inner_margin(Margin::symmetric(14.0, 9.0)).show(ui, |ui| { ui.add(egui::TextEdit::singleline(sref).hint_text(hint).password(pass).frame(false).desired_width(f32::INFINITY)); });
+        let t = self.t; let id = Id::new(("in", key)); let stroke = ui::focus_ring(ui, &t, id, ui.memory(|m| m.has_focus(id))); let sref = self.form.entry(key.to_string()).or_default();
+        egui::Frame::none().fill(t.high).rounding(Rounding::same(R_M)).stroke(stroke).inner_margin(Margin::symmetric(14.0, 9.0)).show(ui, |ui| { ui.add(egui::TextEdit::singleline(sref).id(id).hint_text(hint).password(pass).frame(false).desired_width(f32::INFINITY)); });
         ui.add_space(6.0);
     }
     /// Words on the left, a switch on the right. True when it was pressed.
@@ -80,7 +80,11 @@ impl App {
     pub fn gap(&self, ui: &mut Ui) { ui.add_space(14.0); }
 
     /// The servers and computers the app knows (the same list the web-based app keeps).
-    pub fn machines(&self) -> Vec<Value> { std::fs::read_to_string(self.dir.join("state.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).map(|j| arr(&j["machines"])).unwrap_or_default() }
+    pub fn machines(&self) -> Vec<Value> {
+        { let c = self.mach_cache.borrow(); if c.0.elapsed().as_secs() < 3 { return c.1.clone(); } }
+        let v = std::fs::read_to_string(self.dir.join("state.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).map(|j| arr(&j["machines"])).unwrap_or_default();
+        *self.mach_cache.borrow_mut() = (std::time::Instant::now(), v.clone()); v
+    }
     fn remove_machine(&self, id: &str) {
         let p = self.dir.join("state.json");
         if let Some(mut j) = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
@@ -164,7 +168,8 @@ impl App {
                 let near = before.map(|y| (1.0 - (y - r.top()).abs() / 48.0).clamp(0.0, 1.0)).unwrap_or(if on { 1.0 } else { 0.0 });
                 ui.painter().rect_filled(r.shrink(pr), Rounding::same(24.0), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.07), h * (1.0 - near)));
                 let c = ui::lerp(t.on_variant, t.on_secondary_container, near);
-                svg::icon(ui.painter(), p.1, pos2(r.left() + 26.0, r.center().y), 20.0, c);
+                ui::ripple(ui, &resp, r.shrink(pr), c.gamma_multiply(0.16), &t);
+                svg::icon(ui.painter(), p.1, pos2(r.left() + 26.0, r.center().y), 20.0 * (1.0 + 0.08 * h), c);
                 ui.painter().text(pos2(r.left() + 52.0, r.center().y), egui::Align2::LEFT_CENTER, p.2, ui::medium(14.5), ui::lerp(t.on_surface, t.on_secondary_container, near));
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { go = Some(p.0.clone()); }
             }
@@ -318,7 +323,6 @@ impl App {
             });
             ui.add_space(14.0);
             self.trow(ui, "motion", true, "Animations", "Gliding highlights, fades and springs. Turn off for the lightest, fastest app.");
-            self.trow(ui, "simpleView", false, "Simple view in chats", "Hides the tool and command details, so a chat only shows the conversation.");
         });
         self.gap(ui);
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
@@ -329,16 +333,7 @@ impl App {
     }
 
     // ───────── Help, About, Beta ─────────
-    fn p_help(&mut self, ui: &mut Ui) {
-        let t = self.t;
-        ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "support", "Support", "Found a bug, have a question or an idea? Write to us. We answer by email.");
-            ui.label(RichText::new("Found a bug, have a question or an idea? Write to us. We answer by email.").size(13.5).color(t.on_surface)); ui.add_space(8.0);
-            if ui::button(ui, &t, "Contact", Kind::Filled, true).clicked() { open_url("mailto:hearth.support1@gmail.com"); }
-            ui.add_space(8.0);
-            egui::Frame::none().fill(t.secondary_container).rounding(Rounding::same(R_M)).inner_margin(Margin::same(12.0)).show(ui, |ui| { ui.set_width(ui.available_width()); ui.label(RichText::new("If it does not open: write an email yourself to hearth.support1@gmail.com. Say what you did and what you saw.").size(12.5).color(t.on_secondary_container)); });
-        });
-    }
+    fn p_help(&mut self, ui: &mut Ui) { self.support_card(ui); }
     fn p_about(&mut self, ui: &mut Ui) {
         let t = self.t; let ver = env!("CARGO_PKG_VERSION");
         ui::card(ui, &t, t.container, R_L, 24.0, |ui| { ui.set_width(ui.available_width());

@@ -42,8 +42,9 @@ impl App {
             if let Some(i) = ui::popup_menu(ui, &t, Id::new("chatmore"), &r, &it) { if i == 0 { let a = self.api.clone(); std::thread::spawn(move || a.load_sessions()); } else { self.set_setting("hideTalk", json!(!hide)); } }
         });
         ui.add_space(8.0);
-        egui::Frame::none().fill(t.high).rounding(Rounding::same(26.0)).inner_margin(Margin::symmetric(18.0, 12.0)).show(ui, |ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search chats").frame(false).desired_width(f32::INFINITY));
+        let sid = Id::new("chatsearch"); let sstroke = ui::focus_ring(ui, &t, sid, ui.memory(|m| m.has_focus(sid)));
+        egui::Frame::none().fill(t.high).rounding(Rounding::same(26.0)).stroke(sstroke).inner_margin(Margin::symmetric(18.0, 12.0)).show(ui, |ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.search).id(sid).hint_text("Search chats").frame(false).desired_width(f32::INFINITY));
         });
         ui.add_space(8.0);
         let (sessions, loaded, online) = { let st = self.st.lock().unwrap(); (st.sessions.clone(), st.loaded, st.online) };
@@ -76,8 +77,9 @@ impl App {
         let rr = r.shrink2(vec2(p, p));
         ui.painter().rect_filled(rr, Rounding::same(16.0), ui::lerp(ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.06), h), t.secondary_container, a));
         let c = ui::lerp(t.on_surface, t.on_secondary_container, a);
+        ui::ripple(ui, &resp, rr, c.gamma_multiply(0.16), &t);
         let title = if s.title.is_empty() { "New chat".to_string() } else { s.title.clone() };
-        let mut x = rr.left() + 14.0;
+        let mut x = rr.left() + 14.0 + 3.0 * h;
         if s.busy { ui.painter().circle_filled(pos2(x + 3.0, rr.top() + 17.0), 3.5, t.primary); x += 12.0; }
         let w = rr.right() - 12.0 - x;
         ui::fit_text(ui.painter(), pos2(x, rr.top() + 18.0), egui::Align2::LEFT_CENTER, &title, ui::medium(13.5), c, w);
@@ -156,14 +158,16 @@ impl App {
             if loaded && !self.msg_known.contains_key(id) { self.msg_known.insert(id.to_string(), msgs.len()); }
             let known = self.msg_known.get(id).copied().unwrap_or(usize::MAX);
             for (i, m) in msgs.iter().enumerate() {
+                if m.role == "tool" { continue; }   // the simple view is always on: a chat shows the conversation, not the commands
                 let key = format!("{id}:{i}");
                 let age = if i >= known && t.motion { self.msg_seen.entry(key).or_insert_with(std::time::Instant::now).elapsed().as_secs_f32() } else { 9.0 };
                 ui::enter(ui, 0.0, age, 40.0, |ui| { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.message(ui, id, i, m); }); }); });
                 ui.add_space(8.0);
             }
             if let Some(r) = &run { if !r.done { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w);
-                for (k, (n, d, res)) in r.tools.iter().enumerate() { if !is_plan_tool(n) { self.tool_row(ui, &format!("run{k}"), &Msg { name: n.clone(), detail: d.clone(), result: res.clone(), ..Default::default() }); } }
-                if !r.text.is_empty() { md::render(ui, &r.text, &t); } else { ui::spinner(ui, &t, 16.0); }
+                if !r.text.is_empty() { md::render(ui, &r.text, &t); }
+                let status = r.tools.iter().rev().find(|x| !is_plan_tool(&x.0)).map(|x| match x.0.as_str() { "Bash" => "Running a command…", "Read" => "Reading files…", "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => "Writing code…", "Grep" | "Glob" | "WebSearch" | "WebFetch" => "Looking things up…", _ => "Working…" }).unwrap_or(if r.text.is_empty() { "Thinking…" } else { "Writing…" });
+                ui.horizontal(|ui| { ui::spinner(ui, &t, 16.0); ui.label(ui::muted(&t, status, 13.0)); });
             }); }); } }
             if !steps.is_empty() { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.plan_card(ui, &steps); }); }); }
             ui.add_space(8.0);
@@ -178,11 +182,12 @@ impl App {
                     let mw = ui.available_width() * 0.8; let gw = ui.painter().layout(m.text.clone(), egui::FontId::proportional(14.0), t.on_primary_container, mw).size().x; ui.set_width(gw.max(70.0).min(mw) + 2.0);
                     ui.vertical(|ui| { ui.label(RichText::new(&m.text).color(t.on_primary_container).size(14.0));
                         if m.ts > 0.0 { ui.with_layout(Layout::top_down(Align::Max), |ui| ui.label(RichText::new(clock(m.ts)).size(11.0).color(t.on_primary_container.gamma_multiply(0.7)))); } }); }); }); }
-            "tool" => { if !is_plan_tool(&m.name) && !(self.flag("simpleView", false) || self.native_mods()["simple-view"].as_bool() == Some(true)) { self.tool_row(ui, &format!("{id}{i}"), m); } }
+            "tool" => {}
             _ => { md::render(ui, &m.text, &t); if m.ts > 0.0 && !m.text.contains(" output · ") { ui.label(ui::muted(&t, &clock(m.ts), 11.5)); } }
         }
     }
 
+    #[allow(dead_code)]
     fn tool_row(&mut self, ui: &mut Ui, key: &str, m: &Msg) {
         let t = self.t; let open = self.open_tools.contains(key);
         let line = if m.detail.is_empty() { m.name.clone() } else { format!("{}  {}", m.name, m.detail.lines().next().unwrap_or("")) };
@@ -233,8 +238,9 @@ impl App {
             ui.set_width(w);
             let queued = self.queue.get(id).map(|q| q.len()).unwrap_or(0);
             if queued > 0 { ui.label(ui::muted(&t, &format!("{queued} message(s) waiting for Claude"), 12.0)); }
-            egui::Frame::none().fill(t.high).rounding(Rounding::same(R_L)).inner_margin(Margin::same(12.0)).show(ui, |ui| {
-                let te = ui.add(egui::TextEdit::multiline(&mut self.composer).hint_text(if busy { "Claude is working — add a message to the queue" } else { "Message Claude" }).frame(false).desired_rows(2).desired_width(f32::INFINITY));
+            let cid = Id::new("composer_in"); let cstroke = ui::focus_ring(ui, &t, cid, ui.memory(|m| m.has_focus(cid)));
+            egui::Frame::none().fill(t.high).rounding(Rounding::same(R_L)).stroke(cstroke).inner_margin(Margin::same(12.0)).show(ui, |ui| {
+                let te = ui.add(egui::TextEdit::multiline(&mut self.composer).id(cid).hint_text(if busy { "Claude is working — add a message to the queue" } else { "Message Claude" }).frame(false).desired_rows(2).desired_width(f32::INFINITY));
                 let enter = te.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
                 ui.horizontal(|ui| {
                     let modes = [("auto", "Auto"), ("acceptEdits", "Edits"), ("plan", "Plan only"), ("manual", "Ask me"), ("bypassPermissions", "Full auto")];

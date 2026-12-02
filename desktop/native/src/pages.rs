@@ -45,6 +45,7 @@ impl App {
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
                 let (h, _, _) = ui::state(ui, &resp, false, &s.id);
                 ui.painter().rect_filled(r, Rounding::same(R_M), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.06), h));
+                ui::ripple(ui, &resp, r, t.on_surface.gamma_multiply(0.12), &t);
                 let w = r.width() - 100.0;
                 ui::fit_text(ui.painter(), pos2(r.left() + 14.0, r.top() + 18.0), egui::Align2::LEFT_CENTER, if s.title.is_empty() { "New chat" } else { &s.title }, ui::medium(14.0), t.on_surface, w);
                 ui::fit_text(ui.painter(), pos2(r.left() + 14.0, r.top() + 39.0), egui::Align2::LEFT_CENTER, &format!("{} · {} tokens", ui::ago(s.mtime), ui::short(s.tokens)), egui::FontId::proportional(12.0), t.on_variant, w);

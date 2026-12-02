@@ -43,7 +43,7 @@ pub struct Store {
     pub safety: Value,
     pub toast: Option<(String, Instant)>,
     pub improved: Option<String>, pub improving: bool,
-    pub data: HashMap<String, Value>,
+    pub data: HashMap<String, Arc<Value>>,
 }
 pub type Shared = Arc<Mutex<Store>>;
 
@@ -81,14 +81,15 @@ impl Api {
     /// Loads a value for a card into the shared cache (the hub, not this computer, unless `local`).
     pub fn hfetch(&self, key: &str, path: &str, local: bool) {
         let r = if local { self.call("GET", path, None) } else { self.hcall("GET", path, None) };
-        let k = key.to_string(); self.set(move |st| { match r { Ok(v) => { st.data.insert(k, v); } Err(e) => { st.data.insert(k, json!({"_error": e})); } } });
+        let r = r.map(|mut v| { if matches!(key, "stats" | "stats2" | "report") { trim_days(&mut v); } v });
+        let k = key.to_string(); self.set(move |st| { match r { Ok(v) => { st.data.insert(k, Arc::new(v)); } Err(e) => { st.data.insert(k, Arc::new(json!({"_error": e}))); } } });
     }
     /// A change from a card: sends it, tells you if it failed, loads the card again.
     pub fn act(self: &Arc<Self>, path: &str, body: Value, key: &str, get: &str, local: bool) {
         let (me, path, get, key) = (self.clone(), path.to_string(), get.to_string(), key.to_string());
         std::thread::spawn(move || { let r = if local { me.call("POST", &path, Some(body)) } else { me.hcall("POST", &path, Some(body)) }; if let Err(e) = r { me.toast(e); } me.hfetch(&key, &get, local); });
     }
-    pub fn put(&self, k: &str, v: Value) { let k = k.to_string(); self.set(move |st| { st.data.insert(k, v); }); }
+    pub fn put(&self, k: &str, v: Value) { let k = k.to_string(); self.set(move |st| { st.data.insert(k, Arc::new(v)); }); }
     pub fn toast(&self, t: impl Into<String>) { self.st.lock().unwrap().toast = Some((t.into(), Instant::now())); self.ctx.request_repaint(); }
     fn set(&self, f: impl FnOnce(&mut Store)) { f(&mut self.st.lock().unwrap()); self.ctx.request_repaint(); }
 
@@ -143,7 +144,7 @@ impl Api {
         }
     }
     /// Any page's data, kept as it came: the screens read what they need from it.
-    pub fn fetch(&self, key: &str, path: &str) { if let Ok(v) = self.call("GET", path, None) { let k = key.to_string(); self.set(move |st| { st.data.insert(k, v); }); } }
+    pub fn fetch(&self, key: &str, path: &str) { if let Ok(mut v) = self.call("GET", path, None) { if matches!(key, "stats" | "stats2" | "report") { trim_days(&mut v); } let k = key.to_string(); self.set(move |st| { st.data.insert(k, Arc::new(v)); }); } }
     pub fn load_home(&self) {
         let hr = self.range.load(Ordering::Relaxed); let days = if hr == 0 { 3650 } else { hr };
         self.fetch("stats", &format!("/stats?days={days}"));
@@ -173,7 +174,7 @@ impl Api {
         std::thread::spawn(move || {
             let r = ureq::get("https://api.github.com/repos/veelvoer/hearth/releases/latest").set("User-Agent", "hearth-native").timeout(Duration::from_secs(15)).call();
             let v = match r.ok().and_then(|r| r.into_json::<Value>().ok()) { Some(j) => json!({"latest": s(&j, "tag_name").trim_start_matches('v'), "body": s(&j, "body"), "url": s(&j, "html_url"), "at": chrono::Utc::now().timestamp_millis()}), None => json!({"_error": "Could not reach GitHub."}) };
-            me.set(move |st| { st.data.insert("update".into(), v); });
+            me.set(move |st| { st.data.insert("update".into(), Arc::new(v)); });
         });
     }
     /// Downloads the new app, puts it in place of this one and starts it.
@@ -225,7 +226,7 @@ impl Api {
             { let _ = &ver; me.toast("Open the release page to update."); }
         });
     }
-    fn modai(&self, f: impl FnOnce(&mut Value)) { self.set(|st| { let e = st.data.entry("modai".into()).or_insert_with(|| json!({"sid": "", "log": [], "busy": false, "status": ""})); f(e); }); }
+    fn modai(&self, f: impl FnOnce(&mut Value)) { self.set(|st| { let e = st.data.entry("modai".into()).or_insert_with(|| Arc::new(json!({"sid": "", "log": [], "busy": false, "status": ""}))); f(Arc::make_mut(e)); }); }
     pub fn mod_reset(&self) { self.modai(|m| { *m = json!({"sid": "", "log": [], "busy": false, "status": ""}); }); }
     /// The mod maker: a chat that writes mod files for you (its chats stay out of the chat list).
     pub fn mod_send(self: &Arc<Self>, text: String) {
@@ -261,6 +262,24 @@ impl Api {
         if let Some(list) = v.get_mut("mods").and_then(|l| l.as_array_mut()) { for m in list { let id = s(m, "id");
             if let Ok(t) = self.call("GET", &format!("/mods/{id}"), None) { let nat = parse_native(&s(&t, "text")); m["hasNative"] = json!(!nat.is_null()); m["native"] = nat; } } }
         self.put("mods", v);
+    }
+    /// The support desk (sign in with an emailed code, requests, answers).
+    pub fn support_call(&self, method: &str, path: &str, body: Option<Value>, token: &str) -> Result<Value, String> {
+        let url = format!("{}{}", std::env::var("HEARTH_SUPPORT_URL").unwrap_or_else(|_| "https://vpswb.store/support".into()), path);
+        let mut req = Self::agent(20).request(method, &url).set("Content-Type", "application/json");
+        if !token.is_empty() { req = req.set("Authorization", &format!("Bearer {token}")); }
+        let res = match body { Some(b) => req.send_json(b), None => req.call() };
+        match res {
+            Ok(r) => r.into_json::<Value>().map_err(|e| e.to_string()),
+            Err(ureq::Error::Status(401, _)) if !token.is_empty() => Err("Please sign in again.".into()),
+            Err(ureq::Error::Status(c, r)) => Err(r.into_json::<Value>().ok().map(|j| s(&j, "error")).filter(|e| !e.is_empty()).unwrap_or(format!("Support said {c}"))),
+            Err(_) => Err("Could not reach support. Check your internet connection and try again.".into()),
+        }
+    }
+    /// Asks the desk in the background; the answer lands in the cache under `key` (or {"_error": …}).
+    pub fn support(self: &Arc<Self>, method: &str, path: &str, body: Option<Value>, token: &str, key: &str) {
+        let (me, m, p, t, k) = (self.clone(), method.to_string(), path.to_string(), token.to_string(), key.to_string());
+        std::thread::spawn(move || { let r = me.support_call(&m, &p, body, &t); me.put(&k, match r { Ok(v) => v, Err(e) => json!({"_error": e}) }); });
     }
     pub fn stop(self: &Arc<Self>, id: String) { let me = self.clone(); std::thread::spawn(move || { let _ = me.call("POST", "/stop", Some(json!({"session": id}))); me.load_sessions(); }); }
     pub fn pin(self: &Arc<Self>, id: String, on: bool) { let me = self.clone(); std::thread::spawn(move || { let _ = me.call("POST", "/chat-tags", Some(json!({"id": id, "pin": on}))); me.load_sessions(); }); }
@@ -346,9 +365,17 @@ pub fn parse_native(text: &str) -> Value {
             "accent" | "background" if v.len() == 7 && v.starts_with('#') && v[1..].chars().all(|c| c.is_ascii_hexdigit()) => { out.insert(k.into(), json!(v)); }
             "text-scale" => if let Ok(x) = v.parse::<f64>() { out.insert(k.into(), json!(x.clamp(0.8, 1.4))); },
             "chat-width" => if let Ok(x) = v.parse::<f64>() { out.insert(k.into(), json!(x.clamp(500.0, 1600.0))); },
-            "animations" | "simple-view" => if v == "on" || v == "off" { out.insert(k.into(), json!(v == "on")); },
+            "animations" => if v == "on" || v == "off" { out.insert(k.into(), json!(v == "on")); },
             _ => {}
         }
     }
     if out.is_empty() { Value::Null } else { Value::Object(out) }
+}
+
+/// "All time" asks for ten years of days, most of them empty: the days before the first one with any activity are dropped, so every frame has less to go through.
+fn trim_days(v: &mut Value) {
+    let Some(days) = v.get_mut("days").and_then(|d| d.as_array_mut()) else { return };
+    if days.len() < 120 { return; }
+    let used = |d: &Value| ["in", "out", "cw", "cr", "msgs", "tokens", "cost"].iter().any(|k| n(d, k) > 0.0);
+    if let Some(first) = days.iter().position(used) { let keep_from = first.saturating_sub(1); days.drain(..keep_from); }
 }

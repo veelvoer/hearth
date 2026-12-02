@@ -20,7 +20,7 @@ pub struct App {
     pub queue: HashMap<String, Vec<String>>, pub open_tools: HashSet<String>,
     pub hist_filter: usize, pub hist_search: String, pub set_page: String, pub set_search: String,
     pub pair_addr: String, pub pair_code: String, pub pairing: bool,
-    pub chat_filter: String, pub prefs_for: HashSet<String>, pub mods_sig: String, pub last_mods: std::time::Instant, pub wp_drag: Option<(usize, f64)>, pub wp_sel: Option<i64>, pub slide_t0: std::time::Instant, pub form: HashMap<String, String>, pub prev_tab: usize, pub slide: f32, pub msg_known: HashMap<String, usize>, pub msg_seen: HashMap<String, std::time::Instant>, pub page_t0: std::time::Instant, pub last_fetch: std::time::Instant, pub last_pct: HashMap<String, f64>, pub seen_asks: HashSet<String>, pub notified: HashMap<String, std::time::Instant>, pub busy_before: HashSet<String>, pub first_poll_done: bool,
+    pub nat_cache: std::cell::RefCell<(std::time::Instant, Value)>, pub mach_cache: std::cell::RefCell<(std::time::Instant, Vec<Value>)>, pub chat_filter: String, pub prefs_for: HashSet<String>, pub mods_sig: String, pub last_mods: std::time::Instant, pub app_t0: std::time::Instant, pub wp_hold: Option<std::time::Instant>, pub wp_ptr: usize, pub wp_drag: Option<(usize, f64)>, pub wp_sel: Option<i64>, pub slide_t0: std::time::Instant, pub form: HashMap<String, String>, pub prev_tab: usize, pub slide: f32, pub msg_known: HashMap<String, usize>, pub msg_seen: HashMap<String, std::time::Instant>, pub page_t0: std::time::Instant, pub last_fetch: std::time::Instant, pub last_pct: HashMap<String, f64>, pub seen_asks: HashSet<String>, pub notified: HashMap<String, std::time::Instant>, pub busy_before: HashSet<String>, pub first_poll_done: bool,
 }
 
 impl App {
@@ -41,13 +41,14 @@ impl App {
         { let a = api.clone(); std::thread::spawn(move || { loop { a.check_update(); std::thread::sleep(std::time::Duration::from_secs(1800)); } }); }
         App { api, st, dir, tab: Tab::Chats, t, sys, sys_ver: ver, seen_ver: 1, sys_dark, sel: None, newc: false, new_cwd: String::new(), new_talk: false, panel: false, search: String::new(), composer: String::new(),
             mode: "auto".into(), model: String::new(), effort: String::new(), project: String::new(), queue: HashMap::new(), open_tools: HashSet::new(), hist_filter: 0, hist_search: String::new(), set_page: "devices".into(), set_search: String::new(),
-            pair_addr: String::new(), pair_code: String::new(), pairing: false, chat_filter: String::new(), prefs_for: HashSet::new(), mods_sig: String::new(), last_mods: std::time::Instant::now() - std::time::Duration::from_secs(60), wp_drag: None, wp_sel: None, slide_t0: std::time::Instant::now(), form: HashMap::new(), prev_tab: 0, slide: 1.0, msg_known: HashMap::new(), msg_seen: HashMap::new(), page_t0: std::time::Instant::now(), last_fetch: std::time::Instant::now() - std::time::Duration::from_secs(60), last_pct: HashMap::new(), seen_asks: HashSet::new(), notified: HashMap::new(), busy_before: HashSet::new(), first_poll_done: false }
+            pair_addr: String::new(), pair_code: String::new(), pairing: false, nat_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), Value::Null)), mach_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), vec![])), chat_filter: String::new(), prefs_for: HashSet::new(), mods_sig: String::new(), last_mods: std::time::Instant::now() - std::time::Duration::from_secs(60), app_t0: std::time::Instant::now(), wp_hold: None, wp_ptr: 0, wp_drag: None, wp_sel: None, slide_t0: std::time::Instant::now(), form: HashMap::new(), prev_tab: 0, slide: 1.0, msg_known: HashMap::new(), msg_seen: HashMap::new(), page_t0: std::time::Instant::now(), last_fetch: std::time::Instant::now() - std::time::Duration::from_secs(60), last_pct: HashMap::new(), seen_asks: HashSet::new(), notified: HashMap::new(), busy_before: HashSet::new(), first_poll_done: false }
     }
     /// What the enabled mods ask of the native app (the === native === sections, later mods win).
     pub fn native_mods(&self) -> Value {
+        { let c = self.nat_cache.borrow(); if c.0.elapsed().as_millis() < 700 && !c.1.is_null() { return c.1.clone(); } }
         let mut out = serde_json::Map::new();
         for m in api::arr(&self.d("mods")["mods"]) { if api::b(&m, "enabled") { if let Some(o) = m["native"].as_object() { for (k, v) in o { out.insert(k.clone(), v.clone()); } } } }
-        Value::Object(out)
+        let v = Value::Object(out); *self.nat_cache.borrow_mut() = (std::time::Instant::now(), v.clone()); v
     }
     pub fn make_tokens(&self, sd: bool) -> Tok {
         let nat = self.native_mods(); let mut sys = self.sys.lock().unwrap().clone();
@@ -94,6 +95,7 @@ impl App {
 impl eframe::App for App {
     fn clear_color(&self, _v: &egui::Visuals) -> [f32; 4] { self.t.surface.to_normalized_gamma_f32() }
     fn update(&mut self, ctx: &egui::Context, _f: &mut eframe::Frame) {
+        let t_start = std::time::Instant::now();
         self.api.focus.store(ctx.input(|i| i.focused), Ordering::Relaxed);
         // a new place: the page travels in on a spring and its cards arrive one after another
         let ti = match self.tab { Tab::Chats => 0, Tab::Home => 1, Tab::History => 2, Tab::Settings => 3 };
@@ -138,6 +140,7 @@ impl eframe::App for App {
         self.dock(ctx);
         self.update_popup(ctx);
         self.toast(ctx);
+        if std::env::var("HEARTH_PROF").is_ok() { let ms = t_start.elapsed().as_secs_f32() * 1000.0; if ms > 5.0 { eprintln!("frame {:.1} ms", ms); } }
     }
 }
 
@@ -152,7 +155,7 @@ impl App {
         let target = if side { sr.left() + (12.0 + lw) / 2.0 } else { sr.center().x };
         let (dx, _) = ui::spring(ctx, Id::new("dock_x"), target, 0.8, 300.0, t.motion);
         let pa = if t.motion { ctx.animate_bool_with_time_and_easing(Id::new("dock_pill"), !side, 0.25, egui::emath::easing::cubic_out) } else if side { 0.0 } else { 1.0 };
-        egui::Area::new(Id::new("dock")).order(egui::Order::Foreground).pivot(Align2::CENTER_BOTTOM).fixed_pos(pos2(dx, sr.bottom() - 18.0)).show(ctx, |ui| {
+        egui::Area::new(Id::new("dock")).order(egui::Order::Foreground).pivot(Align2::CENTER_BOTTOM).fixed_pos(pos2(dx, sr.bottom() - 18.0 + if t.motion { (1.0 - ui::spring_p(self.app_t0.elapsed().as_secs_f32() - 0.1)) * 90.0 } else { 0.0 })).show(ctx, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0 * pa, 0.0);
             ui.horizontal_centered(|ui| {
                 // the status of the server
@@ -180,17 +183,24 @@ impl App {
                     let near = (1.0 - (mx - r.center().x).abs() / 60.0).clamp(0.0, 1.0);
                     let c = Rect::from_center_size(r.center(), vec2(52.0 - p * 2.0, 52.0 - p * 2.0));
                     ui.painter().circle_filled(c.center(), c.width() / 2.0, ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.08), h * (1.0 - near)));
-                    svg::icon(ui.painter(), icon, r.center() - vec2(0.0, near * 0.0), 26.0 - p * 2.0, ui::lerp(t.on_variant, t.on_secondary_container, near));
+                    let click_t = ctx.data(|d| d.get_temp::<f64>(Id::new(("tabclick", i)))).unwrap_or(-9.0); let el = (ctx.input(|i| i.time) - click_t) as f32;
+                    let bounce = if t.motion && el < 0.9 { ctx.request_repaint(); 0.7 + 0.3 * ui::spring_p(el) } else { 1.0 };
+                    svg::icon(ui.painter(), icon, r.center() - vec2(0.0, near * 0.0), (26.0 - p * 3.0) * bounce * (1.0 + 0.06 * h), ui::lerp(t.on_variant, t.on_secondary_container, near));
                     if tab == Tab::Chats && asks > 0 { ui.painter().circle_filled(pos2(r.center().x + 13.0, r.center().y - 13.0), 5.0, t.error); }
-                    if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.tab = tab; }
+                    if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.tab = tab; let now = ctx.input(|i| i.time); ctx.data_mut(|d| d.insert_temp(Id::new(("tabclick", i)), now)); }
                 }
                 // a new chat
                 let (r, resp) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::click());
-                let (h, p, _) = ui::state(ui, &resp, false, "f");
-                let rr = r.shrink(p * 2.0);
+                let (h, _, _) = ui::state(ui, &resp, false, "f");
+                let rr = Rect::from_center_size(r.center(), r.size() * ui::press_scale(ui, &resp, &t, 0.1) * (1.0 + 0.04 * h));
                 ui.painter().rect_filled(rr.expand(3.0), Rounding::same(25.0), t.primary.gamma_multiply(0.10 + 0.06 * h));   // a soft glow
                 ui.painter().rect_filled(rr, Rounding::same(22.0), ui::lerp(t.primary_container, t.on_primary_container.gamma_multiply(0.9), h * 0.1));
-                svg::icon(ui.painter(), "plus", rr.center(), 28.0, t.on_primary_container);
+                ui::ripple(ui, &resp, rr, t.on_primary_container.gamma_multiply(0.25), &t);
+                // the plus turns a quarter on hover (it looks the same at the end, so it only spins on the way)
+                let ang = ui.ctx().animate_value_with_time(Id::new("fab_spin"), if resp.hovered() { std::f32::consts::FRAC_PI_2 } else { 0.0 }, if t.motion { 0.35 } else { 0.0 });
+                let (sn, cs) = ang.sin_cos(); let c = rr.center(); let arm = 10.5;
+                for (dx, dy) in [(1.0f32, 0.0f32), (0.0, 1.0)] { let (ux, uy) = (dx * cs - dy * sn, dx * sn + dy * cs); ui.painter().line_segment([pos2(c.x - ux * arm, c.y - uy * arm), pos2(c.x + ux * arm, c.y + uy * arm)], egui::Stroke::new(2.6, t.on_primary_container)); }
+                for (dx, dy) in [(1.0f32, 0.0f32), (0.0, 1.0)] { let (ux, uy) = (dx * cs - dy * sn, dx * sn + dy * cs); for sg in [-1.0f32, 1.0] { ui.painter().circle_filled(pos2(c.x + sg * ux * arm, c.y + sg * uy * arm), 1.3, t.on_primary_container); } }
                 if resp.on_hover_text("New chat").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.tab = Tab::Chats; self.newc = true; self.sel = None; self.composer.clear(); *self.api.watch.lock().unwrap() = String::new(); }
             });
         });
@@ -222,8 +232,9 @@ impl App {
         let t = self.t;
         let toast = { let mut st = self.st.lock().unwrap(); if st.toast.as_ref().map(|x| x.1.elapsed().as_secs_f32() > 4.0).unwrap_or(false) { st.toast = None; } st.toast.clone() };
         if let Some((text, at)) = toast {
-            let a = (1.0 - (at.elapsed().as_secs_f32() - 3.4).max(0.0) / 0.6).clamp(0.0, 1.0);
-            egui::Area::new(Id::new("toast")).order(egui::Order::Tooltip).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -100.0)).interactable(false).show(ctx, |ui| {
+            let a = (1.0 - (at.elapsed().as_secs_f32() - 3.4).max(0.0) / 0.6).clamp(0.0, 1.0).min((at.elapsed().as_secs_f32() / 0.15).min(1.0));
+            let rise = if t.motion { (1.0 - ui::spring_p(at.elapsed().as_secs_f32())) * 34.0 } else { 0.0 };
+            egui::Area::new(Id::new("toast")).order(egui::Order::Tooltip).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -100.0 + rise)).interactable(false).show(ctx, |ui| {
                 egui::Frame::none().fill(t.on_surface.gamma_multiply(a)).rounding(Rounding::same(12.0)).inner_margin(egui::Margin::symmetric(16.0, 11.0)).show(ui, |ui| { ui.label(RichText::new(text).color(t.surface.gamma_multiply(a))); });
             });
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
