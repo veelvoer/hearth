@@ -11,6 +11,7 @@ mod settings2;
 mod settings3;
 mod settings4;
 mod settings5;
+mod settings6;
 mod connect;
 mod md;
 mod svg;

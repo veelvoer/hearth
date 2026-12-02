@@ -166,7 +166,9 @@ fun ClaudeTheme(content: @Composable () -> Unit) {
     val c = LocalContext.current
     if (ThemePrefs.system == null) ThemePrefs.system = Store.themeSystem(c)
     Fx.load(c)
-    val dark = isSystemInDarkTheme()
+    PhoneMods.load(c)
+    val dark = when (PhoneMods.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
+    androidx.compose.runtime.LaunchedEffect(PhoneMods.motionOff) { Fx.motion = Store.motion(c) && !PhoneMods.motionOff }
     val scheme = when {
         Fx.m3 && ThemePrefs.system == true && Build.VERSION.SDK_INT >= 31 -> (if (dark) dynamicDarkColorScheme(c) else dynamicLightColorScheme(c)).forApp()
         Fx.m3 -> (if (dark) M3Dark else M3Light).forApp()
@@ -181,7 +183,7 @@ fun ClaudeTheme(content: @Composable () -> Unit) {
     val tinted = PhoneMods.tint(scheme)   // the phone part of the mods that are switched on
     val d = androidx.compose.ui.platform.LocalDensity.current
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, d.fontScale * PhoneMods.scale)) {
-        if (Fx.m3) MaterialTheme(colorScheme = tinted, shapes = M3Shapes, content = content) else MaterialTheme(colorScheme = tinted, content = content)
+        if (Fx.m3) MaterialTheme(colorScheme = tinted, shapes = PhoneMods.shapes(M3Shapes), content = content) else MaterialTheme(colorScheme = tinted, shapes = PhoneMods.shapes(androidx.compose.material3.Shapes()), content = content)
     }
 }
 

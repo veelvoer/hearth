@@ -35,12 +35,31 @@ object PhoneMods {
     var accent by mutableStateOf<Color?>(null)
     var background by mutableStateOf<Color?>(null)
     var scale by mutableFloatStateOf(1f)
+    /** dark or light, whatever the phone says */
+    var theme by mutableStateOf<String?>(null)
+    /** sharp, normal or round corners */
+    var corners by mutableStateOf<String?>(null)
+    var card by mutableStateOf<Color?>(null)
+    var text by mutableStateOf<Color?>(null)
+    var motionOff by mutableStateOf(false)
     private var loaded = false
     private fun sp(c: Context) = c.getSharedPreferences("phonemods", Context.MODE_PRIVATE)
     private fun hex(s: String?): Color? = s?.takeIf { it.length == 7 && it.startsWith("#") }?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() }
 
     fun load(c: Context) { if (loaded) return; loaded = true; apply(runCatching { JSONObject(sp(c).getString("tweaks", "{}") ?: "{}") }.getOrDefault(JSONObject())) }
-    private fun apply(o: JSONObject) { accent = hex(o.optString("accent")); background = hex(o.optString("background")); scale = o.optDouble("text-scale", 1.0).toFloat().coerceIn(0.8f, 1.4f) }
+    private fun apply(o: JSONObject) {
+        accent = hex(o.optString("accent")); background = hex(o.optString("background")); scale = o.optDouble("text-scale", 1.0).toFloat().coerceIn(0.8f, 1.4f)
+        theme = o.optString("theme").lowercase().takeIf { it == "dark" || it == "light" }
+        corners = o.optString("corners").lowercase().takeIf { it == "sharp" || it == "round" }
+        card = hex(o.optString("card")); text = hex(o.optString("text"))
+        motionOff = o.opt("animations").let { it == false || it == "off" }
+    }
+    /** The corner shapes a mod asks for (null = the app's own). */
+    fun shapes(base: androidx.compose.material3.Shapes): androidx.compose.material3.Shapes {
+        val f = when (corners) { "sharp" -> 0.2f; "round" -> 1.5f; else -> return base }
+        fun r(v: Int) = androidx.compose.foundation.shape.RoundedCornerShape((v * f).dp)
+        return androidx.compose.material3.Shapes(extraSmall = r(4), small = r(8), medium = r(12), large = r(16), extraLarge = r(28))
+    }
 
     /** Reads the mods of the server and applies the phone parts of the enabled ones (later mods win). */
     fun refresh(c: Context) {
@@ -56,6 +75,8 @@ object PhoneMods {
         var r = s
         accent?.let { a -> val on = if (a.luminance() > 0.5f) Color.Black else Color.White; r = r.copy(primary = a, onPrimary = on, primaryContainer = a.copy(alpha = .22f).compositeOver(r.surface), onPrimaryContainer = r.onSurface, secondary = a) }
         background?.let { b -> r = r.copy(background = b, surface = b) }
+        card?.let { c -> r = r.copy(surfaceVariant = c, surfaceContainer = c) }
+        text?.let { t -> r = r.copy(onSurface = t, onBackground = t) }
         return r
     }
 }
@@ -82,7 +103,7 @@ fun ModsCard() {
     LaunchedEffect(hub?.host) { load() }
     val file = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u -> if (u != null) scope.launch { val t = withContext(Dispatchers.IO) { runCatching { c.contentResolver.openInputStream(u)?.bufferedReader()?.readText() }.getOrNull() }; if (t != null) confirm = t else err = "Could not read that file." } }
     Card {
-        Head("sparkle", "Mods", "A mod is one small file that changes how Hearth looks or works. On the phone a mod can change the accent colour, the page colour and the text size; the rest of a mod works in the computer app. They live on your server.")
+        Head("sparkle", "Mods", "A mod is one small file that changes how Hearth looks or works. On the phone a mod can change the accent colour, the page and card colours, the text colour and size, dark or light, the corners and the animations; the rest of a mod works in the computer app. They live on your server.")
         if (hub == null) { Txt("Connect a server first.", T.small, muted = true); return@Card }
         if (err.isNotBlank()) Txt(err, T.small, color = MaterialTheme.colorScheme.primary)
         val l = mods

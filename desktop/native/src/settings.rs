@@ -37,10 +37,11 @@ pub const FUN_TOYS: [(&str, &str, &str); 6] = [
 ];
 pub fn fun_icon(id: &str) -> &'static str { match id { "water" => "droplets", "energy" => "zap", "coffee" => "coffee", "words" => "type", "streak" | "ember" => "flame", "favorite" => "star", "busiest" => "calendar_days", "weekend" => "sun", "longest" => "timer", "cache" => "database", "co2" => "cloud", "timesaved" => "hourglass", "bulb" => "bulb", "bottles" => "cup_soda", "pizza" => "pizza", "perprompt" => "receipt", "confetti" => "party", "sounds" => "volume", "pep" => "heart", "hello" => "hand", "verbs" => "wand_sparkles", _ => "sparkle" } }
 /// id, icon, label, group, words the search also looks at
-const NAV: [(&str, &str, &str, &str, &str); 10] = [
+const NAV: [(&str, &str, &str, &str, &str); 11] = [
     ("devices", "devices", "Devices", "Connection", "sync your devices computers servers phone pair projects chats"),
     ("updates", "cloud_download", "Updates", "Connection", "update version github release"),
     ("mods", "puzzle", "Mods", "App", "mods add-on look change theme code share export import mod maker ai"),
+    ("phone", "smartphone", "Phone mods", "App", "phone mods mobile android app accent colour text size dark light corners animations mod maker ai"),
     ("notifications", "bell", "Notifications", "App", "alerts call me notify needs your ok question done test"),
     ("look", "paint", "Appearance", "App", "mode theme dark light accent color animations startup login"),
     ("routines", "calendar_clock", "Routines", "Server", "routine schedule remember notes memory what it did"),
@@ -103,6 +104,7 @@ impl App {
             "devices" => { a.hfetch("sync", "/sync/status", true); a.hfetch("hubstatus", "/status", false); a.hfetch("computers", "/computers", true); }
             "updates" => { a.hfetch("status", "/status", true); a.hfetch("hubstatus", "/status", false); }
             "mods" => { a.load_mods(); }
+            "phone" => { a.hfetch("phonemods", "/mods?full=1", false); }
             "routines" => { a.hfetch("routines", "/routines", false); a.hfetch("timeline", "/routines/timeline?tail=12", false); a.hfetch("notes", "/memory", false); }
             "server" => { a.hfetch("memory", "/admin/memory", false); a.hfetch("opts", "/admin/options", false); a.hfetch("safety2", "/admin/safety", false); a.hfetch("decisions", "/admin/decisions?tail=12", false); }
             "tools" => { a.hfetch("apikeys", "/admin/apikeys", false); a.hfetch("opts", "/admin/options", false); a.hfetch("mcp", "/mcp/catalog", false); }
@@ -185,7 +187,7 @@ impl App {
     fn draw_page(&mut self, ui: &mut Ui, id: &str) {
         match id {
             "devices" => self.p_devices(ui), "updates" => self.p_updates(ui), "notifications" => self.p_notifications(ui), "look" => self.p_look(ui),
-            "routines" => self.p_routines(ui), "mods" => self.p_mods(ui), "server" => self.p_server(ui), "tools" => self.p_tools(ui), "help" => self.p_help(ui), "beta" => self.p_beta(ui), _ => self.p_about(ui),
+            "routines" => self.p_routines(ui), "mods" => self.p_mods(ui), "phone" => self.p_phone(ui), "server" => self.p_server(ui), "tools" => self.p_tools(ui), "help" => self.p_help(ui), "beta" => self.p_beta(ui), _ => self.p_about(ui),
         }
     }
 
@@ -220,7 +222,7 @@ impl App {
                 None => { ui.label(ui::muted(&t, "Connect your server below (paste the pairing link in “Computers and servers”). Then your laptop, the server and your phone work as one: chats and projects stay in sync, and work moves to your laptop whenever it is online.", 13.0)); }
                 Some(sv) => {
                     let online = b(&sv, "online"); let q = n(&hub, "queued") as i64;
-                    self.row_status(ui, &format!("Server · {}", s(&sv, "name")), &if online { format!("Online. {}", if q > 0 { format!("{q} task(s) waiting for your laptop.") } else { "Nothing waiting.".into() }) } else { "Cannot be reached right now. It reconnects on its own.".into() }, online);
+                    self.row_status(ui, &format!("Server · {}", s(&sv, "name")), &if online { format!("Online. {}", if q > 0 { format!("{q} task(s) waiting for your laptop.") } else { "Nothing waiting.".into() }) } else { { let e = s(&hub, "_error"); if e.contains("does not accept") { e } else if e.is_empty() { "Cannot be reached right now. It reconnects on its own.".into() } else { format!("{e}. It tries again on its own.") } } }, online);
                     let me = hostname(); let lap = s(&hub, "laptop"); let ok = online && !lap.is_empty() && lap.eq_ignore_ascii_case(&me);
                     self.row_status(ui, &format!("This laptop · {me}"), if ok { "Linked: the server hands work to it while it is online." } else if online { "Not linked yet (a moment after startup, or restart the app)." } else { "Waiting for the server." }, ok);
                     self.row_status(ui, "Phone", if n(&hub, "listeners") > 1.0 { "Connected devices are listening for updates." } else { "No phone is connected right now." }, n(&hub, "listeners") > 1.0);

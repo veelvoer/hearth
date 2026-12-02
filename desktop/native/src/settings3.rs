@@ -16,7 +16,7 @@ impl App {
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
             ui::card_head(ui, &t, "puzzle", "Mods", "Mods change how Hearth looks or works. Each one is a single .hearthmod file you can share. They run on this computer only. In Hearth Native a mod can change the accent and background color, the text size, the chat width and animations (a === native === section).");
             if self.failed(ui, &mods) { return; }
-            let list = arr(&mods["mods"]);
+            let list: Vec<Value> = arr(&mods["mods"]).into_iter().filter(|m| !(b(m, "hasPhone") && !b(m, "hasNative") && !b(m, "hasCss") && !b(m, "hasJs"))).collect();   // mods for the phone only are in Phone mods
             let selecting = !self.val("mod_sel_on").is_empty();
             let picked: Vec<String> = list.iter().map(|m| s(m, "id")).filter(|id| !self.val(&format!("mod_pick_{id}")).is_empty()).collect();
             if list.len() > 1 || selecting { ui.horizontal_wrapped(|ui| {

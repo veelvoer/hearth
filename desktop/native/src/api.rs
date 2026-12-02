@@ -32,7 +32,7 @@ pub struct Run { pub key: String, pub sid: String, pub text: String, pub tools: 
 
 #[derive(Default)]
 pub struct Store {
-    pub online: bool, pub err: String, pub version: String, pub linked: String,
+    pub online: bool, pub fails: u8, pub hub_state: u8, pub hub_linked: bool, pub hub_err: String, pub err: String, pub version: String, pub linked: String,
     pub sessions: Vec<Sess>, pub loaded: bool,
     pub msgs: HashMap<String, Vec<Msg>>, pub plans: HashMap<String, Vec<Step>>,
     pub asks: Vec<Ask>,
@@ -50,7 +50,12 @@ pub type Shared = Arc<Mutex<Store>>;
 pub struct Api { pub base: String, pub token: String, pub st: Shared, pub ctx: eframe::egui::Context, pub focus: AtomicBool, pub watch: Mutex<String>, pub tab: std::sync::atomic::AtomicU8, pub dir: std::path::PathBuf, pub range: std::sync::atomic::AtomicU32 }
 
 impl Api {
-    fn agent(secs: u64) -> ureq::Agent { ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(4)).timeout(Duration::from_secs(secs)).build() }
+    /// One agent per timeout, shared, so connections stay open and are reused (a new secure connection to the server for every call was slow).
+    fn agent(secs: u64) -> ureq::Agent {
+        static AGENTS: std::sync::OnceLock<Mutex<HashMap<u64, ureq::Agent>>> = std::sync::OnceLock::new();
+        let m = AGENTS.get_or_init(|| Mutex::new(HashMap::new()));
+        m.lock().unwrap().entry(secs).or_insert_with(|| ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(6)).timeout(Duration::from_secs(secs)).max_idle_connections_per_host(4).build()).clone()
+    }
     pub fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
         let req = Self::agent(20).request(method, &format!("{}{}", self.base, path)).set("Authorization", &format!("Bearer {}", self.token));
         let res = match body { Some(b) => req.send_json(b), None => req.call() };
@@ -67,20 +72,24 @@ impl Api {
         (self.base.clone(), self.token.clone())
     }
     pub fn hcall(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
-        let (base, token) = self.hub();
-        let req = Self::agent(20).request(method, &format!("{base}{path}")).set("Authorization", &format!("Bearer {token}"));
-        let res = match body { Some(b) => req.send_json(b), None => req.call() };
-        match res {
-            Ok(r) => r.into_json::<Value>().map_err(|e| e.to_string()),
-            Err(ureq::Error::Status(c, r)) => Err(r.into_json::<Value>().ok().map(|j| s(&j, "error")).filter(|e| !e.is_empty()).unwrap_or(format!("The server said {c}"))),
-            Err(e) => Err(format!("Cannot reach the server: {e}")),
+        let (base, token) = self.hub(); let mut last = String::new();
+        for attempt in 0..2 {
+            let req = Self::agent(20).request(method, &format!("{base}{path}")).set("Authorization", &format!("Bearer {token}"));
+            let res = match &body { Some(b) => req.send_json(b.clone()), None => req.call() };
+            match res {
+                Ok(r) => return r.into_json::<Value>().map_err(|e| e.to_string()),
+                Err(ureq::Error::Status(401 | 403, _)) => return Err("The server does not accept this key any more. Pair again in Settings → Devices.".into()),
+                Err(ureq::Error::Status(c, r)) => return Err(r.into_json::<Value>().ok().map(|j| s(&j, "error")).filter(|e| !e.is_empty()).unwrap_or(format!("The server said {c}"))),
+                Err(e) => { last = format!("Cannot reach the server: {e}"); if attempt == 0 { std::thread::sleep(Duration::from_millis(400)); } }
+            }
         }
+        Err(last)
     }
     /// Loads a value for a card into the shared cache (the hub, not this computer, unless `local`).
     pub fn hfetch(&self, key: &str, path: &str, local: bool) {
         let r = if local { self.call("GET", path, None) } else { self.hcall("GET", path, None) };
         let r = r.map(|mut v| { if matches!(key, "stats" | "stats2" | "report") { trim_days(&mut v); } v });
-        let k = key.to_string(); self.set(move |st| { match r { Ok(v) => { st.data.insert(k, Arc::new(v)); } Err(e) => { st.data.insert(k, Arc::new(json!({"_error": e}))); } } });
+        let k = key.to_string(); self.set(move |st| { match r { Ok(v) => { st.data.insert(k, Arc::new(v)); } Err(e) => { let had = st.data.get(&k).map(|v| v.get("_error").is_none() && !v.is_null()).unwrap_or(false); if !had { st.data.insert(k, Arc::new(json!({"_error": e}))); } } } });
     }
     /// A change from a card: sends it, tells you if it failed, loads the card again.
     pub fn act(self: &Arc<Self>, path: &str, body: Value, key: &str, get: &str, local: bool) {
@@ -101,9 +110,9 @@ impl Api {
                     Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: s(x, "machine"), id }
                 }).collect();
                 l.sort_by(|a, c| c.pinned.cmp(&a.pinned).then(c.busy.cmp(&a.busy)).then(c.mtime.partial_cmp(&a.mtime).unwrap_or(std::cmp::Ordering::Equal)));
-                self.set(|st| { st.sessions = l; st.loaded = true; st.online = true; st.err.clear(); });
+                self.set(|st| { st.sessions = l; st.loaded = true; st.online = true; st.fails = 0; st.err.clear(); });
             }
-            Err(e) => self.set(|st| { st.online = false; st.err = e; }),
+            Err(e) => self.set(|st| { st.fails = st.fails.saturating_add(1); if st.fails >= 3 || !st.loaded { st.online = false; } st.err = e; }),
         }
     }
     pub fn load_msgs(&self, id: &str) {
@@ -224,25 +233,30 @@ impl Api {
             { let _ = &ver; me.toast("Open the release page to update."); }
         });
     }
-    fn modai(&self, f: impl FnOnce(&mut Value)) { self.set(|st| { let e = st.data.entry("modai".into()).or_insert_with(|| Arc::new(json!({"sid": "", "log": [], "busy": false, "status": ""}))); f(Arc::make_mut(e)); }); }
+    fn modai(&self, f: impl FnOnce(&mut Value)) { self.maker_state("modai", f) }
+    fn maker_state(&self, key: &str, f: impl FnOnce(&mut Value)) { let key = key.to_string(); self.set(move |st| { let e = st.data.entry(key).or_insert_with(|| Arc::new(json!({"sid": "", "log": [], "busy": false, "status": ""}))); f(Arc::make_mut(e)); }); }
+    pub fn phone_reset(&self) { self.maker_state("phoneai", |m| { *m = json!({"sid": "", "log": [], "busy": false, "status": ""}); }); }
     pub fn mod_reset(&self) { self.modai(|m| { *m = json!({"sid": "", "log": [], "busy": false, "status": ""}); }); }
     /// The mod maker: a chat that writes mod files for you (its chats stay out of the chat list).
-    pub fn mod_send(self: &Arc<Self>, text: String) {
+    pub fn mod_send(self: &Arc<Self>, text: String) { self.maker_send("modai", false, NATIVE_NOTE, text); }
+    /// The mod maker for the phone app: it works on the server, where the phone reads its mods.
+    pub fn phone_send(self: &Arc<Self>, text: String) { self.maker_send("phoneai", true, PHONE_NOTE, text); }
+    fn maker_send(self: &Arc<Self>, key: &'static str, on_hub: bool, note: &'static str, text: String) {
         let me = self.clone();
-        let sid = me.st.lock().unwrap().data.get("modai").map(|m| s(m, "sid")).unwrap_or_default();
-        me.modai(|m| { m["log"].as_array_mut().map(|l| l.push(json!({"role": "user", "text": text.clone()}))); m["busy"] = json!(true); m["status"] = json!("Working…"); });
+        let sid = me.st.lock().unwrap().data.get(key).map(|m| s(m, "sid")).unwrap_or_default();
+        me.maker_state(key, |m| { m["log"].as_array_mut().map(|l| l.push(json!({"role": "user", "text": text.clone()}))); m["busy"] = json!(true); m["status"] = json!("Working…"); });
         std::thread::spawn(move || {
-            let ctx = "\n\n[Note for the mod maker: the user runs Hearth Native, the Rust desktop app. It has no web page, so CSS and JavaScript do nothing there. A mod for it needs a `=== native ===` section of `key: value` lines (a mod file still needs the header). Keys: accent: #rrggbb; background: #rrggbb; text-scale: 0.8-1.4; animations: on|off; chat-width: 500-1600; chat-width-resizable: on (a drag handle on the chat column edge, remembered); chat-list-width: 240-520; chat-list-resizable: on (a draggable divider between the chat list and the chat); chat-list-groups: off; density: compact|cozy|comfortable; corners: sharp|normal|round; message-style: bubbles|flat; timestamps: off; dock-align: center|left|right; dock-status: off; home-hide: week,usage,numbers,fun,charts,heatmap,projects,models,tools,sessions; start-page: chats|home|history|settings. Use these keys whenever they fit what is asked (a resizable chat bar or list is possible with the resizable keys). Only say something cannot be done when no key fits.]";
-            let mut body = json!({"text": format!("{text}{ctx}"), "mode": "acceptEdits"}); if sid.is_empty() { body["kind"] = json!("mod"); }
-            let url = format!("{}/sessions/{}/send", me.base, if sid.is_empty() { "new" } else { &sid });
+            let mut body = json!({"text": format!("{text}{note}"), "mode": "acceptEdits"}); if sid.is_empty() { body["kind"] = json!("mod"); }
+            let (base, token) = if on_hub { me.hub() } else { (me.base.clone(), me.token.clone()) };
+            let url = format!("{}/sessions/{}/send", base, if sid.is_empty() { "new" } else { &sid });
             let mut reply = String::new();
-            match Self::agent(60 * 30).post(&url).set("Authorization", &format!("Bearer {}", me.token)).send_json(body) {
+            match Self::agent(60 * 30).post(&url).set("Authorization", &format!("Bearer {token}")).send_json(body) {
                 Ok(r) => for line in BufReader::new(r.into_reader()).lines() {
                     let Ok(line) = line else { break }; let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
                     match s(&ev, "t").as_str() {
-                        "session" => { let id = s(&ev, "id"); me.modai(|m| m["sid"] = json!(id)); }
-                        "delta" => { reply.push_str(&s(&ev, "text")); me.modai(|m| m["status"] = json!("Writing…")); }
-                        "tool" => { let w = if regex_like(&s(&ev, "name")) { "Writing the mod…" } else { "Looking at the app…" }; me.modai(|m| m["status"] = json!(w)); }
+                        "session" => { let id = s(&ev, "id"); me.maker_state(key, |m| m["sid"] = json!(id)); }
+                        "delta" => { reply.push_str(&s(&ev, "text")); me.maker_state(key, |m| m["status"] = json!("Writing…")); }
+                        "tool" => { let w = if regex_like(&s(&ev, "name")) { "Writing the mod…" } else { "Looking at the app…" }; me.maker_state(key, |m| m["status"] = json!(w)); }
                         "done" => if b(&ev, "error") && !s(&ev, "text").is_empty() { reply = s(&ev, "text"); },
                         "fail" => { reply = if s(&ev, "text").is_empty() { "It did not go through.".into() } else { s(&ev, "text") }; break; }
                         "end" => break, _ => {}
@@ -251,8 +265,8 @@ impl Api {
                 Err(e) => reply = format!("{e}"),
             }
             let r = reply.trim().to_string();
-            me.modai(|m| { if !r.is_empty() { m["log"].as_array_mut().map(|l| l.push(json!({"role": "assistant", "text": r.clone()}))); } m["busy"] = json!(false); m["status"] = json!(""); });
-            me.load_mods();
+            me.maker_state(key, |m| { if !r.is_empty() { m["log"].as_array_mut().map(|l| l.push(json!({"role": "assistant", "text": r.clone()}))); } m["busy"] = json!(false); m["status"] = json!(""); });
+            if on_hub { me.hfetch("phonemods", "/mods?full=1", false); } else { me.load_mods(); }
         });
     }
     /// The mods of this computer, with what each asks of the native app (read from the file itself, so an older relay works too).
@@ -331,11 +345,20 @@ impl Api {
     }
 
     /// Looks at the relay now and then, but only while the window is in front.
+    /// Is the server (the linked one, else this computer) answering? Three misses in a row before it is called unreachable.
+    pub fn check_hub(&self) {
+        let linked = self.hub().0 != self.base;
+        if !linked { self.set(|st| { st.hub_linked = false; st.hub_state = 0; st.hub_err.clear(); }); return; }
+        match self.hcall("GET", "/status", None) {
+            Ok(_) => self.set(|st| { st.hub_linked = true; st.hub_state = 0; st.hub_err.clear(); }),
+            Err(e) => self.set(move |st| { st.hub_linked = true; st.hub_err = e; st.hub_state = if st.hub_state >= 1 { 2 } else { 1 }; }),
+        }
+    }
     pub fn start_pollers(self: &Arc<Self>) {
         let me = self.clone();
         std::thread::spawn(move || {
             let mut t: u64 = 0;
-            me.load_sessions(); me.load_usage(); me.load_asks(); me.load_projects(); me.load_safety(); me.load_home();
+            me.load_sessions(); me.check_hub(); me.load_usage(); me.load_asks(); me.load_projects(); me.load_safety(); me.load_home();
             loop {
                 std::thread::sleep(Duration::from_millis(1000)); t += 1;
                 if !me.focus.load(Ordering::Relaxed) && t % 15 != 0 { continue; }   // in the background: once in 15 s, enough for the title and the badge
@@ -344,6 +367,7 @@ impl Api {
                 if t % 3 == 0 || running { me.load_asks(); }
                 if !watch.is_empty() && (running || t % 5 == 0) { me.load_msgs(&watch); }
                 if t % 6 == 0 { me.load_sessions(); }
+                if t % 8 == 3 { me.check_hub(); }
                 if t % 20 == 0 { me.load_usage(); }
                 match me.tab.load(Ordering::Relaxed) { 1 if t % 30 == 1 => me.load_home(), 3 if t % 6 == 2 => me.load_settings_data(), _ => {} }
             }
@@ -374,3 +398,6 @@ fn trim_days(v: &mut Value) {
     let used = |d: &Value| ["in", "out", "cw", "cr", "msgs", "tokens", "cost"].iter().any(|k| n(d, k) > 0.0);
     if let Some(first) = days.iter().position(used) { let keep_from = first.saturating_sub(1); days.drain(..keep_from); }
 }
+
+const NATIVE_NOTE: &str = "\n\n[Note for the mod maker: the user runs Hearth Native, the Rust desktop app. It has no web page, so CSS and JavaScript do nothing there. A mod for it needs a `=== native ===` section of `key: value` lines (a mod file still needs the header). Keys: accent: #rrggbb; background: #rrggbb; text-scale: 0.8-1.4; animations: on|off; chat-width: 500-1600; chat-width-resizable: on (a drag handle on the chat column edge, remembered); chat-list-width: 240-520; chat-list-resizable: on (a draggable divider between the chat list and the chat); chat-list-groups: off; density: compact|cozy|comfortable; corners: sharp|normal|round; message-style: bubbles|flat; timestamps: off; dock-align: center|left|right; dock-status: off; home-hide: week,usage,numbers,fun,charts,heatmap,projects,models,tools,sessions; start-page: chats|home|history|settings. Use these keys whenever they fit what is asked (a resizable chat bar or list is possible with the resizable keys). Only say something cannot be done when no key fits.]";
+const PHONE_NOTE: &str = "\n\n[Note for the mod maker: this mod is for the Hearth PHONE app. The phone is changed only by a `=== phone ===` section of `key: value` lines (a mod file still needs the header; CSS and JavaScript do nothing on the phone). Keys: accent: #rrggbb (the accent colour); background: #rrggbb (the page); card: #rrggbb (the cards); text: #rrggbb (the text colour); text-scale: 0.8-1.4; theme: dark|light (whatever the phone says); corners: sharp|normal|round; animations: on|off. Use these whenever they fit what is asked; only say something cannot be done on the phone when no key fits. The phone picks the mod up the next time it is opened.]";
