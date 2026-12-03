@@ -1,7 +1,7 @@
 {
   "name": "hearth-desktop",
   "productName": "Hearth",
-  "version": "1.51.19",
+  "version": "1.51.20",
   "description": "Hearth",
   "main": "main.js",
   "private": true,

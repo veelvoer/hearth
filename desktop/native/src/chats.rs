@@ -429,6 +429,8 @@ impl App {
             if self.mode == "bypassPermissions" { ui.label(RichText::new("Full auto lets Claude run any command on this computer without asking.").size(12.0).color(t.error)); }
             let imp = { let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner()); st.improved.take() };
             if let Some(x) = imp { self.composer = x; }
+            let back = { let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner()); st.unsent.take() };   // a message that could not be sent comes back, so nothing typed is lost
+            if let Some(x) = back { if self.composer.trim().is_empty() { self.composer = x; } }
         }); });
     }
 
@@ -448,9 +450,10 @@ impl App {
         if self.composer.trim().is_empty() && self.files.is_empty() { return; }
         let refs: String = self.files.iter().map(|f| format!("\n@{}", f.1)).collect();
         let text = format!("{}{}", self.composer.trim(), refs).trim().to_string();
+        let cwd = if id.is_empty() { if self.new_cwd.is_empty() { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); if st.root.is_empty() { st.projects.first().map(|p| p.path.clone()).unwrap_or_default() } else { st.root.clone() } } else { self.new_cwd.clone() } } else { String::new() };
+        if id.is_empty() && cwd.is_empty() { self.api.toast("Pick a folder to work in first."); return; }
         self.composer.clear(); self.files.clear();
         if busy { self.queue.entry(id.to_string()).or_default().push(text); return; }
-        let cwd = if id.is_empty() { if self.new_cwd.is_empty() { self.st.lock().unwrap_or_else(|e| e.into_inner()).root.clone() } else { self.new_cwd.clone() } } else { String::new() };
         let kind = if id.is_empty() && self.new_talk { "talk" } else { "code" };
         if id.is_empty() { self.following = true; }
         self.api.send(id.to_string(), text, cwd, self.mode.clone(), self.model.clone(), self.effort.clone(), kind);

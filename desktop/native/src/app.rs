@@ -163,7 +163,7 @@ impl App {
             else { match v.as_str() { "icons" => self.form.insert("icons".into(), "1".into()).map(|_| ()).unwrap_or(()), "home" => self.tab = Tab::Home, "history" => self.tab = Tab::History, "settings" => self.tab = Tab::Settings, "new" => { self.newc = true; }
                 "chat" => { let id = self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().find(|s| !s.busy).map(|s| s.id.clone()); if let Some(id) = id { self.open(&id); } else { std::env::set_var("HEARTH_UI", "chat"); } } _ => {} } } }
         // a new chat that got its id: follow it
-        let follow = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); if self.newc && self.following { st.run.as_ref().filter(|r| !r.sid.is_empty()).map(|r| r.sid.clone()) } else { None } };
+        let follow = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); if (self.newc || self.sel.is_none()) && self.following { st.run.as_ref().filter(|r| !r.sid.is_empty()).map(|r| r.sid.clone()) } else { None } };
         if let Some(sid) = follow { self.following = false; self.open(&sid); }
         // the next queued message goes out when Claude is free
         if let Some(id) = self.sel.clone() { if !self.is_busy(&id) { if let Some(next) = self.queue.get_mut(&id).and_then(|q| if q.is_empty() { None } else { Some(q.remove(0)) }) { self.api.send(id.clone(), next, String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), "code"); } } }

@@ -12,7 +12,7 @@ pub fn b(v: &Value, k: &str) -> bool { v.get(k).and_then(|x| x.as_bool()).unwrap
 pub fn arr(v: &Value) -> Vec<Value> { v.as_array().cloned().unwrap_or_default() }
 
 #[derive(Clone, Default)]
-pub struct Sess { pub id: String, pub title: String, pub cwd: String, pub mtime: f64, pub busy: bool, pub talk: bool, pub live: bool, pub pinned: bool, pub model: String, pub tokens: f64, pub cost: f64, pub machine: String }
+pub struct Sess { pub id: String, pub title: String, pub cwd: String, pub mtime: f64, pub busy: bool, pub talk: bool, pub live: bool, pub pinned: bool, pub model: String, pub tokens: f64, pub cost: f64, pub machine: String, pub hub: bool }
 #[derive(Clone, Default)]
 pub struct Msg { pub role: String, pub text: String, pub name: String, pub detail: String, pub desc: String, pub result: String, pub error: bool, pub ts: f64 }
 #[derive(Clone, Default)]
@@ -42,7 +42,7 @@ pub struct Store {
     pub run: Option<Run>,
     pub safety: Value,
     pub toast: Option<(String, Instant)>,
-    pub improved: Option<String>, pub improving: bool,
+    pub improved: Option<String>, pub improving: bool, pub unsent: Option<String>,
     pub data: HashMap<String, Arc<Value>>,
 }
 pub type Shared = Arc<Mutex<Store>>;
@@ -66,6 +66,16 @@ impl Api {
         }
     }
     /// The place the settings cards talk to: the linked server when there is one, else this computer.
+    /// Is this chat one that lives on the linked server (not on this computer)?
+    pub fn is_hub(&self, id: &str) -> bool { self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().any(|x| x.id == id && x.hub) }
+    /// A call about one chat: to the server when the chat lives there, else to this computer.
+    pub fn scall(&self, id: &str, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> { if self.is_hub(id) { self.hcall(method, path, body) } else { self.call(method, path, body) } }
+    /// The server's chat list, asked at most every 15 s (it is large), and the last good answer is kept while the server is slow.
+    fn hub_sessions(&self) -> Option<Value> {
+        static LAST: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
+        if let Some((t, v)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() { if t.elapsed() < Duration::from_secs(15) { return Some(v.clone()); } }
+        match self.hcall("GET", "/sessions", None) { Ok(v) => { *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), v.clone())); Some(v) } Err(_) => LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, v)| v.clone()) }
+    }
     pub fn hub(&self) -> (String, String) {
         if let Ok(x) = std::fs::read_to_string(self.dir.join("link.json")) { if let Ok(j) = serde_json::from_str::<Value>(&x) { let (u, k) = (s(&j, "url"), s(&j, "token")); if !u.is_empty() && !k.is_empty() { return (u.trim_end_matches('/').to_string(), k); } } }
         if let Some(m) = crate::connect::server(&self.dir) { let port = n(&m, "port") as u16; return (crate::connect::base_url(&s(&m, "host"), if port == 0 { 443 } else { port }, b(&m, "secure")), s(&m, "token")); }
@@ -109,8 +119,15 @@ impl Api {
                 { let ht = self.st.lock().unwrap_or_else(|e| e.into_inner()).hub_tags.clone(); if let (Some(o), Some(h)) = (tags.as_object_mut(), ht.as_object()) { for (k, v) in h { let e = o.entry(k.clone()).or_insert_with(|| json!({})); if let (Some(eo), Some(vo)) = (e.as_object_mut(), v.as_object()) { for (kk, vv) in vo { eo.entry(kk.clone()).or_insert_with(|| vv.clone()); } } } } }
                 let mut l: Vec<Sess> = arr(&v).iter().filter(|x| !s(x, "id").is_empty()).map(|x| {
                     let id = s(x, "id"); let t = tags.get(&id).cloned().unwrap_or(json!({}));
-                    Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: s(x, "machine"), id }
+                    Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: s(x, "machine"), hub: false, id }
                 }).collect();
+                // chats that only exist on the linked server (run there, outside the projects folder, or on another computer) are listed too
+                if self.hub().0 != self.base { if let Some(hv) = self.hub_sessions() {
+                    let have: std::collections::HashSet<String> = l.iter().map(|x| x.id.clone()).collect();
+                    for x in &arr(&hv) { let id = s(x, "id"); if id.is_empty() || have.contains(&id) { continue; }
+                        let mine = s(x, "elsewhere"); if !mine.is_empty() && mine == hearth_relay::util::hostname() { continue; }   // this computer's own chats outside its folders: not reachable from here
+                        let t = tags.get(&id).cloned().unwrap_or(json!({}));
+                        l.push(Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: if mine.is_empty() { "server".into() } else { mine }, hub: true, id }); } } }
                 l.sort_by(|a, c| c.pinned.cmp(&a.pinned).then(c.busy.cmp(&a.busy)).then(c.mtime.partial_cmp(&a.mtime).unwrap_or(std::cmp::Ordering::Equal)));
                 self.set(|st| { st.sessions = l; st.loaded = true; st.online = true; st.fails = 0; st.err.clear(); });
             }
@@ -119,11 +136,11 @@ impl Api {
     }
     pub fn load_msgs(&self, id: &str) {
         let tail = self.tails.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied().unwrap_or(120);
-        if let Ok(v) = self.call("GET", &format!("/sessions/{id}/messages?tail={tail}"), None) {
+        if let Ok(v) = self.scall(id, "GET", &format!("/sessions/{id}/messages?tail={tail}"), None) {
             let l: Vec<Msg> = arr(&v).iter().map(|m| Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: { let i = m.get("input").cloned().unwrap_or(Value::Null); ["command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default() }, desc: m.get("input").and_then(|i| i.get("description")).and_then(|x| x.as_str()).unwrap_or("").to_string(), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts") }).collect();
             let id = id.to_string(); self.set(move |st| { st.msgs.insert(id, l); });
         }
-        if let Ok(v) = self.call("GET", &format!("/sessions/{id}/plan"), None) {
+        if let Ok(v) = self.scall(id, "GET", &format!("/sessions/{id}/plan"), None) {
             let p: Vec<Step> = arr(v.get("items").unwrap_or(&Value::Null)).iter().map(|x| Step { text: s(x, "text"), status: s(x, "status") }).collect();
             let id = id.to_string(); self.set(move |st| { st.plans.insert(id, p); });
         }
@@ -307,7 +324,7 @@ impl Api {
         let (me, m, p, t, k) = (self.clone(), method.to_string(), path.to_string(), token.to_string(), key.to_string());
         std::thread::spawn(move || { let r = me.support_call(&m, &p, body, &t); me.put(&k, match r { Ok(v) => v, Err(e) => json!({"_error": e}) }); });
     }
-    pub fn stop(self: &Arc<Self>, id: String) { let me = self.clone(); std::thread::spawn(move || { let _ = me.call("POST", "/stop", Some(json!({"session": id}))); me.load_sessions(); }); }
+    pub fn stop(self: &Arc<Self>, id: String) { let me = self.clone(); std::thread::spawn(move || { let _ = me.scall(&id, "POST", "/stop", Some(json!({"session": id.clone()}))); me.load_sessions(); }); }
     pub fn pin(self: &Arc<Self>, id: String, on: bool) { let me = self.clone(); std::thread::spawn(move || { let _ = me.call("POST", "/chat-tags", Some(json!({"id": id, "pin": on}))); me.set({ let id = id.clone(); move |st| { if let Some(o) = st.hub_tags.as_object_mut() { if on { o.insert(id, json!({"pin": true})); } else { o.remove(&id); } } } }); if me.hub().0 != me.base { let _ = me.hcall("POST", "/chat-tags", Some(json!({"id": id, "pin": on}))); } me.load_sessions(); }); }
     pub fn set_safety(self: &Arc<Self>, patch: Value) { let me = self.clone(); std::thread::spawn(move || { if let Err(e) = me.call("POST", "/admin/safety", Some(patch)) { me.toast(e); } me.load_safety(); }); }
     pub fn improve(self: &Arc<Self>, text: String) {
@@ -326,18 +343,21 @@ impl Api {
         std::thread::spawn(move || {
             let mut body = json!({"text": text, "mode": mode, "model": model, "effort": effort});
             if id.is_empty() { body["cwd"] = json!(cwd); if kind == "talk" { body["kind"] = json!("talk"); } }
-            let url = format!("{}/sessions/{}/send", me.base, if id.is_empty() { "new" } else { &id });
-            let res = Self::agent(60 * 60).post(&url).set("Authorization", &format!("Bearer {}", me.token)).send_json(body);
+            let (base, token) = if !id.is_empty() && me.is_hub(&id) { me.hub() } else { (me.base.clone(), me.token.clone()) };
+            let url = format!("{}/sessions/{}/send", base, if id.is_empty() { "new" } else { &id });
+            let mut had_output = false;
+            let res = Self::agent(60 * 60).post(&url).set("Authorization", &format!("Bearer {token}")).send_json(body);
             match res {
                 Ok(r) => {
                     for line in BufReader::new(r.into_reader()).lines() {
                         let Ok(line) = line else { break };
                         let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
+                        if matches!(s(&ev, "t").as_str(), "session" | "delta" | "tool") { had_output = true; }
                         me.set(|st| {
                             let Some(run) = st.run.as_mut() else { return };
                             match s(&ev, "t").as_str() {
-                                "session" => run.sid = s(&ev, "id"),
-                                "delta" => run.text.push_str(&s(&ev, "text")),
+                                "session" => { run.sid = s(&ev, "id"); }
+                                "delta" => { run.text.push_str(&s(&ev, "text")); }
                                 "tool" => { let i = ev.get("input").cloned().unwrap_or(Value::Null); let d = ["command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default(); run.tools.push((s(&ev, "id"), s(&ev, "name"), d)); }
                                 "done" => if b(&ev, "error") { run.error = s(&ev, "text"); },
                                 "fail" => run.error = s(&ev, "text"),
@@ -353,7 +373,10 @@ impl Api {
             let sid = me.st.lock().unwrap_or_else(|e| e.into_inner()).run.as_ref().map(|r| r.sid.clone()).unwrap_or_default();
             me.set(|st| if let Some(r) = st.run.as_mut() { r.done = true; });
             me.load_sessions(); if !sid.is_empty() { me.load_msgs(&sid); }
-            me.set(|st| { if st.run.as_ref().map(|r| r.error.is_empty()).unwrap_or(true) { st.run = None; } });
+            // a failed send says why and gives the text back instead of leaving the screen silent
+            let failed = me.st.lock().unwrap_or_else(|e| e.into_inner()).run.as_ref().map(|r| r.error.clone()).filter(|e| !e.is_empty());
+            if let Some(e) = failed { if !had_output { me.set({ let t = text.clone(); move |st| st.unsent = Some(t) }); } me.toast(e); }
+            me.set(|st| { st.run = None; });
         });
     }
 
