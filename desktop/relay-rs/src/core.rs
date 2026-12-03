@@ -1,7 +1,7 @@
 //! Claude Code's chat logs, read fast: the Rust twin of the heavy parts of relay/core.js (titles and totals, messages, search, usage).
 use crate::jsu::*;
 use crate::pricing::{cost_of, Tokens};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Map, Value};
 use std::{
     borrow::Cow,
@@ -9,7 +9,7 @@ use std::{
     fs::File,
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{atomic::{AtomicBool, Ordering}, Mutex},
     time::{Instant, UNIX_EPOCH},
 };
 
@@ -74,7 +74,7 @@ pub fn read_jsonl(file: &Path) -> Vec<Value> {
 }
 
 // ───────── titles and totals ─────────
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct R { pub title: String, pub cwd: String, pub tok: f64, pub cost: f64, pub model: String, last_id: String, last_w: f64, last_c: f64 }
 
 #[derive(Deserialize)]
@@ -131,7 +131,7 @@ fn apply_line(line: &[u8], r: &mut R) {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct SumEntry { mtime: f64, size: u64, read: u64, pos: u64, head: Vec<u8>, base: R, out: R }
 
 static SUMS: Mutex<Option<HashMap<PathBuf, SumEntry>>> = Mutex::new(None);
@@ -173,15 +173,11 @@ fn r_json(r: &R) -> Value { json!({"title": r.title, "cwd": r.cwd, "tok": r.tok,
 pub fn summaries() -> Value {
     let mut files = list_files();
     files.sort_by(|a, b| b.mtime.partial_cmp(&a.mtime).unwrap_or(std::cmp::Ordering::Equal));
-    let mut guard = SUMS.lock().unwrap();
-    let cache = guard.get_or_insert_with(HashMap::new);
-    let todo: Vec<(FileInfo, Option<SumEntry>)> = files.iter().map(|f| (f.clone(), cache.get(&f.file).cloned())).collect();
-    use rayon::prelude::*;
-    let done: Vec<(FileInfo, Option<SumEntry>)> = todo.into_par_iter().map(|(f, h)| { let e = summarize(&f, h); (f, e) }).collect();
+    warm(&files);
+    let cache = SUMS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
     let mut out = Vec::new();
-    for (f, e) in done {
-        let Some(e) = e else { continue };
-        cache.insert(f.file.clone(), e.clone());
+    for f in files {
+        let Some(e) = cache.get(&f.file).cloned() else { continue };
         let head: String = e.head.iter().map(|b| *b as char).collect();
         out.push(json!({"id": f.id, "file": f.file.to_string_lossy(), "mtime": f.mtime, "size": f.size, "title": if e.out.title.is_empty() { "Untitled".to_string() } else { e.out.title.clone() },
             "cwd": e.out.cwd, "tokens": e.out.tok, "cost": e.out.cost, "model": e.out.model, "base": r_json(&e.base), "pos": e.pos, "read": e.read, "head": head}));
@@ -247,7 +243,17 @@ fn turn_line(u: [f64; 4], ms: f64) -> String {
 struct Turn { start: i64, end: i64, ids: Vec<(String, [f64; 4])> }
 
 /// The last [tail] messages of a chat, like `messagesOf` of core.js.
+static MSGS: Mutex<Vec<((PathBuf, u64, usize), Value)>> = Mutex::new(Vec::new());
+/// The same answer again when the chat did not change (the apps ask every second or two).
 pub fn messages(file: &Path, tail: usize) -> Value {
+    let size = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
+    let key = (file.to_path_buf(), size, tail);
+    if let Some(v) = MSGS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()) { return v; }
+    let v = messages_uncached(file, tail);
+    { let mut c = MSGS.lock().unwrap_or_else(|e| e.into_inner()); c.retain(|(k, _)| k.0 != key.0 || k.2 != tail); c.push((key, v.clone())); let n = c.len(); if n > 12 { c.drain(..n - 12); } }
+    v
+}
+fn messages_uncached(file: &Path, tail: usize) -> Value {
     let size = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
     // A long chat is read from its end, in growing pieces, until the piece holds enough messages and begins with one of your prompts
     // (a turn that starts inside the piece is complete). A chat under 48 MB, or the last 48 MB of a bigger one, is what the Node relay reads too.
@@ -387,11 +393,35 @@ pub fn search(q: &str, limit: usize) -> Value {
 }
 
 pub fn summarize_cached(f: &FileInfo) -> Option<R> {
-    let mut g = SUMS.lock().unwrap();
-    let cache = g.get_or_insert_with(HashMap::new);
-    let e = summarize(f, cache.get(&f.file).cloned())?;
-    cache.insert(f.file.clone(), e.clone());
+    // the lock is only held to look up and store: reading a big chat must not block every other caller
+    let hit = { let mut g = SUMS.lock().unwrap_or_else(|e| e.into_inner()); load_sums(&mut g); g.as_ref().and_then(|c| c.get(&f.file).cloned()) };
+    let e = summarize(f, hit)?;
+    SUMS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(f.file.clone(), e.clone());
     Some(e.out)
+}
+
+fn sums_path() -> PathBuf { crate::util::home().join(".cache/hearth-relay/chat-summaries.json") }
+static SUMS_LOADED: AtomicBool = AtomicBool::new(false);
+/// First use: start from what the last run knew, so a restart does not read every chat again.
+fn load_sums(g: &mut Option<HashMap<PathBuf, SumEntry>>) {
+    if SUMS_LOADED.swap(true, Ordering::SeqCst) { return; }
+    if let Ok(x) = std::fs::read(sums_path()) { if let Ok(m) = serde_json::from_slice::<HashMap<PathBuf, SumEntry>>(&x) { g.get_or_insert_with(HashMap::new).extend(m); } }
+}
+fn save_sums() {
+    let snap = SUMS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(m) = snap { let p = sums_path(); if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); } if let Ok(b) = serde_json::to_vec(&m) { let t = p.with_extension("tmp"); if std::fs::write(&t, b).is_ok() { let _ = std::fs::rename(&t, &p); } } }
+}
+/// A small pool so reading old chats never takes every core from the window.
+fn pool() -> &'static rayon::ThreadPool { static P: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new(); P.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(2).build().expect("pool")) }
+/// Reads the chats that changed, all at once, without holding the lock.
+fn warm(files: &[FileInfo]) {
+    use rayon::prelude::*;
+    let todo: Vec<(FileInfo, Option<SumEntry>)> = { let mut g = SUMS.lock().unwrap_or_else(|e| e.into_inner()); load_sums(&mut g); let c = g.get_or_insert_with(HashMap::new);
+        files.iter().filter(|f| !c.get(&f.file).map(|h| h.mtime == f.mtime && h.size == f.size).unwrap_or(false)).map(|f| (f.clone(), c.get(&f.file).cloned())).collect() };
+    if todo.is_empty() { return; }
+    let done = pool().install(|| todo.into_par_iter().map(|(f, h)| { let e = summarize(&f, h); (f, e) }).collect::<Vec<_>>());
+    { let mut g = SUMS.lock().unwrap_or_else(|e| e.into_inner()); let c = g.get_or_insert_with(HashMap::new); for (f, e) in done { if let Some(e) = e { c.insert(f.file.clone(), e); } } }
+    save_sums();
 }
 
 /// The words around the first match of [needle] in one chat line, when it is a user or assistant message that really contains it.
@@ -569,6 +599,7 @@ fn open_claudes() -> HashMap<String, i32> {
 pub fn sessions(active: &std::collections::HashSet<String>, keep: Option<&dyn Fn(&FileInfo, &Summary) -> bool>, limit: usize, quiet: &std::collections::HashSet<String>) -> Vec<Value> {
     let mut files = list_files();
     files.sort_by(|a, b| b.mtime.partial_cmp(&a.mtime).unwrap_or(std::cmp::Ordering::Equal));
+    warm(&files[..files.len().min(limit * 2)]);
     let now = crate::util::now_ms();
     let mut open = open_claudes();
     let has_proc = cfg!(target_os = "linux") && std::env::var("FLATPAK_ID").is_err();
@@ -791,4 +822,22 @@ pub fn report(days: i64, extra: &[FileInfo]) -> Value {
         "tools": tools.into_iter().take(8).map(|(k, v)| (k, num(v))).collect::<serde_json::Map<String, Value>>(),
         "note": "Cost is what these tokens would cost at Anthropic API prices. A Pro or Max subscription is not billed per token.",
     })
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    #[test]
+    fn summaries_survive_a_restart_and_messages_are_cached() {
+        let e = SumEntry { mtime: 1.0, size: 2, read: 2, pos: 2, head: vec![1, 2], base: R::default(), out: R { title: "Hi".into(), ..R::default() } };
+        let mut m = HashMap::new(); m.insert(PathBuf::from("/tmp/a b.jsonl"), e);
+        let back: HashMap<PathBuf, SumEntry> = serde_json::from_slice(&serde_json::to_vec(&m).unwrap()).unwrap();
+        assert_eq!(back[&PathBuf::from("/tmp/a b.jsonl")].out.title, "Hi");
+        let d = std::env::temp_dir().join(format!("hn-msgs-{}", std::process::id())); std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("c.jsonl");
+        std::fs::write(&f, "{\"type\":\"user\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"message\":{\"content\":\"hello\"}}\n").unwrap();
+        let a = messages(&f, 10); let b = messages(&f, 10);
+        assert_eq!(a, b); assert_eq!(a.as_array().map(|x| x.len()), Some(1));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
