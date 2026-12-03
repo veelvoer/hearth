@@ -119,7 +119,7 @@ impl App {
             else { if pv["_error"].is_null() { self.mode = { let m = s_str(&pv, "mode"); if m.is_empty() { "auto".into() } else { m } }; self.model = s_str(&pv, "model"); self.effort = s_str(&pv, "effort"); } self.prefs_for.insert(id.to_string()); } }
         let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 68.0), Sense::hover());
         let sub = { let mut parts: Vec<String> = vec![]; parts.push(if sess.talk { "Talks".to_string() } else { sess.cwd.rsplit('/').next().unwrap_or("").to_string() }); if !sess.model.is_empty() { parts.push(pretty_model(&sess.model)); }
-            parts.push(if sess.machine.is_empty() { crate::settings::hostname() } else { sess.machine.clone() }); if busy { parts.push("working now".into()); } parts.retain(|x| !x.is_empty()); parts.join(" · ") };
+            parts.push(if sess.machine.is_empty() { crate::settings::hostname() } else { sess.machine.clone() }); if busy { let e = self.st.lock().unwrap().msgs.get(id).cloned().and_then(|m| self.eta(id, &m)); parts.push(match e { Some((_, Some(l))) => format!("working now · {l}"), Some((el, None)) => format!("working for {el}"), None => "working now".into() }); } parts.retain(|x| !x.is_empty()); parts.join(" · ") };
         ui::fit_text(ui.painter(), pos2(hr.left() + 22.0, hr.top() + 26.0), egui::Align2::LEFT_CENTER, &if title.is_empty() { "Chat".to_string() } else { title.clone() }, ui::medium(18.0), t.on_surface, hr.width() - 150.0);
         ui::fit_text(ui.painter(), pos2(hr.left() + 22.0, hr.top() + 50.0), egui::Align2::LEFT_CENTER, &sub, egui::FontId::proportional(12.5), t.on_variant, hr.width() - 150.0);
         let ir = egui::Rect::from_min_size(pos2(hr.right() - 120.0, hr.top() + 14.0), vec2(112.0, 40.0));
@@ -178,28 +178,39 @@ impl App {
         if close { self.rename_id = None; self.form.remove("rename"); ctx.data_mut(|d| d.remove::<f64>(Id::new("rename_t0"))); }
     }
 
-    /// A few quiet lines that say what Claude did (the commands themselves stay hidden).
-    fn activity(&self, ui: &mut Ui, pad: f32, w: f32, tools: &[&Msg]) {
+    /// What Claude did, one plain sentence per step (hover a step for the command itself).
+    fn activity(&mut self, ui: &mut Ui, pad: f32, w: f32, tools: &[&Msg], key: &str) {
         let t = self.t;
-        let names = |kinds: &[&str]| -> Vec<String> { tools.iter().filter(|m| kinds.contains(&m.name.as_str())).map(|m| short_name(&m.detail)).filter(|x| !x.is_empty()).collect() };
-        let count = |kinds: &[&str]| tools.iter().filter(|m| kinds.contains(&m.name.as_str())).count();
-        let many = |verb: &str, list: Vec<String>, n: usize, noun: &str| -> String { let mut u: Vec<String> = vec![]; for x in list { if !u.contains(&x) { u.push(x); } }
-            match u.len() { 0 => if n == 1 { format!("{verb} a {noun}") } else { format!("{verb} {n} {noun}s") }, 1 => format!("{verb} {}", u[0]), k => format!("{verb} {} and {} more {noun}{}", u[0], k - 1, if k - 1 == 1 { "" } else { "s" }) } };
-        let mut lines: Vec<(&str, String)> = vec![];
-        let n = count(&["Read"]); if n > 0 { lines.push(("file", many("Read", names(&["Read"]), n, "file"))); }
-        let n = count(&["Edit", "MultiEdit", "NotebookEdit"]); if n > 0 { lines.push(("pencil", many("Edited", names(&["Edit", "MultiEdit", "NotebookEdit"]), n, "file"))); }
-        let n = count(&["Write"]); if n > 0 { lines.push(("pencil", many("Wrote", names(&["Write"]), n, "file"))); }
-        let n = count(&["Bash"]); if n > 0 { lines.push(("terminal", if n == 1 { "Ran a command".to_string() } else { format!("Ran {n} commands") })); }
-        let n = count(&["Grep", "Glob"]); if n > 0 { lines.push(("search", "Searched the project".to_string())); }
-        let n = count(&["WebSearch", "WebFetch"]); if n > 0 { lines.push(("globe", "Looked something up online".to_string())); }
-        let n = count(&["Task"]); if n > 0 { lines.push(("bot", "Asked a helper".to_string())); }
-        let other = tools.iter().filter(|m| !["Read", "Edit", "MultiEdit", "NotebookEdit", "Write", "Bash", "Grep", "Glob", "WebSearch", "WebFetch", "Task"].contains(&m.name.as_str())).count();
-        if other > 0 { lines.push(("tool", if other == 1 { "Used a tool".to_string() } else { format!("Used {other} tools") })); }
-        if lines.is_empty() { return; }
-        ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w);
-            for (ic, text) in &lines { ui.horizontal(|ui| { let (r, _) = ui.allocate_exact_size(vec2(18.0, 20.0), Sense::hover()); svg::icon(ui.painter(), ic, r.center(), 14.0, t.on_variant); ui.label(ui::muted(&t, text, 12.5)); }); }
+        let steps: Vec<(&'static str, String, &Msg)> = tools.iter().map(|m| (step_icon(&m.name), explain(&m.name, &m.detail, &m.desc), *m)).collect();
+        if steps.is_empty() { return; }
+        let open = self.open_tools.contains(key); let shown = if open || steps.len() <= 6 { steps.len() } else { 5 };
+        ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); ui.spacing_mut().item_spacing.y = 1.0;
+            for (ic, text, m) in steps.iter().take(shown) {
+                let resp = ui.horizontal(|ui| { let (r, _) = ui.allocate_exact_size(vec2(18.0, 20.0), Sense::hover()); svg::icon(ui.painter(), ic, r.center(), 14.0, if m.error { t.error } else { t.on_variant }); ui.label(ui::muted(&t, text, 12.5)); }).response;
+                if !m.detail.is_empty() || !m.result.is_empty() { resp.on_hover_ui(|ui| { ui.set_max_width(520.0);
+                    if !m.detail.is_empty() { ui.label(RichText::new(m.detail.chars().take(400).collect::<String>()).monospace().size(11.5).color(t.on_surface)); }
+                    if !m.result.is_empty() { ui.add_space(4.0); ui.label(RichText::new(m.result.chars().take(500).collect::<String>()).monospace().size(11.0).color(t.on_variant)); } }); }
+            }
+            if steps.len() > 6 { let label = if open { "Show fewer steps".to_string() } else { format!("Show all {} steps", steps.len()) };
+                if ui::button(ui, &t, &label, Kind::Text, true).clicked() { if open { self.open_tools.remove(key); } else { self.open_tools.insert(key.to_string()); } } }
         }); });
         ui.add_space(6.0);
+    }
+
+    /// How long Claude has been working on this chat and how long it will probably take: from the plan (steps done) or from how long the earlier answers took.
+    pub fn eta(&self, id: &str, msgs: &[Msg]) -> Option<(String, Option<String>)> {
+        let start = msgs.iter().rev().find(|m| m.role == "user" && m.ts > 0.0).map(|m| m.ts)?;
+        let elapsed = (chrono::Utc::now().timestamp_millis() as f64 - start).max(0.0);
+        if elapsed > 8.0 * 3600e3 { return None; }
+        let steps = self.st.lock().unwrap().plans.get(id).cloned().unwrap_or_default();
+        let total_est: Option<f64> = {
+            let done = steps.iter().filter(|x| x.status == "completed").count() as f64; let doing = steps.iter().filter(|x| x.status == "in_progress").count() as f64;
+            if !steps.is_empty() && done >= 1.0 { let f = ((done + 0.5 * doing) / steps.len() as f64).clamp(0.05, 0.98); Some(elapsed / f) }
+            else { let mut d: Vec<f64> = msgs.iter().filter(|m| m.role == "assistant").filter_map(|m| footer_secs(&m.text)).filter(|x| *x >= 8.0).map(|x| x * 1000.0).collect(); d.truncate(40);
+                if d.len() >= 2 { d.sort_by(|a, b| a.partial_cmp(b).unwrap()); Some(d[d.len() / 2]) } else { None } }
+        };
+        let left = total_est.map(|tot| { let rem = tot - elapsed; if rem < 0.0 { "taking longer than usual".to_string() } else if rem < 45_000.0 { "less than a minute left".to_string() } else { format!("about {} left", span(rem.max(60_000.0))) } });
+        Some((span(elapsed), left))
     }
 
     fn side_panel(&mut self, ui: &mut Ui, id: &str, sess: &Sess) {
@@ -232,7 +243,7 @@ impl App {
             for (i, m) in msgs.iter().enumerate() {
                 // the simple view: the commands are not shown, but a sentence says what Claude did before it answered
                 if m.role == "tool" { if !is_plan_tool(&m.name) { group.push(m); } continue; }
-                if !group.is_empty() { self.activity(ui, pad, w, &group); group.clear(); }
+                if !group.is_empty() { self.activity(ui, pad, w, &group, &format!("{id}:g{i}")); group.clear(); }
                 let key = format!("{id}:{i}");
                 let age = if i >= known && t.motion { self.msg_seen.entry(key).or_insert_with(std::time::Instant::now).elapsed().as_secs_f32() } else { 9.0 };
                 ui::enter(ui, 0.0, age, 40.0, |ui| { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.message(ui, id, i, m); }); }); });
@@ -241,16 +252,21 @@ impl App {
             if let Some(r) = &run { if !r.done { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w);
                 if !r.text.is_empty() { md::render(ui, &r.text, &t); }
                 let status = r.tools.iter().rev().find(|x| !is_plan_tool(&x.0)).map(|x| status_line(&x.0, &x.1)).unwrap_or_else(|| (if r.text.is_empty() { "Thinking…" } else { "Writing…" }).to_string());
-                ui.horizontal(|ui| { ui::spinner(ui, &t, 16.0); ui.label(ui::muted(&t, &status, 13.0)); });
+                // the steps so far, in plain words, then what it is doing now and how long it will take
+                let recent: Vec<&(String, String, String)> = r.tools.iter().filter(|x| !is_plan_tool(&x.0)).rev().skip(1).take(4).collect::<Vec<_>>().into_iter().rev().collect();
+                for x in recent { ui.horizontal(|ui| { let (rr, _) = ui.allocate_exact_size(vec2(18.0, 20.0), Sense::hover()); svg::icon(ui.painter(), step_icon(&x.0), rr.center(), 14.0, t.on_variant); ui.label(ui::muted(&t, &explain(&x.0, &x.1, ""), 12.5)); }); }
+                let more = self.eta(id, &msgs).map(|(el, left)| format!("{el}{}", left.map(|l| format!(" · {l}")).unwrap_or_default())).unwrap_or_default();
+                ui.horizontal(|ui| { ui::spinner(ui, &t, 16.0); ui.label(ui::muted(&t, &status, 13.0)); if !more.is_empty() { ui.label(ui::muted(&t, &format!("· {more}"), 12.0)); } });
             }); }); } }
-            if !group.is_empty() { self.activity(ui, pad, w, &group); group.clear(); }
+            if !group.is_empty() { self.activity(ui, pad, w, &group, &format!("{id}:gend")); group.clear(); }
             // a chat that Claude is working on elsewhere (or that has only commands so far): say what it is doing
             let live_here = run.as_ref().map(|r| !r.done).unwrap_or(false);
             let sbusy = self.st.lock().unwrap().sessions.iter().any(|x| x.id == id && x.busy);
             let visible = msgs.iter().any(|m| m.role != "tool");
             if sbusy && !live_here {
                 let word = msgs.iter().rev().find(|m| m.role == "tool" && !is_plan_tool(&m.name)).map(|m| status_line(&m.name, &m.detail)).unwrap_or_else(|| "Thinking…".to_string());
-                ui.horizontal(|ui| { ui.add_space(pad); ui::spinner(ui, &t, 16.0); ui.label(ui::muted(&t, &word, 13.0)); });
+                let more = self.eta(id, &msgs).map(|(el, left)| format!("{el}{}", left.map(|l| format!(" · {l}")).unwrap_or_default())).unwrap_or_default();
+                ui.horizontal(|ui| { ui.add_space(pad); ui::spinner(ui, &t, 16.0); ui.label(ui::muted(&t, &word, 13.0)); if !more.is_empty() { ui.label(ui::muted(&t, &format!("· {more}"), 12.0)); } });
             } else if !visible && !live_here && !msgs.is_empty() {
                 ui.horizontal(|ui| { ui.add_space(pad); ui.label(ui::muted(&t, "Claude only ran commands here. Nothing to show in the simple view.", 13.0)); });
             } else if msgs.is_empty() && !live_here && self.st.lock().unwrap().msgs.contains_key(id) {
@@ -425,6 +441,7 @@ impl App {
         if busy { self.queue.entry(id.to_string()).or_default().push(text); return; }
         let cwd = if id.is_empty() { if self.new_cwd.is_empty() { self.st.lock().unwrap().root.clone() } else { self.new_cwd.clone() } } else { String::new() };
         let kind = if id.is_empty() && self.new_talk { "talk" } else { "code" };
+        if id.is_empty() { self.following = true; }
         self.api.send(id.to_string(), text, cwd, self.mode.clone(), self.model.clone(), self.effort.clone(), kind);
     }
 
@@ -533,5 +550,80 @@ fn status_line(tool: &str, detail: &str) -> String {
         "Edit" | "MultiEdit" | "NotebookEdit" if !f.is_empty() => format!("Editing {f}…"), "Write" if !f.is_empty() => format!("Writing {f}…"),
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => "Writing code…".into(),
         "Grep" | "Glob" => "Searching the project…".into(), "WebSearch" | "WebFetch" => "Looking something up online…".into(), "Task" => "Asking a helper…".into(), _ => "Working…".into(),
+    }
+}
+
+fn step_icon(tool: &str) -> &'static str { match tool { "Read" => "file", "Edit" | "MultiEdit" | "NotebookEdit" | "Write" => "pencil", "Bash" => "terminal", "Grep" | "Glob" => "search", "WebSearch" | "WebFetch" => "globe", "Task" => "bot", _ => "tool" } }
+fn cap(s: &str) -> String { let mut c = s.chars(); match c.next() { Some(f) => f.to_uppercase().collect::<String>() + c.as_str(), None => String::new() } }
+fn trunc(s: &str, n: usize) -> String { let t: String = s.chars().take(n).collect(); if s.chars().count() > n { format!("{t}…") } else { t } }
+/// One plain sentence for a step Claude took.
+pub fn explain(name: &str, detail: &str, desc: &str) -> String {
+    let f = short_name(detail);
+    match name {
+        "Read" => if f.is_empty() { "Read a file".into() } else { format!("Read {f}") },
+        "Edit" | "MultiEdit" | "NotebookEdit" => if f.is_empty() { "Edited a file".into() } else { format!("Edited {f}") },
+        "Write" => if f.is_empty() { "Wrote a file".into() } else { format!("Wrote {f}") },
+        "Grep" => format!("Searched for “{}”", trunc(detail, 40)), "Glob" => format!("Looked for files like {}", trunc(detail, 40)),
+        "WebFetch" => "Opened a web page".into(), "WebSearch" => "Searched the web".into(), "Task" => "Asked a helper".into(),
+        "Bash" => if !desc.trim().is_empty() { cap(desc.trim().trim_end_matches('.')) } else { explain_cmd(detail) },
+        other => format!("Used {other}"),
+    }
+}
+/// What a shell command does, in words.
+fn explain_cmd(cmd: &str) -> String {
+    let parts: Vec<&str> = cmd.split(|c| c == '\n').next().unwrap_or("").split("&&").map(|p| p.trim()).filter(|p| !p.is_empty() && !p.starts_with("cd ") && !p.starts_with("export ") && !p.starts_with("sleep ") && !p.starts_with("set ")).collect();
+    let main = parts.first().copied().unwrap_or(cmd.trim()); let main = main.split('|').next().unwrap_or(main).trim();
+    let tok: Vec<&str> = main.split_whitespace().collect(); let first = tok.first().copied().unwrap_or("").rsplit('/').next().unwrap_or("");
+    let second = tok.get(1).copied().unwrap_or("");
+    let file = || tok.iter().skip(1).find(|x| !x.starts_with('-')).map(|x| short_name(x)).unwrap_or_default();
+    if main.contains("<<") && (first == "python" || first == "python3" || first == "node" || first == "bash" || first == "sh" || first == "cat" || first == "ruby") { return if first == "cat" { format!("Wrote {}", main.rsplit('>').next().map(|x| short_name(x.trim())).filter(|x| !x.is_empty()).unwrap_or_else(|| "a file".into())) } else { "Ran a script".into() }; }
+    match first {
+        "cargo" => match second { "build" => "Built the project", "test" => "Ran the tests", "check" => "Checked that the code compiles", "run" => "Ran the program", "fmt" => "Formatted the code", "clippy" => "Checked the code style", _ => "Ran cargo" }.into(),
+        "npm" | "pnpm" | "yarn" | "npx" => match second { "install" | "i" | "add" => "Installed packages".to_string(), "test" => "Ran the tests".to_string(), "run" => format!("Ran the {} script", tok.get(2).copied().unwrap_or("")), "ci" => "Installed packages".to_string(), _ => "Ran a Node command".to_string() },
+        "git" => match second { "status" => "Checked what changed", "diff" => "Looked at the changes", "add" => "Staged the changes", "commit" => "Saved the changes (commit)", "push" => "Pushed to GitHub", "pull" | "fetch" => "Fetched changes", "log" | "show" => "Looked at the history", "tag" => "Made a tag", "checkout" | "switch" => "Switched branch", "stash" => "Put changes aside", _ => "Ran git" }.into(),
+        "gh" => match second { "run" => "Checked the build on GitHub", "release" => "Checked a release on GitHub", "pr" => "Worked with a pull request", _ => "Used GitHub" }.into(),
+        "ls" | "tree" | "du" | "df" => "Listed files".into(), "pwd" | "whoami" | "date" | "uname" => "Checked the system".into(),
+        "cat" | "head" | "tail" | "less" | "bat" => { let f = file(); if f.is_empty() { "Read a file".into() } else { format!("Read {f}") } }
+        "grep" | "rg" | "ack" | "ag" => "Searched the code".into(), "find" | "fd" | "locate" => "Looked for files".into(), "wc" | "sort" | "uniq" => "Counted and sorted text".into(),
+        "mkdir" => "Made a folder".into(), "rm" | "rmdir" | "trash" => "Deleted files".into(), "mv" => "Moved files".into(), "cp" => "Copied files".into(), "touch" => "Made an empty file".into(), "chmod" | "chown" => "Changed permissions".into(), "ln" => "Made a link".into(),
+        "curl" | "wget" | "http" => "Fetched something from the web".into(), "ssh" | "scp" | "rsync" => "Worked on another computer".into(),
+        "python" | "python3" | "node" | "ruby" | "perl" | "bash" | "sh" | "fish" => "Ran a script".into(), "sed" | "awk" => "Edited text with a command".into(),
+        "pkill" | "kill" | "killall" => "Stopped a program".into(), "make" | "cmake" | "ninja" | "gradle" | "./gradlew" => "Built the project".into(), "docker" | "podman" => "Ran a container command".into(),
+        "echo" | "printf" => "Wrote a note".into(), "sleep" | "wait" => "Waited".into(), "tar" | "unzip" | "zip" | "gzip" => "Packed or unpacked files".into(), "diff" | "cmp" => "Compared files".into(), "open" | "xdg-open" => "Opened something".into(),
+        "grim" | "import" | "scrot" => "Took a screenshot".into(), "xdotool" | "ydotool" => "Used the mouse and keyboard".into(),
+        "" => "Ran a command".into(),
+        _ => format!("Ran {}", trunc(main, 50)),
+    }
+}
+/// "1h 4m", "9m 19s", "40s".
+fn span(ms: f64) -> String { let s = (ms / 1000.0).round() as i64; if s < 60 { format!("{s}s") } else if s < 600 { format!("{}m {}s", s / 60, s % 60) } else if s < 3600 { format!("{} min", s / 60) } else { format!("{}h {}m", s / 3600, (s % 3600) / 60) } }
+/// The time at the end of "37 output · 21k input · 9m 19s".
+fn footer_secs(text: &str) -> Option<f64> {
+    if !text.contains(" output · ") { return None; }
+    let last = text.rsplit(" · ").next()?; let mut total = 0.0; let mut any = false;
+    for tok in last.split_whitespace() { let (num, unit) = tok.split_at(tok.len().saturating_sub(1)); if let Ok(v) = num.parse::<f64>() { match unit { "h" => { total += v * 3600.0; any = true } "m" => { total += v * 60.0; any = true } "s" => { total += v; any = true } _ => {} } } }
+    if any { Some(total) } else { None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn steps_are_explained_in_plain_words() {
+        assert_eq!(explain("Read", "/a/b/chats.rs", ""), "Read chats.rs");
+        assert_eq!(explain("Edit", "/a/b/app.rs", ""), "Edited app.rs");
+        assert_eq!(explain("Bash", "cd /x && cargo build --release 2>&1 | tail", ""), "Built the project");
+        assert_eq!(explain("Bash", "cd /x && git commit -q -m hi", ""), "Saved the changes (commit)");
+        assert_eq!(explain("Bash", "python3 - <<'E'\nprint(1)\nE", ""), "Ran a script");
+        assert_eq!(explain("Bash", "ls -la", ""), "Listed files");
+        assert_eq!(explain("Bash", "whatever-tool --flag", "Check the build."), "Check the build");
+        assert_eq!(explain("Bash", "fancytool a b", ""), "Ran fancytool a b");
+    }
+    #[test]
+    fn the_time_of_an_earlier_answer_is_read() {
+        assert_eq!(footer_secs("37 output · 21k input · 9m 19s"), Some(559.0));
+        assert_eq!(footer_secs("45 output · 21k input · 1s"), Some(1.0));
+        assert_eq!(footer_secs("just text"), None);
+        assert_eq!(span(559_000.0), "9m 19s"); assert_eq!(span(3_900_000.0), "1h 5m");
     }
 }

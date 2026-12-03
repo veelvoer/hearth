@@ -136,7 +136,7 @@ mod tests {
     use std::io::{Read, Write};
     fn fake_server() -> u16 {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); let port = l.local_addr().unwrap().port();
-        std::thread::spawn(move || { for st in l.incoming() { let Ok(mut st) = st else { break }; let mut buf = [0u8; 2048]; let n = st.read(&mut buf).unwrap_or(0); let req = String::from_utf8_lossy(&buf[..n]).to_string();
+        std::thread::spawn(move || { for st in l.incoming() { let Ok(mut st) = st else { break }; let mut data: Vec<u8> = vec![]; let mut buf = [0u8; 2048]; loop { let n = st.read(&mut buf).unwrap_or(0); if n == 0 { break; } data.extend_from_slice(&buf[..n]); let txt = String::from_utf8_lossy(&data).to_string(); if let Some(i) = txt.find("\r\n\r\n") { let cl = txt.to_lowercase().split("content-length:").nth(1).and_then(|x| x.split("\r\n").next()).and_then(|x| x.trim().parse::<usize>().ok()).unwrap_or(0); if txt.len() >= i + 4 + cl { break; } } } let req = String::from_utf8_lossy(&data).to_string();
             let body = if req.starts_with("POST /pair") { if req.contains("123456") { r#"{"token":"secret-key","name":"Friend"}"#.to_string() } else { r#"{"error":"bad"}"#.to_string() } } else if req.contains("secret-key") { r#"{"version":"1.2.3"}"#.to_string() } else { r#"{"error":"no"}"#.to_string() };
             let code = if req.starts_with("POST /pair") && !req.contains("123456") { "403 Forbidden" } else if req.starts_with("GET /status") && !req.contains("secret-key") { "401 Unauthorized" } else { "200 OK" };
             let _ = st.write_all(format!("HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).as_bytes()); } });

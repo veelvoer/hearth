@@ -14,7 +14,7 @@ pub fn arr(v: &Value) -> Vec<Value> { v.as_array().cloned().unwrap_or_default() 
 #[derive(Clone, Default)]
 pub struct Sess { pub id: String, pub title: String, pub cwd: String, pub mtime: f64, pub busy: bool, pub talk: bool, pub live: bool, pub pinned: bool, pub model: String, pub tokens: f64, pub cost: f64, pub machine: String }
 #[derive(Clone, Default)]
-pub struct Msg { pub role: String, pub text: String, pub name: String, pub detail: String, pub result: String, pub error: bool, pub ts: f64 }
+pub struct Msg { pub role: String, pub text: String, pub name: String, pub detail: String, pub desc: String, pub result: String, pub error: bool, pub ts: f64 }
 #[derive(Clone, Default)]
 pub struct Step { pub text: String, pub status: String }
 #[derive(Clone, Default)]
@@ -32,7 +32,7 @@ pub struct Run { pub key: String, pub sid: String, pub text: String, pub tools: 
 
 #[derive(Default)]
 pub struct Store {
-    pub online: bool, pub fails: u8, pub hub_state: u8, pub hub_linked: bool, pub hub_err: String, pub err: String, pub version: String, pub linked: String,
+    pub hub_tags: Value, pub online: bool, pub fails: u8, pub hub_state: u8, pub hub_linked: bool, pub hub_err: String, pub err: String, pub version: String, pub linked: String,
     pub sessions: Vec<Sess>, pub loaded: bool,
     pub msgs: HashMap<String, Vec<Msg>>, pub plans: HashMap<String, Vec<Step>>,
     pub asks: Vec<Ask>,
@@ -104,7 +104,9 @@ impl Api {
     pub fn load_sessions(&self) {
         match self.call("GET", "/sessions", None) {
             Ok(v) => {
-                let tags = self.call("GET", "/chat-tags", None).ok().map(|t| t.get("tags").cloned().unwrap_or(json!({}))).unwrap_or(json!({}));
+                let mut tags = self.call("GET", "/chat-tags", None).ok().map(|t| t.get("tags").cloned().unwrap_or(json!({}))).unwrap_or(json!({}));
+                // pins and names made on the server (by the phone or another computer) count too
+                { let ht = self.st.lock().unwrap().hub_tags.clone(); if let (Some(o), Some(h)) = (tags.as_object_mut(), ht.as_object()) { for (k, v) in h { let e = o.entry(k.clone()).or_insert_with(|| json!({})); if let (Some(eo), Some(vo)) = (e.as_object_mut(), v.as_object()) { for (kk, vv) in vo { eo.entry(kk.clone()).or_insert_with(|| vv.clone()); } } } } }
                 let mut l: Vec<Sess> = arr(&v).iter().filter(|x| !s(x, "id").is_empty()).map(|x| {
                     let id = s(x, "id"); let t = tags.get(&id).cloned().unwrap_or(json!({}));
                     Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: s(x, "machine"), id }
@@ -117,7 +119,7 @@ impl Api {
     }
     pub fn load_msgs(&self, id: &str) {
         if let Ok(v) = self.call("GET", &format!("/sessions/{id}/messages?tail=120"), None) {
-            let l: Vec<Msg> = arr(&v).iter().map(|m| Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: { let i = m.get("input").cloned().unwrap_or(Value::Null); ["command", "file_path", "pattern", "path", "url", "description"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default() }, result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts") }).collect();
+            let l: Vec<Msg> = arr(&v).iter().map(|m| Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: { let i = m.get("input").cloned().unwrap_or(Value::Null); ["command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default() }, desc: m.get("input").and_then(|i| i.get("description")).and_then(|x| x.as_str()).unwrap_or("").to_string(), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts") }).collect();
             let id = id.to_string(); self.set(move |st| { st.msgs.insert(id, l); });
         }
         if let Ok(v) = self.call("GET", &format!("/sessions/{id}/plan"), None) {
@@ -295,7 +297,7 @@ impl Api {
         std::thread::spawn(move || { let r = me.support_call(&m, &p, body, &t); me.put(&k, match r { Ok(v) => v, Err(e) => json!({"_error": e}) }); });
     }
     pub fn stop(self: &Arc<Self>, id: String) { let me = self.clone(); std::thread::spawn(move || { let _ = me.call("POST", "/stop", Some(json!({"session": id}))); me.load_sessions(); }); }
-    pub fn pin(self: &Arc<Self>, id: String, on: bool) { let me = self.clone(); std::thread::spawn(move || { let _ = me.call("POST", "/chat-tags", Some(json!({"id": id, "pin": on}))); me.load_sessions(); }); }
+    pub fn pin(self: &Arc<Self>, id: String, on: bool) { let me = self.clone(); std::thread::spawn(move || { let _ = me.call("POST", "/chat-tags", Some(json!({"id": id, "pin": on}))); me.set({ let id = id.clone(); move |st| { if let Some(o) = st.hub_tags.as_object_mut() { if on { o.insert(id, json!({"pin": true})); } else { o.remove(&id); } } } }); if me.hub().0 != me.base { let _ = me.hcall("POST", "/chat-tags", Some(json!({"id": id, "pin": on}))); } me.load_sessions(); }); }
     pub fn set_safety(self: &Arc<Self>, patch: Value) { let me = self.clone(); std::thread::spawn(move || { if let Err(e) = me.call("POST", "/admin/safety", Some(patch)) { me.toast(e); } me.load_safety(); }); }
     pub fn improve(self: &Arc<Self>, text: String) {
         self.set(|st| { st.improving = true; st.improved = None; });
@@ -350,7 +352,7 @@ impl Api {
         let linked = self.hub().0 != self.base;
         if !linked { self.set(|st| { st.hub_linked = false; st.hub_state = 0; st.hub_err.clear(); }); return; }
         match self.hcall("GET", "/status", None) {
-            Ok(_) => self.set(|st| { st.hub_linked = true; st.hub_state = 0; st.hub_err.clear(); }),
+            Ok(_) => { let tags = self.hcall("GET", "/chat-tags", None).ok().map(|t| t.get("tags").cloned().unwrap_or(json!({}))); self.set(move |st| { st.hub_linked = true; st.hub_state = 0; st.hub_err.clear(); if let Some(t) = tags { st.hub_tags = t; } }); }
             Err(e) => self.set(move |st| { st.hub_linked = true; st.hub_err = e; st.hub_state = if st.hub_state >= 1 { 2 } else { 1 }; }),
         }
     }
