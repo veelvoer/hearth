@@ -255,6 +255,8 @@ impl App {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 if ui::button(ui, &t, "Check", Kind::Outlined, true).clicked() { self.api.check_update(); }
+                let srv_old = !sv.is_empty() && !latest.is_empty() && vnum(&latest) > vnum(&sv);
+                if srv_old && ui::button(ui, &t, "Update server", Kind::Filled, true).clicked() { self.api.update_server(); }
                 if newer && ui::button(ui, &t, "Update now", Kind::Filled, true).clicked() { if cfg!(any(target_os = "linux", windows)) { self.api.install_update(latest.clone()); } else { open_url(&s(&up, "url")); } }
                 if ui::button(ui, &t, "What changed", Kind::Outlined, true).clicked() { open_url("https://github.com/veelvoer/hearth/releases"); }
             });

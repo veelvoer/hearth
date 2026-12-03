@@ -206,6 +206,18 @@ impl Api {
     }
     pub fn set_opts(self: &Arc<Self>, patch: Value) { let me = self.clone(); std::thread::spawn(move || { if let Err(e) = me.call("POST", "/admin/options", Some(patch)) { me.toast(e); } me.fetch("opts", "/admin/options"); }); }
     /// Looks on GitHub for a newer version of Hearth.
+    /// Asks the linked server (else the relay of this computer) to update itself; it restarts a moment later.
+    pub fn update_server(self: &Arc<Self>) {
+        let me = self.clone(); me.toast("Asking the server to update…");
+        std::thread::spawn(move || {
+            match me.hcall("POST", "/admin/update", Some(json!({}))) {
+                Ok(v) if b(&v, "restarting") => me.toast("The server is updating and restarts in a moment. Check again in a minute."),
+                Ok(_) => me.toast("The server is already up to date."),
+                Err(e) => me.toast(e),
+            }
+            std::thread::sleep(Duration::from_secs(20)); me.hfetch("hubstatus", "/status", false);
+        });
+    }
     pub fn check_update(self: &Arc<Self>) {
         let me = self.clone();
         std::thread::spawn(move || {
