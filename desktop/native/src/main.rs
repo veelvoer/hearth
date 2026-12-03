@@ -30,7 +30,26 @@ fn data_dir() -> PathBuf {
 
 /// Where crashes are written (and the marker that says the app is running).
 fn state_dir() -> PathBuf { let d = hearth_relay::util::home().join(".cache/hearth-native"); let _ = std::fs::create_dir_all(&d); d }
+/// Leaves the marker behind only for real crashes: restarts and signals are not crashes.
+pub fn clean_exit() -> ! { let _ = std::fs::remove_file(state_dir().join("running")); std::process::exit(0) }
+#[cfg(unix)]
+extern "C" fn on_term(_: libc::c_int) {
+    let mut p = [0u8; 512]; let h = hearth_relay::util::home().join(".cache/hearth-native/running"); let b = h.as_os_str().as_encoded_bytes();
+    if b.len() < 500 { p[..b.len()].copy_from_slice(b); unsafe { libc::unlink(p.as_ptr() as *const libc::c_char); libc::_exit(0); } }
+}
+#[cfg(unix)]
+extern "C" fn on_fatal(sig: libc::c_int) {
+    // async-signal-safe: raw write of a short line, then die with the default action
+    let msg = match sig { libc::SIGSEGV => "SIGSEGV (memory fault in native code)", libc::SIGBUS => "SIGBUS", libc::SIGABRT => "SIGABRT (abort in native code)", libc::SIGILL => "SIGILL", _ => "fatal signal" };
+    let line = format!("--- fatal signal · Hearth {}\n{}\n\n", env!("CARGO_PKG_VERSION"), msg);
+    let path = std::ffi::CString::new(hearth_relay::util::home().join(".cache/hearth-native/crash.log").as_os_str().as_encoded_bytes()).unwrap_or_default();
+    unsafe { let fd = libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND, 0o644); if fd >= 0 { libc::write(fd, line.as_ptr() as *const _, line.len()); libc::close(fd); } libc::signal(sig, libc::SIG_DFL); libc::raise(sig); }
+}
 fn install_crash_log() {
+    #[cfg(unix)] unsafe {
+        for s in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] { libc::signal(s, on_term as usize); }
+        for s in [libc::SIGSEGV, libc::SIGBUS, libc::SIGABRT, libc::SIGILL] { libc::signal(s, on_fatal as usize); }
+    }
     let run = state_dir().join("running");
     if let Ok(t) = std::fs::read_to_string(&run) { let pid = t.trim().to_string(); if !pid.is_empty() && !std::path::Path::new(&format!("/proc/{pid}")).exists() && cfg!(target_os = "linux") { std::env::set_var("HEARTH_CRASHED", "1"); } else if !pid.is_empty() && !cfg!(target_os = "linux") { std::env::set_var("HEARTH_CRASHED", "1"); } }
     let _ = std::fs::write(&run, std::process::id().to_string());

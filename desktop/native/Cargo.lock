@@ -1243,13 +1243,14 @@ dependencies = [
 
 [[package]]
 name = "hearth-native"
-version = "1.51.14"
+version = "1.51.16"
 dependencies = [
  "chrono",
  "eframe",
  "egui_extras",
  "hearth-relay",
  "image",
+ "libc",
  "serde_json",
  "tiny-skia",
  "tokio",
@@ -1259,7 +1260,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-relay"
-version = "1.51.14"
+version = "1.51.16"
 dependencies = [
  "axum",
  "base64 0.22.1",

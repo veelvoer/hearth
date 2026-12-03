@@ -1,10 +1,11 @@
 [package]
 name = "hearth-native"
-version = "1.51.16"
+version = "1.51.17"
 edition = "2021"
 description = "Hearth for the desktop, native: no web page inside, just fast drawing on the GPU"
 
 [dependencies]
+libc = "0.2"
 hearth-relay = { path = "../relay-rs" }
 eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
 ureq = { version = "2", features = ["json"] }

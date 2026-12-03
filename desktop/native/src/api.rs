@@ -214,7 +214,7 @@ impl Api {
                     std::fs::rename(&tmp, &exe).map_err(|e| e.to_string())?;
                     std::process::Command::new(&exe).spawn().map_err(|e| e.to_string())?; Ok(())
                 })();
-                match res { Ok(()) => { me.toast("Updated. Restarting…"); std::thread::sleep(Duration::from_millis(600)); std::process::exit(0); } Err(e) => me.toast(e) }
+                match res { Ok(()) => { me.toast("Updated. Restarting…"); std::thread::sleep(Duration::from_millis(600)); crate::clean_exit(); } Err(e) => me.toast(e) }
             }
             #[cfg(windows)]
             {
@@ -240,7 +240,7 @@ impl Api {
                     }
                     Ok(())
                 })();
-                match res { Ok(()) => { me.toast("Updating. Hearth restarts in a moment…"); std::thread::sleep(Duration::from_millis(600)); std::process::exit(0); } Err(e) => me.toast(e) }
+                match res { Ok(()) => { me.toast("Updating. Hearth restarts in a moment…"); std::thread::sleep(Duration::from_millis(600)); crate::clean_exit(); } Err(e) => me.toast(e) }
             }
             #[cfg(not(any(target_os = "linux", windows)))]
             { let _ = &ver; me.toast("Open the release page to update."); }
