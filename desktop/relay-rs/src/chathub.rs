@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex};
 
 pub const MARK: &str = "/__hearth_projects__";
 const SLACK: f64 = 1500.0;
+/// The most a chat may be sent in one piece (bigger ones only follow along by their new end).
+const FULL_MAX: usize = 200 * 1024 * 1024;
 const QUIET_MS: f64 = 20000.0;
 const MAX_AGE_MS: f64 = 120.0 * 86400e3;
 
@@ -31,7 +33,31 @@ pub fn describe_chat(f: &FileInfo, root: Option<&str>, need_dir: bool) -> Option
     let rel = match root { Some(r) if inside(&cwd, r) => json!(relative(r, &cwd)), _ => Value::Null };
     Some(json!({"id": f.id, "rel": rel, "cwd": cwd, "mtime": f.mtime.floor() as i64, "size": f.size, "title": s.title, "file": f.file.to_string_lossy()}))
 }
-fn read_norm(file: &Path, root: Option<&str>) -> Option<Vec<u8>> { std::fs::read(file).ok().map(|b| normalize(&String::from_utf8_lossy(&b), root).into_bytes()) }
+/// A chat read one line at a time, so a chat of hundreds of MB never sits in memory (and is never copied) as a whole.
+/// Returns (length of the normalized text, sha1 of its first `upto` bytes (all of it when `upto` is past the end), the bytes from `from` on).
+fn norm_stream(file: &Path, root: Option<&str>, upto: usize, from: usize) -> Option<(usize, String, Vec<u8>)> {
+    use sha1::Digest; use std::io::BufRead;
+    let mut rd = std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(file).ok()?);
+    let (mut h, mut pos, mut tail, mut sha, mut line) = (sha1::Sha1::new(), 0usize, Vec::new(), None::<String>, Vec::new());
+    loop {
+        line.clear();
+        if rd.read_until(b'\n', &mut line).ok()? == 0 { break; }
+        let b: std::borrow::Cow<[u8]> = match root { Some(r) if r != MARK && !r.is_empty() => std::borrow::Cow::Owned(normalize(&String::from_utf8_lossy(&line), root).into_bytes()), _ => match String::from_utf8_lossy(&line) { std::borrow::Cow::Borrowed(_) => std::borrow::Cow::Borrowed(&line[..]), std::borrow::Cow::Owned(o) => std::borrow::Cow::Owned(o.into_bytes()) } };
+        if sha.is_none() { if pos + b.len() < upto { h.update(&b[..]); } else { let k = upto - pos; h.update(&b[..k]); sha = Some(hex::encode(h.clone().finalize())); } }
+        if pos + b.len() > from { tail.extend_from_slice(&b[from.saturating_sub(pos)..]); }
+        pos += b.len();
+    }
+    let sha = match sha { Some(x) => x, None => hex::encode(h.finalize()) };
+    Some((pos, sha, tail))
+}
+/// Length and sha1 of a whole chat, normalized.
+fn norm_info(file: &Path, root: Option<&str>) -> Option<(usize, String)> { norm_stream(file, root, usize::MAX, usize::MAX).map(|(n, s, _)| (n, s)) }
+/// Adds text to the end of a chat file.
+fn append_chat(dst: &Path, text: &str, mtime: f64) -> bool {
+    use std::io::Write;
+    let ok = std::fs::OpenOptions::new().append(true).open(dst).and_then(|mut f| f.write_all(text.as_bytes())).is_ok();
+    if ok { set_mtime(dst, mtime); } ok
+}
 fn write_chat(dst: &Path, text: &str, mtime: f64) {
     let tmp = PathBuf::from(format!("{}.tmp-{}", dst.display(), std::process::id()));
     if let Some(d) = dst.parent() { let _ = std::fs::create_dir_all(d); }
@@ -77,7 +103,7 @@ impl HubSync {
         self.elsewhere(false).into_iter().find(|e| e.s("id") == id).map(|e| FileInfo { id: e.s("id"), file: PathBuf::from(e.s("file")), mtime: e.n("mtime"), size: e.n("size") as u64 })
     }
     pub fn find_elsewhere_v(&self, id: &str) -> Option<Value> { self.elsewhere(false).into_iter().find(|e| e.s("id") == id) }
-    fn describe(file: &Path, r: Option<&str>) -> Value { match read_norm(file, r) { Some(b) => json!({"bytes": b.len(), "sha": sha1_hex(&b)}), None => Value::Null } }
+    fn describe(file: &Path, r: Option<&str>) -> Value { match norm_info(file, r) { Some((n, sha)) => json!({"bytes": n, "sha": sha}), None => Value::Null } }
     /// Which chats should travel? Compares an agent's manifest with what the server has.
     pub fn plan(&self, machine_id: &str, manifest: &[Value], is_busy: &dyn Fn(&str) -> bool) -> Value {
         let mine = self.own_map(false);
@@ -112,16 +138,15 @@ impl HubSync {
         if in_root && is_busy(&id) { return json!({"ok": true, "skipped": "busy"}); }
         let mtime = q.n("mtime");
         if let Ok(md) = std::fs::metadata(&dest) { if mtime_ms(&md) > mtime + SLACK { return json!({"ok": true, "skipped": "newer here"}); } }
-        let mut norm = body.to_vec();
         let off = q.n("offset") as usize;
-        if off > 0 {
-            let Some(have) = read_norm(&dest, r) else { return json!({"resync": true}) };
-            if have.len() != off || sha1_hex(&have) != q.s("sha") { return json!({"resync": true}); }
-            norm = [have, norm].concat();
-        }
         if !in_root { if let Some(d) = dest.parent() { let _ = std::fs::create_dir_all(d); let nm = q.s("name"); let _ = std::fs::write(d.join("_name"), if nm.is_empty() { q.s("machineId") } else { nm }); } }
-        let text = String::from_utf8_lossy(&norm).to_string();
-        write_chat(&dest, &if in_root { denormalize(&text, Some(&self.root)) } else { text }, mtime);
+        let text = String::from_utf8_lossy(body).to_string();
+        let text = if in_root { denormalize(&text, Some(&self.root)) } else { text };
+        if off > 0 {   // only the new end arrives: check the start is the same, then add it to the file
+            let Some((n, sha)) = norm_stream(&dest, r, off, usize::MAX).map(|(n, s, _)| (n, s)) else { return json!({"resync": true}) };
+            if n != off || sha != q.s("sha") { return json!({"resync": true}); }
+            if !append_chat(&dest, &text, mtime) { return json!({"resync": true}); }
+        } else { write_chat(&dest, &text, mtime); }
         self.ew.lock().unwrap().0 = 0.0;
         json!({"ok": true})
     }
@@ -130,9 +155,10 @@ impl HubSync {
         let f = find_session(id)?;
         let e = describe_chat(&f, Some(&self.root), false)?;
         if e.g("rel").is_null() { return None; }
-        let norm = read_norm(&f.file, Some(&self.root))?;
-        let delta = offset > 0 && offset <= norm.len() && sha1_hex(&norm[..offset]) == sha;
-        Some((if delta { norm[offset..].to_vec() } else { norm }, delta, f.mtime, e.s("rel")))
+        let (len, have, tail) = norm_stream(&f.file, Some(&self.root), offset, offset)?;
+        if offset > 0 && offset <= len && have == sha { return Some((tail, true, f.mtime, e.s("rel"))); }
+        let (_, _, all) = norm_stream(&f.file, Some(&self.root), 0, 0)?;
+        Some((all, false, f.mtime, e.s("rel")))
     }
     pub fn note(&self, name: &str, patch: Value) {
         let mut g = self.agents.lock().unwrap();
@@ -181,11 +207,15 @@ impl ChatAgent {
     fn entries(&self) -> Vec<Value> { list_files().iter().filter_map(|f| describe_chat(f, self.root.as_deref(), true)).collect() }
     async fn push_one(&self, e: &Value, have: &Value) -> Result<bool, String> {
         if now_ms() - e.n("mtime") < 3000.0 { return Ok(false); }   // still being written: next round
-        let full = read_norm(Path::new(&e.s("file")), self.root.as_deref()).ok_or("cannot read the chat")?;
+        let file = e.s("file");
         for retried in [false, true] {
             let hb = have.n("bytes") as usize;
-            let delta = !retried && have.is_object() && hb > 0 && hb <= full.len() && sha1_hex(&full[..hb]) == have.s("sha");
-            let body = gzip(if delta { &full[hb..] } else { &full }, 6);
+            let want_delta = !retried && have.is_object() && hb > 0;
+            let (len, sha, tail) = norm_stream(Path::new(&file), self.root.as_deref(), if want_delta { hb } else { 0 }, if want_delta { hb } else { 0 }).ok_or("cannot read the chat")?;
+            let delta = want_delta && hb <= len && sha == have.s("sha");
+            let tail = if want_delta && !delta { norm_stream(Path::new(&file), self.root.as_deref(), 0, 0).ok_or("cannot read the chat")?.2 } else { tail };
+            if !delta && tail.len() > FULL_MAX { return Ok(false); }   // a chat this big is only ever sent as an addition to what the server has
+            let body = gzip(&tail, 6);
             let mut q = vec![("id", e.s("id")), ("machineId", self.machine_id.clone()), ("name", self.name.clone()), ("mtime", e.n("mtime").to_string()), ("offset", if delta { hb.to_string() } else { "0".into() })];
             if delta { q.push(("sha", have.s("sha"))); }
             if !e.g("rel").is_null() { q.push(("rel", e.s("rel"))); }
@@ -206,14 +236,14 @@ impl ChatAgent {
         let known = by_id.get(&p.s("id"));
         if let Some(m) = &st { let mt = mtime_ms(m); if r.is_busy(&p.s("id")) || now_ms() - mt < QUIET_MS || known.map(|k| mt > k.n("mtime") + SLACK).unwrap_or(false) { return Ok(false); } }
         let (mut off, mut sha) = (0usize, String::new());
-        if st.is_some() { if let Some(b) = read_norm(&dst, Some(&root)) { off = b.len(); sha = sha1_hex(&b); } }
+        if st.is_some() { if let Some((n, h)) = norm_info(&dst, Some(&root)) { off = n; sha = h; } }
         let Some((body, h)) = self.tr.get(&format!("/agent/chats/get?{}", qbuild(&[("id", p.s("id")), ("offset", off.to_string()), ("sha", sha)])), 120000).await? else { return Ok(false) };
         let delta = h.get("x-delta").map(|v| v == "1").unwrap_or(false);
         let mtime = h.get("x-mtime").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<f64>().ok()).unwrap_or_else(now_ms);
-        let base = if delta { read_norm(&dst, Some(&root)).unwrap_or_default() } else { vec![] };
-        let text = String::from_utf8_lossy(&[base, body].concat()).to_string();
+        let text = denormalize(&String::from_utf8_lossy(&body), Some(&root));
         if let Some(m) = &st { let again = std::fs::metadata(&dst).map(|x| mtime_ms(&x)).unwrap_or(0.0); if again > mtime_ms(m) + SLACK { return Ok(false); } }
-        write_chat(&dst, &denormalize(&text, Some(&root)), mtime);
+        if delta { return Ok(append_chat(&dst, &text, mtime)); }   // the start of the chat is the same: only the new end is added
+        write_chat(&dst, &text, mtime);
         Ok(true)
     }
     pub fn sync_once<'a>(self: &'a Arc<Self>, r: &'a Arc<crate::relay::Relay>, reason: &'a str) -> std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send + 'a>> { Box::pin(async move {
