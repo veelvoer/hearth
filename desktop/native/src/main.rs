@@ -30,25 +30,72 @@ fn data_dir() -> PathBuf {
 
 /// Where crashes are written (and the marker that says the app is running).
 fn state_dir() -> PathBuf { let d = hearth_relay::util::home().join(".cache/hearth-native"); let _ = std::fs::create_dir_all(&d); d }
+static BEAT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn now_s() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+/// Called once per frame: the watchdog below notices when frames stop.
+pub fn beat() { BEAT.store(now_s(), std::sync::atomic::Ordering::Relaxed); }
+/// A frozen window leaves no panic, so this writes what every thread is doing (busy or waiting) when frames stop for 5 s.
+fn watchdog() {
+    std::thread::spawn(|| {
+        let mut logged = false;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let last = BEAT.load(std::sync::atomic::Ordering::Relaxed); if last == 0 { continue; }
+            let stalled = now_s().saturating_sub(last);
+            if stalled < 5 { logged = false; continue; }
+            if logged || !cfg!(target_os = "linux") { continue; }
+            logged = true;
+            let mut out = format!("--- {} · Hearth {} · the window stopped drawing for {}s\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), env!("CARGO_PKG_VERSION"), stalled);
+            if let Ok(rd) = std::fs::read_dir("/proc/self/task") { for e in rd.flatten() {
+                let t = e.path(); let name = std::fs::read_to_string(t.join("comm")).unwrap_or_default(); let st = std::fs::read_to_string(t.join("stat")).unwrap_or_default();
+                let f: Vec<&str> = st.rsplit(')').next().unwrap_or("").split_whitespace().collect();   // state, ..., utime at 11, stime at 12
+                let wchan = std::fs::read_to_string(t.join("wchan")).unwrap_or_default();
+                out.push_str(&format!("{} {} state={} cpu={}+{} wait={}\n", e.file_name().to_string_lossy(), name.trim(), f.first().unwrap_or(&"?"), f.get(11).unwrap_or(&"?"), f.get(12).unwrap_or(&"?"), wchan.trim()));
+            } }
+            out.push('\n');
+            use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(state_dir().join("crash.log")) { let _ = f.write_all(out.as_bytes()); }
+        }
+    });
+}
 /// Leaves the marker behind only for real crashes: restarts and signals are not crashes.
 pub fn clean_exit() -> ! { let _ = std::fs::remove_file(state_dir().join("running")); std::process::exit(0) }
 #[cfg(unix)]
-extern "C" fn on_term(_: libc::c_int) {
-    let mut p = [0u8; 512]; let h = hearth_relay::util::home().join(".cache/hearth-native/running"); let b = h.as_os_str().as_encoded_bytes();
-    if b.len() < 500 { p[..b.len()].copy_from_slice(b); unsafe { libc::unlink(p.as_ptr() as *const libc::c_char); libc::_exit(0); } }
+extern "C" fn on_term(sig: libc::c_int, info: *mut libc::siginfo_t, _: *mut libc::c_void) {
+    // async-signal-safe: note which signal came and from which process (so a silent exit can be traced), then leave without the crash marker
+    let from = if info.is_null() { 0 } else { unsafe { (*info).si_pid() } };
+    let mut line = [0u8; 96]; let mut n = 0;
+    let mut put = |b: &[u8]| { for &c in b { if n < 96 { line[n] = c; n += 1; } } };
+    let num = |mut v: i64, out: &mut [u8; 20]| -> usize { let mut t = [0u8; 20]; let mut k = 0; if v == 0 { t[0] = b'0'; k = 1; } while v > 0 { t[k] = b'0' + (v % 10) as u8; v /= 10; k += 1; } for i in 0..k { out[i] = t[k - 1 - i]; } k };
+    let mut d = [0u8; 20];
+    put(b"exit on signal "); let k = num(sig as i64, &mut d); put(&d[..k]); put(b" from pid "); let k = num(from as i64, &mut d); put(&d[..k]); put(b"\n");
+    let mut p = [0u8; 512];
+    let dir = hearth_relay::util::home().join(".cache/hearth-native"); let b = dir.join("running"); let b = b.as_os_str().as_encoded_bytes();
+    let l = dir.join("exits.log"); let lb = l.as_os_str().as_encoded_bytes();
+    if b.len() < 500 && lb.len() < 500 {
+        let mut q = [0u8; 512]; q[..lb.len()].copy_from_slice(lb);
+        unsafe { let fd = libc::open(q.as_ptr() as *const libc::c_char, libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND, 0o600); if fd >= 0 { libc::write(fd, line.as_ptr() as *const libc::c_void, n); libc::close(fd); } }
+        p[..b.len()].copy_from_slice(b);
+        unsafe { libc::unlink(p.as_ptr() as *const libc::c_char); libc::_exit(0); }
+    }
+    unsafe { libc::_exit(0); }
 }
 #[cfg(unix)]
+static FATAL: std::sync::OnceLock<(std::ffi::CString, String)> = std::sync::OnceLock::new();
+#[cfg(unix)]
 extern "C" fn on_fatal(sig: libc::c_int) {
-    // async-signal-safe: raw write of a short line, then die with the default action
-    let msg = match sig { libc::SIGSEGV => "SIGSEGV (memory fault in native code)", libc::SIGBUS => "SIGBUS", libc::SIGABRT => "SIGABRT (abort in native code)", libc::SIGILL => "SIGILL", _ => "fatal signal" };
-    let line = format!("--- fatal signal · Hearth {}\n{}\n\n", env!("CARGO_PKG_VERSION"), msg);
-    let path = std::ffi::CString::new(hearth_relay::util::home().join(".cache/hearth-native/crash.log").as_os_str().as_encoded_bytes()).unwrap_or_default();
-    unsafe { let fd = libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND, 0o644); if fd >= 0 { libc::write(fd, line.as_ptr() as *const _, line.len()); libc::close(fd); } libc::signal(sig, libc::SIG_DFL); libc::raise(sig); }
+    // runs on the alternate stack (a stack overflow has no stack left); nothing here allocates: the path and the text were made at start
+    let msg: &[u8] = match sig { libc::SIGSEGV => b"SIGSEGV (memory fault, or the stack overflowed)\n\n", libc::SIGBUS => b"SIGBUS\n\n", libc::SIGABRT => b"SIGABRT (abort)\n\n", libc::SIGILL => b"SIGILL\n\n", _ => b"fatal signal\n\n" };
+    if let Some((path, head)) = FATAL.get() { unsafe {
+        let fd = libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND, 0o644);
+        if fd >= 0 { libc::write(fd, head.as_ptr() as *const _, head.len()); libc::write(fd, msg.as_ptr() as *const _, msg.len()); libc::close(fd); }
+    } }
+    unsafe { libc::signal(sig, libc::SIG_DFL); libc::raise(sig); }
 }
 fn install_crash_log() {
     #[cfg(unix)] unsafe {
-        for s in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] { libc::signal(s, on_term as usize); }
-        for s in [libc::SIGSEGV, libc::SIGBUS, libc::SIGABRT, libc::SIGILL] { libc::signal(s, on_fatal as usize); }
+        for s in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] { let mut a: libc::sigaction = std::mem::zeroed(); a.sa_sigaction = on_term as usize; a.sa_flags = libc::SA_SIGINFO; libc::sigaction(s, &a, std::ptr::null_mut()); }
+        let _ = FATAL.set((std::ffi::CString::new(state_dir().join("crash.log").as_os_str().as_encoded_bytes()).unwrap_or_default(), format!("--- fatal signal · Hearth {}\n", env!("CARGO_PKG_VERSION"))));
+        for s in [libc::SIGSEGV, libc::SIGBUS, libc::SIGABRT, libc::SIGILL] { let mut a: libc::sigaction = std::mem::zeroed(); a.sa_sigaction = on_fatal as usize; a.sa_flags = libc::SA_ONSTACK; libc::sigaction(s, &a, std::ptr::null_mut()); }
     }
     let run = state_dir().join("running");
     if let Ok(t) = std::fs::read_to_string(&run) { let pid = t.trim().to_string(); if !pid.is_empty() && !std::path::Path::new(&format!("/proc/{pid}")).exists() && cfg!(target_os = "linux") { std::env::set_var("HEARTH_CRASHED", "1"); } else if !pid.is_empty() && !cfg!(target_os = "linux") { std::env::set_var("HEARTH_CRASHED", "1"); } }
@@ -64,13 +111,15 @@ fn install_crash_log() {
 }
 
 fn main() -> eframe::Result {
-    install_crash_log();
     let argv: Vec<String> = std::env::args().collect();
-    if argv.get(1).map(|a| a == "mcp-ask").unwrap_or(false) { hearth_relay::mcpask::run(); return Ok(()); }   // Claude starts this program for its ask_user tool
+    // Claude starts this program for its ask_user tool, every time a chat runs: it must not touch the crash marker or signal handlers of the real app
+    if argv.get(1).map(|a| a == "mcp-ask").unwrap_or(false) { hearth_relay::mcpask::run(); return Ok(()); }
+    install_crash_log();
+    watchdog();
     if argv.iter().any(|a| a == "--version") { println!("{}", env!("CARGO_PKG_VERSION")); return Ok(()); }
     let dir = std::env::var("HEARTH_DATA_DIR").ok().filter(|s| !s.is_empty()).map(PathBuf::from).unwrap_or_else(data_dir); let _ = std::fs::create_dir_all(&dir);
     let port: u16 = std::env::var("CM_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(47601);
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().expect("runtime");
     // the relay of this computer, inside the app (if one already runs here as a service, that one is used)
     let o = hearth_relay::relay::Opts { dir: dir.to_string_lossy().to_string(), port, host: "0.0.0.0".into(), name: Some(hearth_relay::util::hostname()), public_mode: false, projects_root: None, allow_bypass: true, allow_remote: false,
         self_update: false, relay_dir: String::new(), move_root: hearth_relay::util::home().join("projects").to_string_lossy().to_string(), seed_token: String::new(), voice: None };

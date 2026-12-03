@@ -111,6 +111,7 @@ impl eframe::App for App {
     fn clear_color(&self, _v: &egui::Visuals) -> [f32; 4] { self.t.surface.to_normalized_gamma_f32() }
     /// A panic in one frame must never close the window: it is written to the crash log and the app carries on.
     fn update(&mut self, ctx: &egui::Context, f: &mut eframe::Frame) {
+        crate::beat(); ctx.request_repaint_after(std::time::Duration::from_secs(2));
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.update_body(ctx, f)));
         if r.is_err() {
             self.panics = self.panics.saturating_add(1);

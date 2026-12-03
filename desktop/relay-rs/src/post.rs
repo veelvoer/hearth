@@ -601,7 +601,7 @@ impl Relay {
             return ndjson(&[json!({"t": "queued", "to": target.unwrap_or_else(|| "your computer".into()), "online": online}), json!({"t": "end"})]);
         }
         if let Some(shx) = self.shares.by_session(sidr) { if b.t("text") { let t = format!("{}{}", self.shares.context_for(&shx.s("id")), b.s("text")); set(&mut b, "text", json!(t)); } }   // what others did with their own Claude since the last time
-        match self.start_job(&b, sidr) { Err((c, m)) => j(c, json!({"error": m})), Ok(s) => self.attach(&s.job, 0) }
+        match crate::util::blocking(|| self.start_job(&b, sidr)) { Err((c, m)) => j(c, json!({"error": m})), Ok(s) => self.attach(&s.job, 0) }
     }
 
     // ───────── shared chats (owner side) ─────────

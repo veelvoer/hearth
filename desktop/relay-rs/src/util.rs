@@ -270,3 +270,11 @@ mod tests {
         assert!(super::clean_env_from(std::iter::empty(), "/tmp/.mount_HearthX", false).is_empty());
     }
 }
+
+/// Runs slow synchronous work (tar, big folder scans) from async code without stalling the runtime's other tasks, which would make the whole relay look offline.
+pub fn blocking<R>(f: impl FnOnce() -> R) -> R {
+    match tokio::runtime::Handle::try_current() {
+        Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(f),
+        _ => f(),
+    }
+}
