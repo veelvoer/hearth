@@ -1,0 +1,158 @@
+//! Things the web-based app has that were missing here: the slash menu, search inside chats, drafts, shortcuts, "what changed" with undo,
+//! a phone asking to connect, a project arriving, message templates and the "what is new" window.
+use crate::api::{arr, b, n, s};
+use crate::app::{App, Tab};
+use crate::svg;
+use crate::theme::{R_L, R_M};
+use crate::ui::{self, Kind};
+use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, Id, Layout, Margin, RichText, Rounding, Sense, Ui};
+use serde_json::{json, Value};
+
+impl App {
+    // ───────── keyboard ─────────
+    /// Ctrl+K: the chat search. Ctrl+1 to 4: Chats, Home, History, Settings.
+    pub fn shortcuts(&mut self, ctx: &egui::Context) {
+        let (k, n1, n2, n3, n4) = ctx.input(|i| (i.modifiers.command && i.key_pressed(egui::Key::K), i.modifiers.command && i.key_pressed(egui::Key::Num1), i.modifiers.command && i.key_pressed(egui::Key::Num2), i.modifiers.command && i.key_pressed(egui::Key::Num3), i.modifiers.command && i.key_pressed(egui::Key::Num4)));
+        if n1 { self.tab = Tab::Chats; } if n2 { self.tab = Tab::Home; } if n3 { self.tab = Tab::History; } if n4 { self.tab = Tab::Settings; }
+        if k { self.tab = Tab::Chats; ctx.memory_mut(|m| m.request_focus(Id::new("chatsearch"))); }
+    }
+
+    // ───────── slash menu ─────────
+    /// While you type "/…" at the start of a message: the commands (Claude's own, your skills and the ones of this project).
+    pub fn slash_menu(&mut self, ctx: &egui::Context, anchor: egui::Rect, cwd: &str) {
+        let text = self.composer.clone(); let Some(q) = text.strip_prefix('/') else { return }; if q.contains(char::is_whitespace) { return; }
+        let key = format!("cmds_{cwd}");
+        let list = self.d(&key);
+        if list.is_null() && !self.form.contains_key(&key) { self.form.insert(key.clone(), "1".into()); let (a, c, k) = (self.api.clone(), cwd.to_string(), key.clone()); std::thread::spawn(move || { let r = a.call("GET", &format!("/commands?cwd={}", c.replace('%', "%25").replace(' ', "%20").replace('&', "%26")), None); a.put(&k, r.unwrap_or(json!([]))); }); }
+        let mut items: Vec<(String, String)> = vec![("clear".into(), "Start a fresh chat in this project".into()), ("plan".into(), "Make a plan with every task, then start".into())];
+        for c in arr(&list) { let nm = s(&c, "name"); if !nm.is_empty() && !items.iter().any(|x| x.0 == nm) { items.push((nm, s(&c, "desc"))); } }
+        let ql = q.to_lowercase(); let hits: Vec<&(String, String)> = items.iter().filter(|x| x.0.to_lowercase().contains(&ql)).take(8).collect();
+        if hits.is_empty() { return; }
+        let t = self.t; let mut chosen: Option<String> = None;
+        egui::Area::new(Id::new("slashmenu")).order(egui::Order::Foreground).pivot(Align2::LEFT_BOTTOM).fixed_pos(pos2(anchor.left(), anchor.top() - 8.0)).show(ctx, |ui| {
+            egui::Frame::none().fill(t.container).rounding(Rounding::same(18.0)).inner_margin(Margin::same(8.0)).shadow(egui::epaint::Shadow { offset: vec2(0.0, 6.0), blur: 20.0, spread: 0.0, color: Color32::from_black_alpha(90) }).show(ui, |ui| {
+                ui.set_width(anchor.width().min(520.0) - 16.0);
+                for (i, (name, desc)) in hits.iter().enumerate() {
+                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click()); let (h, _, _) = ui::state(ui, &resp, i == 0, name);
+                    ui.painter().rect_filled(r, Rounding::same(12.0), ui::lerp(if i == 0 { t.secondary_container } else { Color32::TRANSPARENT }, t.on_surface.gamma_multiply(0.08), h));
+                    ui.painter().text(pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, format!("/{name}"), ui::medium(13.5), t.on_surface);
+                    ui::fit_text(ui.painter(), pos2(r.left() + 130.0, r.center().y), Align2::LEFT_CENTER, desc, egui::FontId::proportional(12.0), t.on_variant, r.width() - 140.0);
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { chosen = Some(name.clone()); }
+                }
+            });
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Tab)) { chosen = hits.first().map(|x| x.0.clone()); }
+        if let Some(c) = chosen { if c == "clear" { self.composer.clear(); self.fresh_chat(cwd); } else { self.composer = format!("/{c} "); } ctx.memory_mut(|m| m.request_focus(Id::new("composer_in"))); }
+    }
+    /// /clear: a new chat in the same project (the old chat stays in the list).
+    pub fn fresh_chat(&mut self, cwd: &str) { self.tab = Tab::Chats; self.newc = true; self.following = false; self.sel = None; self.new_cwd = cwd.to_string(); self.new_talk = false; *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = String::new(); }
+
+    // ───────── search inside chats ─────────
+    /// The chats whose words match (not only their titles), as rows under the list. Looks a moment after you stop typing.
+    pub fn search_hits(&mut self, q: &str) -> Vec<Value> {
+        if q.chars().count() < 2 { return vec![]; }
+        if self.val("csq") != q { self.form.insert("csq".into(), q.to_string()); self.form.insert("csq_at".into(), self.app_t0.elapsed().as_secs_f32().to_string()); }
+        let age = self.app_t0.elapsed().as_secs_f32() - self.val("csq_at").parse::<f32>().unwrap_or(0.0);
+        if age > 0.4 && self.val("csq_done") != q { self.form.insert("csq_done".into(), q.to_string()); let (a, qq) = (self.api.clone(), q.to_string()); std::thread::spawn(move || { let r = a.call("GET", &format!("/search?q={}", qq.replace('%', "%25").replace(' ', "%20").replace('&', "%26").replace('#', "%23")), None); a.put("csearch", json!({"q": qq, "results": r.map(|v| v.get("results").cloned().unwrap_or(v)).unwrap_or(json!([]))})); }); }
+        else if age <= 0.4 { self.api_ctx_wake(); }
+        let d = self.d("csearch"); if s(&d, "q") == q { arr(&d["results"]) } else { vec![] }
+    }
+    fn api_ctx_wake(&self) { self.api.ctx.request_repaint_after(std::time::Duration::from_millis(150)); }
+
+    // ───────── what changed, and undo ─────────
+    pub fn changes_card(&mut self, ui: &mut Ui, id: &str, busy: bool) {
+        let t = self.t; let key = format!("changes_{id}"); let ch = self.d(&key);
+        let last = self.val(&format!("{key}_at")).parse::<f32>().unwrap_or(-99.0); let now = self.app_t0.elapsed().as_secs_f32();
+        if now - last > 12.0 { self.form.insert(format!("{key}_at"), now.to_string()); let (a, i, k) = (self.api.clone(), id.to_string(), key.clone()); std::thread::spawn(move || { let r = a.call("GET", &format!("/sessions/{i}/changes"), None); a.put(&k, r.unwrap_or(json!({"git": false}))); }); }
+        ui::card(ui, &t, t.low, R_M, 14.0, |ui| { ui.set_width(ui.available_width());
+            ui.label(ui::label_m(&t, "What changed", 13.5).color(t.on_variant)); ui.add_space(6.0);
+            if ch.is_null() { ui.label(ui::muted(&t, "Looking…", 12.5)); return; }
+            if !b(&ch, "git") { ui.label(ui::muted(&t, "This project is not in git, so there is nothing to compare.", 12.5)); }
+            else { let files = arr(&ch["files"]);
+                if files.is_empty() { ui.label(ui::muted(&t, "Nothing has changed since the last save.", 12.5)); }
+                for f in files.iter().take(14) { ui.horizontal(|ui| { let st = s(f, "status"); let c = match st.as_str() { "new" => t.ok, "deleted" => t.error, _ => t.primary }; ui::dot(ui, c, 7.0); ui::fit_text(ui.painter(), pos2(ui.cursor().left() + 2.0, ui.cursor().center().y), Align2::LEFT_CENTER, "", egui::FontId::proportional(1.0), c, 1.0); ui.label(RichText::new(s(f, "path")).size(12.0).color(t.on_surface)); ui.label(ui::muted(&t, &st, 11.0)); }); }
+                if files.len() > 14 { ui.label(ui::muted(&t, &format!("and {} more", files.len() - 14), 11.5)); } }
+            ui.add_space(8.0);
+            let ak = format!("undo_ask_{id}");
+            if self.form.contains_key(&ak) { ui.label(RichText::new("Put the project back the way it was before Claude's last run? A copy of how it is now is kept.").size(12.0).color(t.on_surface)); ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui::button(ui, &t, "Undo it", Kind::Filled, !busy).clicked() { let (a, i) = (self.api.clone(), id.to_string()); self.form.remove(&ak); std::thread::spawn(move || match a.call("POST", &format!("/sessions/{i}/undo"), Some(json!({}))) { Ok(_) => a.toast("Done. The project is back the way it was."), Err(e) => a.toast(e) }); }
+                    if ui::button(ui, &t, "Cancel", Kind::Text, true).clicked() { self.form.remove(&ak); } });
+                if busy { ui.label(ui::muted(&t, "Stop Claude first.", 11.5)); } }
+            else if ui::button(ui, &t, "Undo Claude's last run", Kind::Outlined, true).clicked() { self.form.insert(ak, "1".into()); }
+        });
+    }
+
+    // ───────── cards in the corner ─────────
+    /// A phone asking to connect, a project made on the server, and the "what is new" window.
+    pub fn corner_cards(&mut self, ctx: &egui::Context) {
+        let t = self.t;
+        let pr = self.d("pairreq"); let pend = arr(&pr);
+        let sync = self.d("sync"); let proj: Vec<String> = arr(&sync["pending"]).iter().filter_map(|x| x.as_str().map(|v| v.to_string()).or_else(|| x.get("name").and_then(|n| n.as_str()).map(|v| v.to_string()))).collect();
+        let show_proj = !proj.is_empty() && self.val("proj_later").is_empty();
+        if pend.is_empty() && !show_proj { return; }
+        egui::Area::new(Id::new("cornercards")).order(egui::Order::Foreground).anchor(Align2::LEFT_BOTTOM, vec2(18.0, -104.0)).show(ctx, |ui| {
+            ui.set_width(340.0); ui.spacing_mut().item_spacing.y = 10.0;
+            let card = |ui: &mut Ui, f: &mut dyn FnMut(&mut Ui)| { egui::Frame::none().fill(t.container).rounding(Rounding::same(24.0)).inner_margin(Margin::same(18.0)).shadow(egui::epaint::Shadow { offset: vec2(0.0, 6.0), blur: 24.0, spread: 0.0, color: Color32::from_black_alpha(90) }).show(ui, |ui| { ui.set_width(304.0); f(ui); }); };
+            if let Some(r) = pend.first() { let id = s(r, "id");
+                card(ui, &mut |ui| {
+                    ui.horizontal(|ui| { let (rr, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover()); svg::icon(ui.painter(), "smartphone", rr.center(), 22.0, t.primary); ui.label(RichText::new(format!("{} wants to connect", s(r, "name"))).font(ui::medium(15.5)).color(t.on_surface)); });
+                    ui.label(ui::muted(&t, &format!("A phone on your Wi-Fi ({}) is asking to use Hearth with this computer. Only accept if it is yours.", s(r, "ip")), 12.5)); ui.add_space(8.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui::button(ui, &t, "Accept", Kind::Filled, true).clicked() { let (a, i) = (self.api.clone(), id.clone()); std::thread::spawn(move || { let _ = a.call("POST", "/pair/decision", Some(json!({"id": i, "accept": true}))); a.put("pairreq", json!([])); a.toast("Phone connected"); }); }
+                        if ui::button(ui, &t, "Decline", Kind::Outlined, true).clicked() { let (a, i) = (self.api.clone(), id.clone()); std::thread::spawn(move || { let _ = a.call("POST", "/pair/decision", Some(json!({"id": i, "accept": false}))); a.put("pairreq", json!([])); }); }
+                    });
+                });
+            }
+            if show_proj { card(ui, &mut |ui| {
+                ui.horizontal(|ui| { let (rr, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover()); svg::icon(ui.painter(), "folder", rr.center(), 22.0, t.primary); ui.label(RichText::new("A project was made on your server").font(ui::medium(15.5)).color(t.on_surface)); });
+                ui.label(ui::muted(&t, &format!("{} {} waiting to be installed on this computer.", proj.iter().take(3).cloned().collect::<Vec<_>>().join(", "), if proj.len() == 1 { "is" } else { "are" }), 12.5)); ui.add_space(8.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui::button(ui, &t, "Install", Kind::Filled, true).clicked() { let a = self.api.clone(); std::thread::spawn(move || { match a.call("POST", "/sync/projects/accept", Some(json!({"all": true}))) { Ok(_) => a.toast("Installing. It appears in your projects folder."), Err(e) => a.toast(e) } a.hfetch("sync", "/sync/status", true); }); }
+                    if ui::button(ui, &t, "Later", Kind::Outlined, true).clicked() { self.form.insert("proj_later".into(), "1".into()); }
+                }); }); }
+        });
+    }
+
+    /// After an update: one window with what changed in every version since the last one you saw.
+    pub fn patch_notes(&mut self, ctx: &egui::Context) {
+        let cur = env!("CARGO_PKG_VERSION"); let seen = self.setting("seenVersion").as_str().unwrap_or("").to_string();
+        let vn = |v: &str| { let mut p = v.trim_start_matches('v').split('.').map(|x| x.parse::<u32>().unwrap_or(0)); (p.next().unwrap_or(0), p.next().unwrap_or(0), p.next().unwrap_or(0)) };
+        if seen.is_empty() { self.set_setting("seenVersion", json!(cur)); return; }
+        if vn(&seen) >= vn(cur) { return; }
+        let notes = self.d("relnotes");
+        if notes.is_null() { if self.val("relnotes_asked").is_empty() { self.form.insert("relnotes_asked".into(), "1".into()); self.api.release_notes(); } return; }
+        let list: Vec<Value> = arr(&notes).into_iter().filter(|r| { let v = vn(&s(r, "tag_name")); v > vn(&seen) && v <= vn(cur) }).collect();
+        if list.is_empty() { self.set_setting("seenVersion", json!(cur)); return; }
+        let t = self.t; let sr = ctx.screen_rect(); let mut close = false;
+        egui::Area::new(Id::new("notes_scrim")).order(egui::Order::Foreground).fixed_pos(sr.min).show(ctx, |ui| { let (r, _) = ui.allocate_exact_size(sr.size(), Sense::click()); ui.painter().rect_filled(r, Rounding::ZERO, Color32::from_black_alpha(120)); });
+        egui::Area::new(Id::new("notes_box")).order(egui::Order::Tooltip).pivot(Align2::CENTER_CENTER).fixed_pos(sr.center()).show(ctx, |ui| {
+            egui::Frame::none().fill(t.container).rounding(Rounding::same(28.0)).inner_margin(Margin::same(24.0)).shadow(egui::epaint::Shadow { offset: vec2(0.0, 8.0), blur: 28.0, spread: 0.0, color: Color32::from_black_alpha(110) }).show(ui, |ui| {
+                ui.set_width(540.0f32.min(sr.width() - 80.0));
+                ui.label(RichText::new(format!("Hearth is now {cur}")).font(ui::medium(20.0)).color(t.on_surface)); ui.label(ui::muted(&t, "What changed since you last looked:", 13.0)); ui.add_space(8.0);
+                egui::ScrollArea::vertical().max_height((sr.height() - 240.0).clamp(160.0, 420.0)).auto_shrink([false, true]).show(ui, |ui| {
+                    for r in &list { ui.label(ui::label_m(&t, &s(r, "tag_name"), 14.0).color(t.primary)); ui.add_space(2.0); crate::md::render(ui, &s(r, "body").chars().take(3000).collect::<String>(), &t); ui.add_space(12.0); } });
+                ui.add_space(10.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| { if ui::button(ui, &t, "Got it", Kind::Filled, true).clicked() { close = true; } });
+            });
+        });
+        if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) { self.set_setting("seenVersion", json!(cur)); }
+    }
+
+    // ───────── message templates (chips on a new chat) ─────────
+    pub fn template_chips(&mut self, ui: &mut Ui) {
+        let t = self.t; let tpl = self.d("templates");
+        if tpl.is_null() && self.val("tpl_asked").is_empty() { self.form.insert("tpl_asked".into(), "1".into()); let a = self.api.clone(); std::thread::spawn(move || a.hfetch("templates", "/templates", false)); }
+        let list = arr(&tpl["templates"]);
+        if list.is_empty() && self.composer.trim().is_empty() { return; }
+        ui.horizontal_wrapped(|ui| {
+            for x in list.iter().take(8) { let name = s(x, "name"); let resp = ui::chip(ui, &t, &name, false); if resp.clicked() { self.composer = s(x, "text"); } resp.on_hover_text(s(x, "text").chars().take(200).collect::<String>()); }
+            if !self.composer.trim().is_empty() && !self.new_talk { let sv = self.val("tpl_save").is_empty();
+                if sv { if ui::chip(ui, &t, "Save as template", false).clicked() { self.form.insert("tpl_save".into(), "1".into()); } }
+                else { let mut nm = self.val("tpl_name"); ui.add(egui::TextEdit::singleline(&mut nm).hint_text("Name").desired_width(120.0)); self.form.insert("tpl_name".into(), nm.clone());
+                    if ui::button(ui, &t, "Save", Kind::Tonal, !nm.trim().is_empty()).clicked() { let (a, name, text) = (self.api.clone(), nm.trim().to_string(), self.composer.clone()); self.form.remove("tpl_save"); self.form.remove("tpl_name");
+                        std::thread::spawn(move || { match a.hcall("POST", "/templates", Some(json!({"add": {"name": name, "text": text}}))) { Ok(v) => { a.put("templates", v); a.toast("Template saved."); } Err(e) => a.toast(e) } }); } } }
+        });
+        let _ = (n, R_L);
+    }
+}

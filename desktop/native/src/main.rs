@@ -12,6 +12,7 @@ mod settings3;
 mod settings4;
 mod settings5;
 mod settings6;
+mod extras;
 mod connect;
 mod md;
 mod svg;
@@ -27,7 +28,24 @@ fn data_dir() -> PathBuf {
     else { std::env::var("XDG_CONFIG_HOME").ok().filter(|s| !s.is_empty()).map(PathBuf::from).unwrap_or_else(|| hearth_relay::util::home().join(".config")).join("Hearth") }
 }
 
+/// Where crashes are written (and the marker that says the app is running).
+fn state_dir() -> PathBuf { let d = hearth_relay::util::home().join(".cache/hearth-native"); let _ = std::fs::create_dir_all(&d); d }
+fn install_crash_log() {
+    let run = state_dir().join("running");
+    if let Ok(t) = std::fs::read_to_string(&run) { let pid = t.trim().to_string(); if !pid.is_empty() && !std::path::Path::new(&format!("/proc/{pid}")).exists() && cfg!(target_os = "linux") { std::env::set_var("HEARTH_CRASHED", "1"); } else if !pid.is_empty() && !cfg!(target_os = "linux") { std::env::set_var("HEARTH_CRASHED", "1"); } }
+    let _ = std::fs::write(&run, std::process::id().to_string());
+    std::panic::set_hook(Box::new(|info| {
+        let bt = std::backtrace::Backtrace::force_capture();
+        let line = format!("--- {} · Hearth {}\n{}\n{}\n\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), env!("CARGO_PKG_VERSION"), info, bt);
+        eprintln!("{line}");
+        use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(state_dir().join("crash.log")) { let _ = f.write_all(line.as_bytes()); }
+        // keep the log small
+        if let Ok(md) = std::fs::metadata(state_dir().join("crash.log")) { if md.len() > 400_000 { let _ = std::fs::remove_file(state_dir().join("crash.log")); } }
+    }));
+}
+
 fn main() -> eframe::Result {
+    install_crash_log();
     let argv: Vec<String> = std::env::args().collect();
     if argv.get(1).map(|a| a == "mcp-ask").unwrap_or(false) { hearth_relay::mcpask::run(); return Ok(()); }   // Claude starts this program for its ask_user tool
     if argv.iter().any(|a| a == "--version") { println!("{}", env!("CARGO_PKG_VERSION")); return Ok(()); }
@@ -37,13 +55,19 @@ fn main() -> eframe::Result {
     // the relay of this computer, inside the app (if one already runs here as a service, that one is used)
     let o = hearth_relay::relay::Opts { dir: dir.to_string_lossy().to_string(), port, host: "0.0.0.0".into(), name: Some(hearth_relay::util::hostname()), public_mode: false, projects_root: None, allow_bypass: true, allow_remote: false,
         self_update: false, relay_dir: String::new(), move_root: hearth_relay::util::home().join("projects").to_string_lossy().to_string(), seed_token: String::new(), voice: None };
-    let token = match rt.block_on(hearth_relay::boot::embedded(o)) {
+    let mut port = port;
+    let token = match rt.block_on(hearth_relay::boot::embedded(o.clone())) {
         Ok(r) => r.token.clone(),
         Err((_, why)) => {
             let find = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|j| j.get("token").and_then(|x| x.as_str()).map(|s| s.to_string()));
             match find(hearth_relay::util::home().join(".config/hearth-node/relay.json")).or_else(|| find(dir.join("relay.json"))).or_else(|| std::env::var("HEARTH_TOKEN").ok()) {
                 Some(t) => t,
-                None => { eprintln!("Hearth: the relay could not start ({why})"); std::process::exit(1); }
+                None => {
+                    // the port is used by another program (for example the web-based Hearth): start this computer's relay on the next free port
+                    let mut got = None;
+                    for p in 47611u16..47631 { let mut o2 = o.clone(); o2.port = p; if let Ok(r) = rt.block_on(hearth_relay::boot::embedded(o2)) { got = Some((p, r.token.clone())); break; } }
+                    match got { Some((p, t)) => { port = p; t } None => { eprintln!("Hearth: the relay could not start ({why})"); let _ = std::fs::remove_file(state_dir().join("running")); std::process::exit(1); } }
+                }
             }
         }
     };
@@ -51,10 +75,11 @@ fn main() -> eframe::Result {
     let base = format!("http://127.0.0.1:{port}");
     let r = eframe::run_native("Hearth", opts, Box::new(move |cc| {
         let st: api::Shared = Default::default();
-        let api = Arc::new(api::Api { base, token, st, ctx: cc.egui_ctx.clone(), focus: AtomicBool::new(true), watch: Mutex::new(String::new()), tab: std::sync::atomic::AtomicU8::new(0), dir: dir.clone(), range: std::sync::atomic::AtomicU32::new(30) });
+        let api = Arc::new(api::Api { base, token, st, ctx: cc.egui_ctx.clone(), focus: AtomicBool::new(true), watch: Mutex::new(String::new()), tab: std::sync::atomic::AtomicU8::new(0), dir: dir.clone(), range: std::sync::atomic::AtomicU32::new(30), tails: Mutex::new(Default::default()) });
         api.start_pollers();
         Ok(Box::new(app::App::new(cc, api, dir)))
     }));
     std::mem::forget(rt);
+    let _ = std::fs::remove_file(state_dir().join("running"));   // a clean exit
     r
 }

@@ -100,8 +100,7 @@ pub fn tokens(sys: &Sys, system_dark: bool, pref_look: Option<&str>) -> Tok {
         error: hex("b3261e").unwrap(), ok: hex("2e7d4f").unwrap(), motion: true } };
     t.on_variant = mix(t.on_surface, t.surface, 72.0); t.outline = mix(t.on_surface, t.surface, 52.0); t.outline_variant = mix(t.on_surface, t.surface, 16.0);
     // the desktop's own surfaces and text (the Oxide window manager)
-    if let Some(p) = &ox {
-        let bg = p.bg.unwrap(); let text = p.text.unwrap();
+    if let Some((p, bg, text)) = ox.as_ref().and_then(|p| Some((p, p.bg?, p.text?))) {
         let surface = p.surface.unwrap_or_else(|| mix(text, bg, 6.0)); let raised = p.raised.unwrap_or_else(|| mix(text, bg, 11.0)); let line = p.line.unwrap_or_else(|| mix(text, bg, 18.0)); let muted = p.muted.unwrap_or_else(|| mix(text, bg, 62.0));
         t.surface = bg; t.lowest = mix(bg, black, 80.0); t.low = mix(surface, bg, 50.0); t.container = surface; t.high = raised; t.highest = mix(line, raised, 55.0);
         t.on_surface = text; t.on_variant = muted; t.outline = mix(muted, line, 50.0); t.outline_variant = line;
@@ -152,4 +151,16 @@ pub fn fonts(ctx: &egui::Context) {
     // CJK and other scripts the font does not have: the system's, when there is one
     for p in ["/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "C:\\Windows\\Fonts\\msyh.ttc", "/System/Library/Fonts/PingFang.ttc"] { if let Ok(b) = std::fs::read(p) { f.font_data.insert("cjk".into(), FontData::from_owned(b)); f.families.get_mut(&FontFamily::Proportional).unwrap().push("cjk".into()); break; } }
     ctx.set_fonts(f);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A desktop theme file with missing colours (any desktop that is not Oxide) must never stop the app.
+    #[test]
+    fn a_theme_file_with_missing_colours_does_not_panic() {
+        let sys = Sys { oxide: Some(Oxide::default()), dark: None, accent: None, settings: serde_json::json!({"palette": "system", "theme": "system"}) };
+        for dark in [true, false] { let _ = tokens(&sys, dark, None); }
+        let none = Sys::default(); let _ = tokens(&none, true, Some("light"));
+    }
 }

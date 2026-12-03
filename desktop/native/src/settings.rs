@@ -52,7 +52,7 @@ const NAV: [(&str, &str, &str, &str, &str); 11] = [
 ];
 
 impl App {
-    pub fn d(&self, k: &str) -> std::sync::Arc<Value> { self.st.lock().unwrap().data.get(k).cloned().unwrap_or_else(|| std::sync::Arc::new(Value::Null)) }
+    pub fn d(&self, k: &str) -> std::sync::Arc<Value> { self.st.lock().unwrap_or_else(|e| e.into_inner()).data.get(k).cloned().unwrap_or_else(|| std::sync::Arc::new(Value::Null)) }
     pub fn flag(&self, k: &str, def: bool) -> bool { self.setting(k).as_bool().unwrap_or(def) }
     pub fn val(&self, k: &str) -> String { self.form.get(k).cloned().unwrap_or_default() }
     /// A text field in the surface tones; what you type is kept under `key`.
@@ -200,7 +200,7 @@ impl App {
     // ───────── Devices ─────────
     fn p_devices(&mut self, ui: &mut Ui) {
         let t = self.t;
-        let (sync, hub, comps, linked) = (self.d("sync"), self.d("hubstatus"), self.d("computers"), self.st.lock().unwrap().linked.clone());
+        let (sync, hub, comps, linked) = (self.d("sync"), self.d("hubstatus"), self.d("computers"), self.st.lock().unwrap_or_else(|e| e.into_inner()).linked.clone());
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
             ui::card_head(ui, &t, "refresh_cw", "Sync", "Your project files and chats are kept the same on this computer, your server and your phone. “Sync now” checks right away.");
             if !b(&sync, "linked") { ui.label(ui::muted(&t, "Not connected to a server yet. Connect one under “Computers and servers” and your files and chats will stay the same everywhere.", 13.0)); return; }

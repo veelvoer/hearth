@@ -56,7 +56,7 @@ impl App {
             ui.add(egui::TextEdit::singleline(&mut self.search).id(sid).hint_text("Search chats").frame(false).desired_width(f32::INFINITY));
         });
         ui.add_space(8.0);
-        let (sessions, loaded, online) = { let st = self.st.lock().unwrap(); (st.sessions.clone(), st.loaded, st.online) };
+        let (sessions, loaded, online) = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); (st.sessions.clone(), st.loaded, st.online) };
         if !loaded { ui.add_space(24.0); ui.vertical_centered(|ui| ui::spinner(ui, &t, 22.0)); return; }
         if !online { ui.label(RichText::new("The relay is not answering. Retrying…").color(t.error).size(12.0)); }
         let q = self.search.to_lowercase();
@@ -75,6 +75,15 @@ impl App {
                 if self.nm_b("chat-list-groups") != Some(false) { ui.add_space(8.0); ui.label(ui::label_m(&t, &name.to_uppercase(), 11.5).color(t.on_variant)); ui.add_space(2.0); }
                 for s in items { let k = { let c = ui.ctx().clone(); c.data_mut(|d| { let n = d.get_temp::<usize>(Id::new("row_i")).unwrap_or(0); d.insert_temp(Id::new("row_i"), n + 1); n }) }; let age = if t.motion { ui::page_age(ui.ctx()) } else { 9.0 }; ui::enter(ui, 0.05 + k.min(12) as f32 * 0.03, age, 22.0, |ui| self.chat_row(ui, s)); }
             }
+            let hits: Vec<serde_json::Value> = { let sq = self.search.clone(); self.search_hits(sq.trim()) };
+            let hits: Vec<&serde_json::Value> = hits.iter().filter(|h| !sessions.iter().any(|s| s.id == h["id"].as_str().unwrap_or("") && s.title.to_lowercase().contains(&q))).take(12).collect();
+            if !hits.is_empty() { any = true; ui.add_space(8.0); ui.label(ui::label_m(&t, "IN THE CHATS", 11.5).color(t.on_variant)); ui.add_space(2.0);
+                for h in hits { let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click()); let (hv, _, _) = ui::state(ui, &resp, false, &format!("hit{}", h["id"]));
+                    ui.painter().rect_filled(r, Rounding::same(16.0), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.06), hv));
+                    let title = h["title"].as_str().filter(|x| !x.is_empty()).unwrap_or("Chat");
+                    ui::fit_text(ui.painter(), pos2(r.left() + 14.0, r.top() + 17.0), egui::Align2::LEFT_CENTER, title, ui::medium(13.0), t.on_surface, r.width() - 28.0);
+                    ui::fit_text(ui.painter(), pos2(r.left() + 14.0, r.top() + 36.0), egui::Align2::LEFT_CENTER, h["snippet"].as_str().unwrap_or(""), egui::FontId::proportional(11.5), t.on_variant, r.width() - 28.0);
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { if let Some(i) = h["id"].as_str() { self.open(i); } } } }
             if !any { ui.add_space(24.0); ui.vertical_centered(|ui| ui.label(ui::muted(&t, "No chats yet. Start one with +.", 13.0))); }
         });
     }
@@ -103,13 +112,13 @@ impl App {
             ui.set_max_width(230.0); act = ui::menu_rows(ui, &t, &items, 220.0); if act.is_some() { ui.close_menu(); }
         });
         match act { Some(0) => self.api.pin(s.id.clone(), !s.pinned), Some(1) => { self.rename_id = Some(s.id.clone()); self.form.insert("rename".into(), s.title.clone()); }
-            Some(2) => { let a = self.api.clone(); let id = s.id.clone(); let ctx = ui.ctx().clone(); std::thread::spawn(move || { a.load_msgs(&id); let txt: String = a.st.lock().unwrap().msgs.get(&id).map(|m| m.iter().filter(|x| x.role == "user" || x.role == "assistant").map(|x| format!("{}: {}", if x.role == "user" { "You" } else { "Claude" }, x.text)).collect::<Vec<_>>().join("\n\n")).unwrap_or_default(); ctx.copy_text(txt); a.toast("Conversation copied."); }); }
+            Some(2) => { let a = self.api.clone(); let id = s.id.clone(); let ctx = ui.ctx().clone(); std::thread::spawn(move || { a.load_msgs(&id); let txt: String = a.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.get(&id).map(|m| m.iter().filter(|x| x.role == "user" || x.role == "assistant").map(|x| format!("{}: {}", if x.role == "user" { "You" } else { "Claude" }, x.text)).collect::<Vec<_>>().join("\n\n")).unwrap_or_default(); ctx.copy_text(txt); a.toast("Conversation copied."); }); }
             _ => {} }
     }
 
     fn chat_pane(&mut self, ui: &mut Ui, id: &str) {
         let t = self.t;
-        let sess = { let st = self.st.lock().unwrap(); st.sessions.iter().find(|s| s.id == id).cloned().unwrap_or_default() };
+        let sess = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); st.sessions.iter().find(|s| s.id == id).cloned().unwrap_or_default() };
         let (title, pinned) = (sess.title.clone(), sess.pinned);
         let busy = sess.busy || self.is_busy(id);
         // prefs of this chat live on the server: mode, model and effort follow the chat
@@ -119,7 +128,7 @@ impl App {
             else { if pv["_error"].is_null() { self.mode = { let m = s_str(&pv, "mode"); if m.is_empty() { "auto".into() } else { m } }; self.model = s_str(&pv, "model"); self.effort = s_str(&pv, "effort"); } self.prefs_for.insert(id.to_string()); } }
         let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 68.0), Sense::hover());
         let sub = { let mut parts: Vec<String> = vec![]; parts.push(if sess.talk { "Talks".to_string() } else { sess.cwd.rsplit('/').next().unwrap_or("").to_string() }); if !sess.model.is_empty() { parts.push(pretty_model(&sess.model)); }
-            parts.push(if sess.machine.is_empty() { crate::settings::hostname() } else { sess.machine.clone() }); if busy { let e = self.st.lock().unwrap().msgs.get(id).cloned().and_then(|m| self.eta(id, &m)); parts.push(match e { Some((_, Some(l))) => format!("working now · {l}"), Some((el, None)) => format!("working for {el}"), None => "working now".into() }); } parts.retain(|x| !x.is_empty()); parts.join(" · ") };
+            parts.push(if sess.machine.is_empty() { crate::settings::hostname() } else { sess.machine.clone() }); if busy { let e = self.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.get(id).cloned().and_then(|m| self.eta(id, &m)); parts.push(match e { Some((_, Some(l))) => format!("working now · {l}"), Some((el, None)) => format!("working for {el}"), None => "working now".into() }); } parts.retain(|x| !x.is_empty()); parts.join(" · ") };
         ui::fit_text(ui.painter(), pos2(hr.left() + 22.0, hr.top() + 26.0), egui::Align2::LEFT_CENTER, &if title.is_empty() { "Chat".to_string() } else { title.clone() }, ui::medium(18.0), t.on_surface, hr.width() - 150.0);
         ui::fit_text(ui.painter(), pos2(hr.left() + 22.0, hr.top() + 50.0), egui::Align2::LEFT_CENTER, &sub, egui::FontId::proportional(12.5), t.on_variant, hr.width() - 150.0);
         let ir = egui::Rect::from_min_size(pos2(hr.right() - 120.0, hr.top() + 14.0), vec2(112.0, 40.0));
@@ -130,7 +139,7 @@ impl App {
             if let Some(i) = ui::popup_menu(ui, &t, Id::new("chatmenu"), &more, &it) { match i {
                 0 => self.api.pin(id.to_string(), !pinned),
                 1 => { self.rename_id = Some(id.to_string()); self.form.insert("rename".into(), title.clone()); }
-                2 => { let txt: String = self.st.lock().unwrap().msgs.get(id).map(|m| m.iter().filter(|x| x.role == "user" || x.role == "assistant").map(|x| format!("{}: {}", if x.role == "user" { "You" } else { "Claude" }, x.text)).collect::<Vec<_>>().join("\n\n")).unwrap_or_default(); ui.ctx().copy_text(txt); self.api.toast("Conversation copied."); }
+                2 => { let txt: String = self.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.get(id).map(|m| m.iter().filter(|x| x.role == "user" || x.role == "assistant").map(|x| format!("{}: {}", if x.role == "user" { "You" } else { "Claude" }, x.text)).collect::<Vec<_>>().join("\n\n")).unwrap_or_default(); ui.ctx().copy_text(txt); self.api.toast("Conversation copied."); }
                 _ => self.api.stop(id.to_string()) } }
         }));
         ui.painter().line_segment([pos2(hr.left(), hr.bottom()), pos2(hr.right(), hr.bottom())], egui::Stroke::new(1.0, t.outline_variant));
@@ -202,7 +211,7 @@ impl App {
         let start = msgs.iter().rev().find(|m| m.role == "user" && m.ts > 0.0).map(|m| m.ts)?;
         let elapsed = (chrono::Utc::now().timestamp_millis() as f64 - start).max(0.0);
         if elapsed > 8.0 * 3600e3 { return None; }
-        let steps = self.st.lock().unwrap().plans.get(id).cloned().unwrap_or_default();
+        let steps = self.st.lock().unwrap_or_else(|e| e.into_inner()).plans.get(id).cloned().unwrap_or_default();
         let total_est: Option<f64> = {
             let done = steps.iter().filter(|x| x.status == "completed").count() as f64; let doing = steps.iter().filter(|x| x.status == "in_progress").count() as f64;
             if !steps.is_empty() && done >= 1.0 { let f = ((done + 0.5 * doing) / steps.len() as f64).clamp(0.05, 0.98); Some(elapsed / f) }
@@ -215,13 +224,14 @@ impl App {
 
     fn side_panel(&mut self, ui: &mut Ui, id: &str, sess: &Sess) {
         let t = self.t;
-        let steps = self.st.lock().unwrap().plans.get(id).cloned().unwrap_or_default();
+        let steps = self.st.lock().unwrap_or_else(|e| e.into_inner()).plans.get(id).cloned().unwrap_or_default();
         ui::card(ui, &t, t.low, R_M, 14.0, |ui| { ui.set_width(ui.available_width());
             ui.label(ui::label_m(&t, "Plan", 13.5).color(t.on_variant)); ui.add_space(6.0);
             if steps.is_empty() { ui.label(ui::muted(&t, "No plan in this chat yet.", 12.5)); }
             for st in &steps { ui.horizontal_top(|ui| { match st.status.as_str() { "completed" => ui::done_mark(ui, &t, 14.0), "in_progress" => ui::spinner(ui, &t, 14.0), _ => ui::todo_mark(ui, &t, 14.0) } ui.label(RichText::new(&st.text).size(12.5).color(if st.status == "pending" { t.on_variant } else { t.on_surface })); }); ui.add_space(4.0); }
         });
         ui.add_space(10.0);
+        if !sess.cwd.is_empty() && !sess.talk { self.changes_card(ui, id, sess.busy); ui.add_space(10.0); }
         ui::card(ui, &t, t.low, R_M, 14.0, |ui| { ui.set_width(ui.available_width());
             ui.label(ui::label_m(&t, "Details", 13.5).color(t.on_variant)); ui.add_space(6.0);
             for (k, v) in [("Folder", sess.cwd.clone()), ("Model", pretty_model(&sess.model)), ("Tokens", ui::short(sess.tokens)), ("Cost", format!("${:.2}", sess.cost)), ("Last used", ui::ago_long(sess.mtime))] { if v.is_empty() { continue; }
@@ -231,12 +241,12 @@ impl App {
 
     fn messages(&mut self, ui: &mut Ui, id: &str, h: f32) {
         let t = self.t;
-        let (msgs, run, steps) = { let st = self.st.lock().unwrap(); (st.msgs.get(id).cloned().unwrap_or_default(), st.run.clone().filter(|r| r.sid == id), st.plans.get(id).cloned().unwrap_or_default()) };
+        let (msgs, run, steps) = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); (st.msgs.get(id).cloned().unwrap_or_default(), st.run.clone().filter(|r| r.sid == id), st.plans.get(id).cloned().unwrap_or_default()) };
         let avail = ui.available_width(); let cw = self.chat_col_w(); let w = (avail - 32.0).min(cw); let pad = (avail - w) / 2.0;
         let (col_left, col_top) = (ui.max_rect().left() + pad, ui.cursor().top());
         ScrollArea::vertical().id_source(("msgs", id)).max_height(h.max(120.0)).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
             ui.add_space(12.0);
-            let loaded = self.st.lock().unwrap().msgs.contains_key(id);
+            let loaded = self.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.contains_key(id);
             if loaded && !self.msg_known.contains_key(id) { self.msg_known.insert(id.to_string(), msgs.len()); }
             let known = self.msg_known.get(id).copied().unwrap_or(usize::MAX);
             let mut group: Vec<&Msg> = vec![];
@@ -261,7 +271,7 @@ impl App {
             if !group.is_empty() { self.activity(ui, pad, w, &group, &format!("{id}:gend")); group.clear(); }
             // a chat that Claude is working on elsewhere (or that has only commands so far): say what it is doing
             let live_here = run.as_ref().map(|r| !r.done).unwrap_or(false);
-            let sbusy = self.st.lock().unwrap().sessions.iter().any(|x| x.id == id && x.busy);
+            let sbusy = self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().any(|x| x.id == id && x.busy);
             let visible = msgs.iter().any(|m| m.role != "tool");
             if sbusy && !live_here {
                 let word = msgs.iter().rev().find(|m| m.role == "tool" && !is_plan_tool(&m.name)).map(|m| status_line(&m.name, &m.detail)).unwrap_or_else(|| "Thinking…".to_string());
@@ -269,7 +279,7 @@ impl App {
                 ui.horizontal(|ui| { ui.add_space(pad); ui::spinner(ui, &t, 16.0); ui.label(ui::muted(&t, &word, 13.0)); if !more.is_empty() { ui.label(ui::muted(&t, &format!("· {more}"), 12.0)); } });
             } else if !visible && !live_here && !msgs.is_empty() {
                 ui.horizontal(|ui| { ui.add_space(pad); ui.label(ui::muted(&t, "Claude only ran commands here. Nothing to show in the simple view.", 13.0)); });
-            } else if msgs.is_empty() && !live_here && self.st.lock().unwrap().msgs.contains_key(id) {
+            } else if msgs.is_empty() && !live_here && self.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.contains_key(id) {
                 ui.horizontal(|ui| { ui.add_space(pad); ui.label(ui::muted(&t, "No messages yet. Write the first one below.", 13.0)); });
             }
             if !steps.is_empty() { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.plan_card(ui, &steps); }); }); }
@@ -336,7 +346,7 @@ impl App {
 
     fn asks_dock(&mut self, ui: &mut Ui, id: &str) {
         let t = self.t;
-        let asks: Vec<Ask> = self.st.lock().unwrap().asks.iter().filter(|a| a.session == id).cloned().collect();
+        let asks: Vec<Ask> = self.st.lock().unwrap_or_else(|e| e.into_inner()).asks.iter().filter(|a| a.session == id).cloned().collect();
         for a in asks {
             ui::card(ui, &t, t.secondary_container, R_M, 12.0, |ui| {
                 ui.set_width(ui.available_width());
@@ -414,9 +424,10 @@ impl App {
                 });
                 if enter { ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(s) if s == "\n"))); }
             });
+            { let cwd = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); st.sessions.iter().find(|s| s.id == id).map(|s| s.cwd.clone()) }.unwrap_or_else(|| self.new_cwd.clone()); self.slash_menu(ui.ctx(), fr.response.rect, &cwd); }
             self.composer_h = fr.response.rect.height() + 14.0 + if queued > 0 { 20.0 } else { 0.0 } + if self.mode == "bypassPermissions" { 20.0 } else { 0.0 };
             if self.mode == "bypassPermissions" { ui.label(RichText::new("Full auto lets Claude run any command on this computer without asking.").size(12.0).color(t.error)); }
-            let imp = { let mut st = self.st.lock().unwrap(); st.improved.take() };
+            let imp = { let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner()); st.improved.take() };
             if let Some(x) = imp { self.composer = x; }
         }); });
     }
@@ -439,7 +450,7 @@ impl App {
         let text = format!("{}{}", self.composer.trim(), refs).trim().to_string();
         self.composer.clear(); self.files.clear();
         if busy { self.queue.entry(id.to_string()).or_default().push(text); return; }
-        let cwd = if id.is_empty() { if self.new_cwd.is_empty() { self.st.lock().unwrap().root.clone() } else { self.new_cwd.clone() } } else { String::new() };
+        let cwd = if id.is_empty() { if self.new_cwd.is_empty() { self.st.lock().unwrap_or_else(|e| e.into_inner()).root.clone() } else { self.new_cwd.clone() } } else { String::new() };
         let kind = if id.is_empty() && self.new_talk { "talk" } else { "code" };
         if id.is_empty() { self.following = true; }
         self.api.send(id.to_string(), text, cwd, self.mode.clone(), self.model.clone(), self.effort.clone(), kind);
@@ -498,10 +509,11 @@ impl App {
 
     fn new_chat(&mut self, ui: &mut Ui) {
         let t = self.t;
-        let projects = self.st.lock().unwrap().projects.clone();
+        let projects = self.st.lock().unwrap_or_else(|e| e.into_inner()).projects.clone();
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.18);
             ui.label(RichText::new("What are we working on?").font(ui::medium(22.0)).color(t.on_surface));
+            if !self.new_talk { ui.add_space(8.0); self.template_chips(ui); }
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| { ui.add_space((ui.available_width() - 360.0).max(0.0) / 2.0);
                 if ui::chip(ui, &t, "Code", !self.new_talk).clicked() { self.new_talk = false; }

@@ -66,7 +66,7 @@ impl App {
         let t = self.t;
         self.api.range.store(self.hr(), Ordering::Relaxed);
         let (stats, stats2, recap, report, usage, plan_d, hist) = (self.d("stats"), self.d("stats2"), self.d("recap"), self.d("report"), self.d("usage"), self.d("weekplan"), self.d("history"));
-        let (online, sessions, plan_name) = { let st = self.st.lock().unwrap(); (st.online, st.sessions.clone(), st.plan_name.clone()) };
+        let (online, sessions, plan_name) = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); (st.online, st.sessions.clone(), st.plan_name.clone()) };
         let hr = self.hr(); let label = self.range_label();
         ui::lap("before");
         let hidden: Vec<String> = self.nm_s("home-hide").map(|v| v.split(',').map(|x| x.trim().to_string()).collect()).unwrap_or_default();
@@ -232,7 +232,7 @@ impl App {
             let days = arr(&p["days"]); if days.is_empty() { ui.label(ui::muted(&t, "No weekly reading yet.", 13.0)); return; }
             if let Some(t0) = self.wp_hold { if std::sync::Arc::as_ptr(&self.d("weekplan")) as usize != self.wp_ptr || t0.elapsed().as_secs() > 6 { self.wp_hold = None; self.wp_drag = None; } else { ui.ctx().request_repaint_after(std::time::Duration::from_millis(60)); } }
             let mut planned: Vec<f64> = days.iter().map(|d| n(d, "planned").max(0.0)).collect();
-            if let Some((k, v)) = self.wp_drag { // the days after the dragged handle share what is left, evenly
+            if let Some((k, v)) = self.wp_drag.filter(|(k, _)| *k < days.len()) { // the days after the dragged handle share what is left, evenly
                 let before: f64 = planned[..k].iter().sum(); planned[k] = v;
                 let fixed_after: f64 = (k + 1..days.len()).filter(|i| b(&days[*i], "fixed") && s(&days[*i], "state") != "past").map(|i| planned[i]).sum();
                 let free: Vec<usize> = (k + 1..days.len()).filter(|i| !b(&days[*i], "fixed") && s(&days[*i], "state") != "past").collect();
@@ -262,7 +262,7 @@ impl App {
                 if resp.drag_stopped() { drag_end = self.wp_drag; }
                 ui.painter().rect_filled(kr, Rounding::same(12.0), t.lowest); for dx in [-2.5f32, 2.5] { ui.painter().line_segment([pos2(kr.center().x + dx, kr.center().y - 7.0), pos2(kr.center().x + dx, kr.center().y + 7.0)], egui::Stroke::new(1.6, t.on_surface.gamma_multiply(if resp.hovered() || resp.dragged() { 1.0 } else { 0.7 }))); }
                 if resp.dragged() { if let Some((_, v)) = self.wp_drag { ui.painter().text(pos2(bounds[k], bar.top() - 10.0), egui::Align2::CENTER_BOTTOM, format!("{} {}%", WD_FULL[n(d, "wd") as usize % 7], v), ui::medium(12.5), t.on_surface); } } }
-            if let Some((k, v)) = drag_end { self.wp_post(n(&days[k], "wd"), json!(v)); }
+            if let Some((k, v)) = drag_end.filter(|(k, _)| *k < days.len()) { self.wp_post(n(&days[k], "wd"), json!(v)); }
             // the names under their own piece of the bar; names that would touch step down a line
             let mut last = [-1e9f32; 3]; let mut rows = 1usize; let mut label_rects = vec![];
             for (k, d) in days.iter().enumerate() { let c = centers[k]; let mut r = 0; while r < 2 && c - last[r] < 46.0 { r += 1; } last[r] = c; rows = rows.max(r + 1);

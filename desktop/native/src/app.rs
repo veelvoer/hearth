@@ -20,7 +20,7 @@ pub struct App {
     pub queue: HashMap<String, Vec<String>>, pub open_tools: HashSet<String>,
     pub hist_filter: usize, pub hist_search: String, pub set_page: String, pub set_search: String,
     pub pair_addr: String, pub pair_code: String, pub pairing: bool,
-    pub nat_cache: std::cell::RefCell<(std::time::Instant, Value)>, pub mach_cache: std::cell::RefCell<(std::time::Instant, Vec<Value>)>, pub list_w_saved: Option<f32>, pub chat_w_saved: Option<f32>, pub following: bool, pub files: Vec<(String, String)>, pub composer_h: f32, pub rename_id: Option<String>, pub chat_filter: String, pub prefs_for: HashSet<String>, pub mods_sig: String, pub last_mods: std::time::Instant, pub app_t0: std::time::Instant, pub wp_hold: Option<std::time::Instant>, pub wp_ptr: usize, pub wp_drag: Option<(usize, f64)>, pub wp_sel: Option<i64>, pub slide_t0: std::time::Instant, pub form: HashMap<String, String>, pub prev_tab: usize, pub slide: f32, pub msg_known: HashMap<String, usize>, pub msg_seen: HashMap<String, std::time::Instant>, pub page_t0: std::time::Instant, pub last_fetch: std::time::Instant, pub last_pct: HashMap<String, f64>, pub seen_asks: HashSet<String>, pub notified: HashMap<String, std::time::Instant>, pub busy_before: HashSet<String>, pub first_poll_done: bool,
+    pub nat_cache: std::cell::RefCell<(std::time::Instant, Value)>, pub mach_cache: std::cell::RefCell<(std::time::Instant, Vec<Value>)>, pub list_w_saved: Option<f32>, pub chat_w_saved: Option<f32>, pub panics: u8, pub following: bool, pub files: Vec<(String, String)>, pub composer_h: f32, pub rename_id: Option<String>, pub chat_filter: String, pub prefs_for: HashSet<String>, pub mods_sig: String, pub last_mods: std::time::Instant, pub app_t0: std::time::Instant, pub wp_hold: Option<std::time::Instant>, pub wp_ptr: usize, pub wp_drag: Option<(usize, f64)>, pub wp_sel: Option<i64>, pub slide_t0: std::time::Instant, pub form: HashMap<String, String>, pub prev_tab: usize, pub slide: f32, pub msg_known: HashMap<String, usize>, pub msg_seen: HashMap<String, std::time::Instant>, pub page_t0: std::time::Instant, pub last_fetch: std::time::Instant, pub last_pct: HashMap<String, f64>, pub seen_asks: HashSet<String>, pub notified: HashMap<String, std::time::Instant>, pub busy_before: HashSet<String>, pub first_poll_done: bool,
 }
 
 impl App {
@@ -31,17 +31,18 @@ impl App {
         { let (s, v, d, ctx) = (sys.clone(), ver.clone(), dir.clone(), cc.egui_ctx.clone()); std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_secs(6));
             let n = theme::read_sys(&d);
-            let changed = { let o = s.lock().unwrap(); o.settings != n.settings || o.accent != n.accent || o.dark != n.dark || o.oxide.as_ref().map(|x| (x.bg, x.accent, x.text, x.light)) != n.oxide.as_ref().map(|x| (x.bg, x.accent, x.text, x.light)) };
-            if changed { *s.lock().unwrap() = n; v.fetch_add(1, Ordering::Relaxed); ctx.request_repaint(); }
+            let changed = { let o = s.lock().unwrap_or_else(|e| e.into_inner()); o.settings != n.settings || o.accent != n.accent || o.dark != n.dark || o.oxide.as_ref().map(|x| (x.bg, x.accent, x.text, x.light)) != n.oxide.as_ref().map(|x| (x.bg, x.accent, x.text, x.light)) };
+            if changed { *s.lock().unwrap_or_else(|e| e.into_inner()) = n; v.fetch_add(1, Ordering::Relaxed); ctx.request_repaint(); }
         }); }
         let sys_dark = cc.egui_ctx.system_theme().map(|t| t == egui::Theme::Dark).unwrap_or(true);
-        let t = theme::tokens(&sys.lock().unwrap(), sys_dark, std::env::var("HEARTH_LOOK").ok().as_deref());
+        let t = theme::tokens(&sys.lock().unwrap_or_else(|e| e.into_inner()), sys_dark, std::env::var("HEARTH_LOOK").ok().as_deref());
         theme::apply(&cc.egui_ctx, &t);
         let st = api.st.clone();
+        if std::env::var("HEARTH_CRASHED").is_ok() { api.toast("Hearth closed unexpectedly last time. The details are in ~/.cache/hearth-native/crash.log"); }
         { let a = api.clone(); std::thread::spawn(move || { loop { a.check_update(); std::thread::sleep(std::time::Duration::from_secs(1800)); } }); }
         App { api, st, dir, tab: Tab::Chats, t, sys, sys_ver: ver, seen_ver: 1, sys_dark, sel: None, newc: false, new_cwd: String::new(), new_talk: false, panel: false, search: String::new(), composer: String::new(),
             mode: "auto".into(), model: String::new(), effort: String::new(), project: String::new(), queue: HashMap::new(), open_tools: HashSet::new(), hist_filter: 0, hist_search: String::new(), set_page: "devices".into(), set_search: String::new(),
-            pair_addr: String::new(), pair_code: String::new(), pairing: false, nat_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), Value::Null)), mach_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), vec![])), list_w_saved: None, chat_w_saved: None, following: false, files: vec![], composer_h: 150.0, rename_id: None, chat_filter: String::new(), prefs_for: HashSet::new(), mods_sig: String::new(), last_mods: std::time::Instant::now() - std::time::Duration::from_secs(60), app_t0: std::time::Instant::now(), wp_hold: None, wp_ptr: 0, wp_drag: None, wp_sel: None, slide_t0: std::time::Instant::now(), form: HashMap::new(), prev_tab: 0, slide: 1.0, msg_known: HashMap::new(), msg_seen: HashMap::new(), page_t0: std::time::Instant::now(), last_fetch: std::time::Instant::now() - std::time::Duration::from_secs(60), last_pct: HashMap::new(), seen_asks: HashSet::new(), notified: HashMap::new(), busy_before: HashSet::new(), first_poll_done: false }
+            pair_addr: String::new(), pair_code: String::new(), pairing: false, nat_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), Value::Null)), mach_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), vec![])), list_w_saved: None, chat_w_saved: None, panics: 0, following: false, files: vec![], composer_h: 150.0, rename_id: None, chat_filter: String::new(), prefs_for: HashSet::new(), mods_sig: String::new(), last_mods: std::time::Instant::now() - std::time::Duration::from_secs(60), app_t0: std::time::Instant::now(), wp_hold: None, wp_ptr: 0, wp_drag: None, wp_sel: None, slide_t0: std::time::Instant::now(), form: HashMap::new(), prev_tab: 0, slide: 1.0, msg_known: HashMap::new(), msg_seen: HashMap::new(), page_t0: std::time::Instant::now(), last_fetch: std::time::Instant::now() - std::time::Duration::from_secs(60), last_pct: HashMap::new(), seen_asks: HashSet::new(), notified: HashMap::new(), busy_before: HashSet::new(), first_poll_done: false }
     }
     /// What the enabled mods ask of the native app (the === native === sections, later mods win).
     pub fn nm_f(&self, k: &str) -> Option<f64> { self.native_mods()[k].as_f64() }
@@ -65,16 +66,16 @@ impl App {
         let v = Value::Object(out); *self.nat_cache.borrow_mut() = (std::time::Instant::now(), v.clone()); v
     }
     pub fn make_tokens(&self, sd: bool) -> Tok {
-        let nat = self.native_mods(); let mut sys = self.sys.lock().unwrap().clone();
+        let nat = self.native_mods(); let mut sys = self.sys.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let (Some(a), Some(o)) = (nat["accent"].as_str(), sys.settings.as_object_mut()) { o.insert("palette".into(), json!("custom")); o.insert("customAccent".into(), json!(a)); }
         let look = std::env::var("HEARTH_LOOK").ok(); let mut t = theme::tokens(&sys, sd, look.as_deref());
         if let Some(c) = nat["background"].as_str().and_then(theme::hex) { t.surface = c; }
         if nat["animations"].as_bool() == Some(false) { t.motion = false; }
         t
     }
-    pub fn open(&mut self, id: &str) { self.prefs_for.clear(); self.api.put(&format!("prefs_{id}"), Value::Null); self.form.remove(&format!("prefs_{id}")); self.sel = Some(id.to_string()); self.newc = false; *self.api.watch.lock().unwrap() = id.to_string(); let a = self.api.clone(); let id = id.to_string(); std::thread::spawn(move || a.load_msgs(&id)); }
-    pub fn is_busy(&self, id: &str) -> bool { let st = self.st.lock().unwrap(); st.sessions.iter().any(|s| s.id == id && s.busy) || st.run.as_ref().map(|r| (r.sid == id || (r.sid.is_empty() && id.is_empty())) && !r.done).unwrap_or(false) }
-    pub fn setting(&self, k: &str) -> Value { self.sys.lock().unwrap().settings.get(k).cloned().unwrap_or(Value::Null) }
+    pub fn open(&mut self, id: &str) { self.prefs_for.clear(); self.api.put(&format!("prefs_{id}"), Value::Null); self.form.remove(&format!("prefs_{id}")); self.sel = Some(id.to_string()); self.newc = false; *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = id.to_string(); let a = self.api.clone(); let id = id.to_string(); std::thread::spawn(move || a.load_msgs(&id)); }
+    pub fn is_busy(&self, id: &str) -> bool { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); st.sessions.iter().any(|s| s.id == id && s.busy) || st.run.as_ref().map(|r| (r.sid == id || (r.sid.is_empty() && id.is_empty())) && !r.done).unwrap_or(false) }
+    pub fn setting(&self, k: &str) -> Value { self.sys.lock().unwrap_or_else(|e| e.into_inner()).settings.get(k).cloned().unwrap_or(Value::Null) }
     /// Writes one setting into the settings file the web-based app uses too.
     pub fn set_setting(&self, k: &str, v: Value) {
         let paths = [self.dir.join("state.json"), hearth_relay::util::home().join(".config/Hearth/state.json")];
@@ -82,12 +83,12 @@ impl App {
             if let Some(o) = j.get_mut("settings").and_then(|s| s.as_object_mut()) { o.insert(k.to_string(), v.clone()); }
             let tmp = p.with_extension("json.native-tmp"); if std::fs::write(&tmp, j.to_string()).is_ok() { let _ = std::fs::rename(&tmp, &p); }
             break; } } }
-        { let mut s = self.sys.lock().unwrap(); if let Some(o) = s.settings.as_object_mut() { o.insert(k.to_string(), v); } }
+        { let mut s = self.sys.lock().unwrap_or_else(|e| e.into_inner()); if let Some(o) = s.settings.as_object_mut() { o.insert(k.to_string(), v); } }
         self.sys_ver.fetch_add(1, Ordering::Relaxed);
     }
     /// A usage level was crossed (or a fresh session began): one notification, once.
     fn notify_usage(&mut self) {
-        let (sess, week) = { let st = self.st.lock().unwrap(); (st.session.clone(), st.week.clone()) };
+        let (sess, week) = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); (st.session.clone(), st.week.clone()) };
         let th: Vec<f64> = self.setting("thresholds").as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).collect()).unwrap_or_else(|| vec![75.0, 90.0]);
         let focused = self.api.focus.load(Ordering::Relaxed) && !self.flag("notifyFocused", false);
         for (name, l) in [("session", sess), ("week", week)] { if let Some(l) = l {
@@ -100,7 +101,7 @@ impl App {
         let focused = self.api.focus.load(Ordering::Relaxed) && !self.flag("notifyFocused", false);
         let (n_perm, n_q, n_done) = (self.flag("notifyPerm", true), self.flag("notifyQuestion", true), self.flag("notifyDone", true));
         let focused_perm = focused || !n_perm; let focused_q = focused || !n_q; let focused_done = focused || !n_done;
-        let (asks, titles, busy, loaded) = { let st = self.st.lock().unwrap(); (st.asks.clone(), st.sessions.iter().map(|s| (s.id.clone(), s.title.clone())).collect::<HashMap<_, _>>(), st.sessions.iter().filter(|s| s.busy).map(|s| s.id.clone()).collect::<HashSet<_>>(), st.loaded) };
+        let (asks, titles, busy, loaded) = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); (st.asks.clone(), st.sessions.iter().map(|s| (s.id.clone(), s.title.clone())).collect::<HashMap<_, _>>(), st.sessions.iter().filter(|s| s.busy).map(|s| s.id.clone()).collect::<HashSet<_>>(), st.loaded) };
         for a in &asks { if self.seen_asks.insert(a.req.clone()) && !(if a.kind == "permission" { focused_perm } else { focused_q }) && loaded { notify(&format!("{}: {}", titles.get(&a.session).cloned().unwrap_or_else(|| "Claude".into()), if a.kind == "permission" { "needs your OK" } else { "has a question" }), &a.text); } }
         if loaded { for id in self.busy_before.difference(&busy) { if self.first_poll_done && !focused_done && self.notified.get(id).map(|t| t.elapsed().as_secs() > 20).unwrap_or(true) { self.notified.insert(id.clone(), std::time::Instant::now()); notify(&titles.get(id).cloned().unwrap_or_else(|| "Claude".into()), "Claude is done"); } } self.first_poll_done = true; self.busy_before = busy; }
     }
@@ -108,7 +109,21 @@ impl App {
 
 impl eframe::App for App {
     fn clear_color(&self, _v: &egui::Visuals) -> [f32; 4] { self.t.surface.to_normalized_gamma_f32() }
-    fn update(&mut self, ctx: &egui::Context, _f: &mut eframe::Frame) {
+    /// A panic in one frame must never close the window: it is written to the crash log and the app carries on.
+    fn update(&mut self, ctx: &egui::Context, f: &mut eframe::Frame) {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.update_body(ctx, f)));
+        if r.is_err() {
+            self.panics = self.panics.saturating_add(1);
+            self.wp_drag = None; self.wp_hold = None; self.rename_id = None; self.form.remove("fs_open"); self.form.remove("icons");
+            self.api.toast("Something went wrong on this screen. It is written in the crash log, and Hearth keeps going.");
+            if self.panics >= 3 { self.panics = 0; self.tab = Tab::Chats; self.sel = None; self.newc = true; self.panel = false; }   // the same screen failing again and again: start from the chat screen
+            ctx.request_repaint();
+        } else if self.panics > 0 && self.app_t0.elapsed().as_millis() % 7 == 0 { self.panics = 0; }
+    }
+}
+
+impl App {
+    fn update_body(&mut self, ctx: &egui::Context, _f: &mut eframe::Frame) {
         let t_start = std::time::Instant::now();
         if self.list_w_saved.is_none() { self.list_w_saved = self.setting("chatListW").as_f64().map(|x| x as f32); }
         if self.chat_w_saved.is_none() { self.chat_w_saved = self.setting("chatW").as_f64().map(|x| x as f32); }
@@ -140,14 +155,14 @@ impl eframe::App for App {
         if let Ok(v) = std::env::var("HEARTH_UI") { std::env::remove_var("HEARTH_UI");
             if let Some(x) = v.strip_prefix("attach:") { self.tab = Tab::Chats; self.newc = true; for f in x.split(',') { self.add_file(f); } self.composer = "Look at these".into(); }
             else if v == "browse" { self.tab = Tab::Chats; self.newc = true; self.form.insert("fs_open".into(), "1".into()); let r = hearth_relay::util::home().join("projects").to_string_lossy().to_string(); self.fs_load(&r); }
-            else if let Some(x) = v.strip_prefix("open:") { let id = self.st.lock().unwrap().sessions.iter().find(|s| s.title.to_lowercase().contains(&x.to_lowercase())).map(|s| s.id.clone()); if let Some(id) = id { self.open(&id); } else { std::env::set_var("HEARTH_UI", &v); } }
+            else if let Some(x) = v.strip_prefix("open:") { let id = self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().find(|s| s.title.to_lowercase().contains(&x.to_lowercase())).map(|s| s.id.clone()); if let Some(id) = id { self.open(&id); } else { std::env::set_var("HEARTH_UI", &v); } }
             else if v == "paste" { self.tab = Tab::Chats; self.newc = true; self.composer = (1..=24).map(|i| format!("line {i} of a long pasted text that goes on a bit")).collect::<Vec<_>>().join("\n"); }
             else if let Some(x) = v.strip_prefix("send:") { self.tab = Tab::Chats; self.newc = true; self.new_talk = true; self.composer = x.to_string(); self.submit("", false); }
             else if let Some(x) = v.strip_prefix("settings:") { self.tab = Tab::Settings; let (pg, extra) = x.split_once(':').unwrap_or((x, "")); self.set_page = pg.to_string(); if extra == "add" { self.form.insert("pair_open".into(), "1".into()); } }
             else { match v.as_str() { "icons" => self.form.insert("icons".into(), "1".into()).map(|_| ()).unwrap_or(()), "home" => self.tab = Tab::Home, "history" => self.tab = Tab::History, "settings" => self.tab = Tab::Settings, "new" => { self.newc = true; }
-                "chat" => { let id = self.st.lock().unwrap().sessions.iter().find(|s| !s.busy).map(|s| s.id.clone()); if let Some(id) = id { self.open(&id); } else { std::env::set_var("HEARTH_UI", "chat"); } } _ => {} } } }
+                "chat" => { let id = self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().find(|s| !s.busy).map(|s| s.id.clone()); if let Some(id) = id { self.open(&id); } else { std::env::set_var("HEARTH_UI", "chat"); } } _ => {} } } }
         // a new chat that got its id: follow it
-        let follow = { let st = self.st.lock().unwrap(); if self.newc && self.following { st.run.as_ref().filter(|r| !r.sid.is_empty()).map(|r| r.sid.clone()) } else { None } };
+        let follow = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); if self.newc && self.following { st.run.as_ref().filter(|r| !r.sid.is_empty()).map(|r| r.sid.clone()) } else { None } };
         if let Some(sid) = follow { self.following = false; self.open(&sid); }
         // the next queued message goes out when Claude is free
         if let Some(id) = self.sel.clone() { if !self.is_busy(&id) { if let Some(next) = self.queue.get_mut(&id).and_then(|q| if q.is_empty() { None } else { Some(q.remove(0)) }) { self.api.send(id.clone(), next, String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), "code"); } } }
@@ -170,6 +185,9 @@ impl eframe::App for App {
                 svg::icon(ui.painter(), "paperclip", c.center() - vec2(0.0, 20.0), 36.0, t.on_surface.gamma_multiply(a)); ui.painter().text(c.center() + vec2(0.0, 22.0), Align2::CENTER_CENTER, "Drop to attach", ui::medium(18.0), t.on_surface.gamma_multiply(a)); });
         }
         self.update_popup(ctx);
+        self.shortcuts(ctx);
+        self.corner_cards(ctx);
+        self.patch_notes(ctx);
         self.rename_dialog(ctx);
         self.folder_browser(ctx);
         self.toast(ctx);
@@ -181,7 +199,7 @@ impl eframe::App for App {
 impl App {
     fn dock(&mut self, ctx: &egui::Context) {
         let t = self.t;
-        let (online, asks, hub_state, hub_linked) = { let st = self.st.lock().unwrap(); (st.online, st.asks.len(), st.hub_state, st.hub_linked) };
+        let (online, asks, hub_state, hub_linked) = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); (st.online, st.asks.len(), st.hub_state, st.hub_linked) };
         // the pill says how the server is doing; a miss or two is "reconnecting", not "unreachable"
         let state = if !online { 2 } else if hub_linked { hub_state } else { 0 };
         // on Chats the dock sits at the foot of the chat list; elsewhere it is centered. It glides between the two.
@@ -254,7 +272,7 @@ impl App {
                 // the plus turns a quarter turn on a quick spring while you hover (and a touch more when pressed)
                 let (spin, _) = ui::spring_eps(ctx, Id::new("fab_spin"), if resp.hovered() { std::f32::consts::FRAC_PI_2 } else { 0.0 }, 0.62, 650.0, t.motion, 0.002, 0.02);
                 svg::icon_ex(ui.painter(), "plus", rr.center(), 28.0, t.on_primary_container, spin);
-                if resp.on_hover_text("New chat").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.tab = Tab::Chats; self.newc = true; self.following = false; self.sel = None; self.composer.clear(); self.files.clear(); *self.api.watch.lock().unwrap() = String::new(); }
+                if resp.on_hover_text("New chat").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.tab = Tab::Chats; self.newc = true; self.following = false; self.sel = None; self.composer.clear(); self.files.clear(); *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = String::new(); }
             });
         });
     }
@@ -293,7 +311,7 @@ impl App {
     }
     fn toast(&mut self, ctx: &egui::Context) {
         let t = self.t;
-        let toast = { let mut st = self.st.lock().unwrap(); if st.toast.as_ref().map(|x| x.1.elapsed().as_secs_f32() > 4.0).unwrap_or(false) { st.toast = None; } st.toast.clone() };
+        let toast = { let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner()); if st.toast.as_ref().map(|x| x.1.elapsed().as_secs_f32() > 4.0).unwrap_or(false) { st.toast = None; } st.toast.clone() };
         if let Some((text, at)) = toast {
             let a = (1.0 - (at.elapsed().as_secs_f32() - 3.4).max(0.0) / 0.6).clamp(0.0, 1.0).min((at.elapsed().as_secs_f32() / 0.15).min(1.0));
             let rise = if t.motion { (1.0 - ui::spring_p(at.elapsed().as_secs_f32())) * 34.0 } else { 0.0 };

@@ -47,14 +47,14 @@ pub struct Store {
 }
 pub type Shared = Arc<Mutex<Store>>;
 
-pub struct Api { pub base: String, pub token: String, pub st: Shared, pub ctx: eframe::egui::Context, pub focus: AtomicBool, pub watch: Mutex<String>, pub tab: std::sync::atomic::AtomicU8, pub dir: std::path::PathBuf, pub range: std::sync::atomic::AtomicU32 }
+pub struct Api { pub base: String, pub token: String, pub st: Shared, pub ctx: eframe::egui::Context, pub focus: AtomicBool, pub watch: Mutex<String>, pub tab: std::sync::atomic::AtomicU8, pub dir: std::path::PathBuf, pub range: std::sync::atomic::AtomicU32, pub tails: Mutex<HashMap<String, usize>> }
 
 impl Api {
     /// One agent per timeout, shared, so connections stay open and are reused (a new secure connection to the server for every call was slow).
     fn agent(secs: u64) -> ureq::Agent {
         static AGENTS: std::sync::OnceLock<Mutex<HashMap<u64, ureq::Agent>>> = std::sync::OnceLock::new();
         let m = AGENTS.get_or_init(|| Mutex::new(HashMap::new()));
-        m.lock().unwrap().entry(secs).or_insert_with(|| ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(6)).timeout(Duration::from_secs(secs)).max_idle_connections_per_host(4).build()).clone()
+        m.lock().unwrap_or_else(|e| e.into_inner()).entry(secs).or_insert_with(|| ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(6)).timeout(Duration::from_secs(secs)).max_idle_connections_per_host(4).build()).clone()
     }
     pub fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
         let req = Self::agent(20).request(method, &format!("{}{}", self.base, path)).set("Authorization", &format!("Bearer {}", self.token));
@@ -97,8 +97,8 @@ impl Api {
         std::thread::spawn(move || { let r = if local { me.call("POST", &path, Some(body)) } else { me.hcall("POST", &path, Some(body)) }; if let Err(e) = r { me.toast(e); } me.hfetch(&key, &get, local); });
     }
     pub fn put(&self, k: &str, v: Value) { let k = k.to_string(); self.set(move |st| { st.data.insert(k, Arc::new(v)); }); }
-    pub fn toast(&self, t: impl Into<String>) { self.st.lock().unwrap().toast = Some((t.into(), Instant::now())); self.ctx.request_repaint(); }
-    fn set(&self, f: impl FnOnce(&mut Store)) { f(&mut self.st.lock().unwrap()); self.ctx.request_repaint(); }
+    pub fn toast(&self, t: impl Into<String>) { self.st.lock().unwrap_or_else(|e| e.into_inner()).toast = Some((t.into(), Instant::now())); self.ctx.request_repaint(); }
+    fn set(&self, f: impl FnOnce(&mut Store)) { f(&mut self.st.lock().unwrap_or_else(|e| e.into_inner())); self.ctx.request_repaint(); }
 
     // ───────── loading ─────────
     pub fn load_sessions(&self) {
@@ -106,7 +106,7 @@ impl Api {
             Ok(v) => {
                 let mut tags = self.call("GET", "/chat-tags", None).ok().map(|t| t.get("tags").cloned().unwrap_or(json!({}))).unwrap_or(json!({}));
                 // pins and names made on the server (by the phone or another computer) count too
-                { let ht = self.st.lock().unwrap().hub_tags.clone(); if let (Some(o), Some(h)) = (tags.as_object_mut(), ht.as_object()) { for (k, v) in h { let e = o.entry(k.clone()).or_insert_with(|| json!({})); if let (Some(eo), Some(vo)) = (e.as_object_mut(), v.as_object()) { for (kk, vv) in vo { eo.entry(kk.clone()).or_insert_with(|| vv.clone()); } } } } }
+                { let ht = self.st.lock().unwrap_or_else(|e| e.into_inner()).hub_tags.clone(); if let (Some(o), Some(h)) = (tags.as_object_mut(), ht.as_object()) { for (k, v) in h { let e = o.entry(k.clone()).or_insert_with(|| json!({})); if let (Some(eo), Some(vo)) = (e.as_object_mut(), v.as_object()) { for (kk, vv) in vo { eo.entry(kk.clone()).or_insert_with(|| vv.clone()); } } } } }
                 let mut l: Vec<Sess> = arr(&v).iter().filter(|x| !s(x, "id").is_empty()).map(|x| {
                     let id = s(x, "id"); let t = tags.get(&id).cloned().unwrap_or(json!({}));
                     Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: s(x, "machine"), id }
@@ -118,7 +118,8 @@ impl Api {
         }
     }
     pub fn load_msgs(&self, id: &str) {
-        if let Ok(v) = self.call("GET", &format!("/sessions/{id}/messages?tail=120"), None) {
+        let tail = self.tails.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied().unwrap_or(120);
+        if let Ok(v) = self.call("GET", &format!("/sessions/{id}/messages?tail={tail}"), None) {
             let l: Vec<Msg> = arr(&v).iter().map(|m| Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: { let i = m.get("input").cloned().unwrap_or(Value::Null); ["command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default() }, desc: m.get("input").and_then(|i| i.get("description")).and_then(|x| x.as_str()).unwrap_or("").to_string(), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts") }).collect();
             let id = id.to_string(); self.set(move |st| { st.msgs.insert(id, l); });
         }
@@ -126,6 +127,16 @@ impl Api {
             let p: Vec<Step> = arr(v.get("items").unwrap_or(&Value::Null)).iter().map(|x| Step { text: s(x, "text"), status: s(x, "status") }).collect();
             let id = id.to_string(); self.set(move |st| { st.plans.insert(id, p); });
         }
+    }
+    /// "Show earlier messages": three times as many.
+    pub fn more_msgs(self: &Arc<Self>, id: &str) { { let mut t = self.tails.lock().unwrap_or_else(|e| e.into_inner()); let n = t.entry(id.to_string()).or_insert(120); *n = (*n * 3).min(1000); } let (me, id) = (self.clone(), id.to_string()); std::thread::spawn(move || me.load_msgs(&id)); }
+    /// What changed in the version (the notes of every release since `after`), for the "what is new" window.
+    pub fn release_notes(self: &Arc<Self>) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let r = ureq::get("https://api.github.com/repos/veelvoer/hearth/releases?per_page=20").set("User-Agent", "hearth-native").timeout(Duration::from_secs(15)).call();
+            if let Some(j) = r.ok().and_then(|r| r.into_json::<Value>().ok()) { me.put("relnotes", j); }
+        });
     }
     pub fn load_asks(&self) {
         if let Ok(v) = self.call("GET", "/pending", None) {
@@ -245,7 +256,7 @@ impl Api {
     pub fn phone_send(self: &Arc<Self>, text: String) { self.maker_send("phoneai", true, PHONE_NOTE, text); }
     fn maker_send(self: &Arc<Self>, key: &'static str, on_hub: bool, note: &'static str, text: String) {
         let me = self.clone();
-        let sid = me.st.lock().unwrap().data.get(key).map(|m| s(m, "sid")).unwrap_or_default();
+        let sid = me.st.lock().unwrap_or_else(|e| e.into_inner()).data.get(key).map(|m| s(m, "sid")).unwrap_or_default();
         me.maker_state(key, |m| { m["log"].as_array_mut().map(|l| l.push(json!({"role": "user", "text": text.clone()}))); m["busy"] = json!(true); m["status"] = json!("Working…"); });
         std::thread::spawn(move || {
             let mut body = json!({"text": format!("{text}{note}"), "mode": "acceptEdits"}); if sid.is_empty() { body["kind"] = json!("mod"); }
@@ -339,7 +350,7 @@ impl Api {
                 Err(ureq::Error::Status(c, r)) => { let e = r.into_json::<Value>().ok().map(|j| s(&j, "error")).filter(|e| !e.is_empty()).unwrap_or(format!("The relay said {c}")); me.set(|st| if let Some(r) = st.run.as_mut() { r.error = e; }); }
                 Err(e) => me.set(|st| if let Some(r) = st.run.as_mut() { r.error = format!("Cannot reach the relay: {e}"); }),
             }
-            let sid = me.st.lock().unwrap().run.as_ref().map(|r| r.sid.clone()).unwrap_or_default();
+            let sid = me.st.lock().unwrap_or_else(|e| e.into_inner()).run.as_ref().map(|r| r.sid.clone()).unwrap_or_default();
             me.set(|st| if let Some(r) = st.run.as_mut() { r.done = true; });
             me.load_sessions(); if !sid.is_empty() { me.load_msgs(&sid); }
             me.set(|st| { if st.run.as_ref().map(|r| r.error.is_empty()).unwrap_or(true) { st.run = None; } });
@@ -364,11 +375,13 @@ impl Api {
             loop {
                 std::thread::sleep(Duration::from_millis(1000)); t += 1;
                 if !me.focus.load(Ordering::Relaxed) && t % 15 != 0 { continue; }   // in the background: once in 15 s, enough for the title and the badge
-                let running = me.st.lock().unwrap().run.is_some();
-                let watch = me.watch.lock().unwrap().clone();
+                let running = me.st.lock().unwrap_or_else(|e| e.into_inner()).run.is_some();
+                let watch = me.watch.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if t % 3 == 0 || running { me.load_asks(); }
                 if !watch.is_empty() && (running || t % 5 == 0) { me.load_msgs(&watch); }
                 if t % 6 == 0 { me.load_sessions(); }
+                if t % 5 == 1 { if let Ok(v) = me.call("GET", "/pair/requests", None) { me.put("pairreq", v); } }
+                if t % 15 == 4 { me.hfetch("sync", "/sync/status", true); }
                 if t % 8 == 3 { me.check_hub(); }
                 if t % 20 == 0 { me.load_usage(); }
                 match me.tab.load(Ordering::Relaxed) { 1 if t % 30 == 1 => me.load_home(), 3 if t % 6 == 2 => me.load_settings_data(), _ => {} }

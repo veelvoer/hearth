@@ -97,11 +97,11 @@ static TEX: OnceLock<Mutex<HashMap<(String, u32), egui::TextureHandle>>> = OnceL
 /// One icon drawn by a real rasterizer (round ends, round corners, smooth edges) at exactly the pixels it will be shown at.
 fn texture(ctx: &egui::Context, name: &str, px: u32) -> Option<egui::TextureId> {
     let tex = TEX.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut g = tex.lock().unwrap();
+    let mut g = tex.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(h) = g.get(&(name.to_string(), px)) { return Some(h.id()); }
     let src = SRC.get_or_init(|| serde_json::from_str(include_str!("../assets/icons.json")).unwrap_or(Value::Null));
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let polys = { let mut c = cache.lock().unwrap(); c.entry(name.to_string()).or_insert_with(|| std::sync::Arc::new(src.get(name).and_then(|v| v.as_str()).map(parse).unwrap_or_default())).clone() };
+    let polys = { let mut c = cache.lock().unwrap_or_else(|e| e.into_inner()); c.entry(name.to_string()).or_insert_with(|| std::sync::Arc::new(src.get(name).and_then(|v| v.as_str()).map(parse).unwrap_or_default())).clone() };
     let mut pm = tiny_skia::Pixmap::new(px, px)?;
     let mut paint = tiny_skia::Paint::default(); paint.set_color_rgba8(255, 255, 255, 255); paint.anti_alias = true;
     let stroke = tiny_skia::Stroke { width: 2.0, line_cap: tiny_skia::LineCap::Round, line_join: tiny_skia::LineJoin::Round, ..Default::default() };

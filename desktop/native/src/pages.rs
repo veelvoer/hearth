@@ -29,7 +29,7 @@ pub fn page<R>(ui: &mut Ui, id: &str, f: impl FnOnce(&mut Ui) -> R) {
 impl App {
     pub fn history_page(&mut self, ui: &mut Ui) {
         let t = self.t;
-        let sessions = self.st.lock().unwrap().sessions.clone();
+        let sessions = self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.clone();
         page(ui, "history", |ui| {
             ui.label(RichText::new("History").font(ui::medium(28.0)).color(t.on_surface)); ui.add_space(10.0);
             ui.horizontal(|ui| { for (i, n) in ["All", "Code", "Talk", "Pinned"].iter().enumerate() { if ui::chip(ui, &t, n, self.hist_filter == i).clicked() { self.hist_filter = i; } } });
