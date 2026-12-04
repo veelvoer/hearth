@@ -166,7 +166,7 @@ impl App {
         let follow = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); if (self.newc || self.sel.is_none()) && self.following { st.run.as_ref().filter(|r| !r.sid.is_empty()).map(|r| r.sid.clone()) } else { None } };
         if let Some(sid) = follow { self.following = false; self.open(&sid); }
         // the next queued message goes out when Claude is free
-        if let Some(id) = self.sel.clone() { if !self.is_busy(&id) { if let Some(next) = self.queue.get_mut(&id).and_then(|q| if q.is_empty() { None } else { Some(q.remove(0)) }) { self.api.send(id.clone(), next, String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), "code"); } } }
+        if let Some(id) = self.sel.clone() { if !self.is_busy(&id) { if let Some(next) = self.queue.get_mut(&id).and_then(|q| if q.is_empty() { None } else { Some(q.remove(0)) }) { self.api.send(id.clone(), next, String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), "code", false); } } }
 
         egui::CentralPanel::default().frame(egui::Frame::none().fill(t.surface)).show(ctx, |ui| {
             match self.tab { Tab::Chats => self.chats_page(ui), Tab::Home => self.home_page(ui), Tab::History => self.history_page(ui), Tab::Settings => self.settings_page(ui) }

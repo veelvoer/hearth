@@ -456,13 +456,14 @@ impl App {
         if busy { self.queue.entry(id.to_string()).or_default().push(text); return; }
         let kind = if id.is_empty() && self.new_talk { "talk" } else { "code" };
         if id.is_empty() { self.following = true; }
-        self.api.send(id.to_string(), text, cwd, self.mode.clone(), self.model.clone(), self.effort.clone(), kind);
+        let on_srv = id.is_empty() && self.val("new_srv") == "1";
+        self.api.send(id.to_string(), text, cwd, self.mode.clone(), self.model.clone(), self.effort.clone(), kind, on_srv);
     }
 
     /// Reads a folder of this computer (the browser below shows it).
     pub fn fs_load(&self, path: &str) {
-        let (a, p, hidden) = (self.api.clone(), path.to_string(), self.val("fs_hidden") == "1");
-        std::thread::spawn(move || { let q = format!("/fs?path={}{}", p.replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('&', "%26"), if hidden { "&hidden=1" } else { "" }); let r = a.call("GET", &q, None); a.put("fs", match r { Ok(v) => v, Err(e) => json!({"_error": e}) }); });
+        let (a, p, hidden, srv) = (self.api.clone(), path.to_string(), self.val("fs_hidden") == "1", self.val("fs_srv") == "1");
+        std::thread::spawn(move || { let q = format!("/fs?path={}{}", p.replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('&', "%26"), if hidden { "&hidden=1" } else { "" }); let r = if srv { a.hcall("GET", &q, None) } else { a.call("GET", &q, None) }; a.put("fs", match r { Ok(v) => v, Err(e) => json!({"_error": e}) }); });
     }
     /// A window to browse folders, make a new one and choose where to work.
     pub fn folder_browser(&mut self, ctx: &egui::Context) {
@@ -474,6 +475,9 @@ impl App {
             egui::Frame::none().fill(t.container).rounding(Rounding::same(28.0)).inner_margin(Margin::same(22.0)).shadow(egui::epaint::Shadow { offset: vec2(0.0, 8.0), blur: 28.0, spread: 0.0, color: Color32::from_black_alpha(110) }).show(ui, |ui| {
                 ui.set_width(520.0f32.min(sr.width() - 80.0));
                 ui::row2(ui, 50.0, |ui| { ui.label(RichText::new("Pick a folder").font(ui::medium(18.0)).color(t.on_surface)); }, |ui| { if ui::icon_button(ui, &t, "x", "Close", Kind::Text, true).clicked() { close = true; } });
+                if self.api.hub().0 != self.api.base { let srv = self.val("fs_srv") == "1"; ui.horizontal(|ui| {
+                    if ui::chip(ui, &t, "This computer", !srv).clicked() && srv { self.form.remove("fs_srv"); self.api.put("fs", serde_json::Value::Null); self.fs_load(""); }
+                    if ui::chip(ui, &t, "Server", srv).clicked() && !srv { self.form.insert("fs_srv".into(), "1".into()); self.api.put("fs", serde_json::Value::Null); self.fs_load(""); } }); ui.add_space(8.0); }
                 if let Some(e) = fs["_error"].as_str() { ui.label(RichText::new(e).size(13.0).color(t.error)); }
                 let cur = s_str(&fs, "path");
                 ui::fit_text(ui.painter(), pos2(ui.cursor().left() + 2.0, ui.cursor().top() + 10.0), egui::Align2::LEFT_CENTER, &cur, egui::FontId::monospace(12.0), t.on_variant, ui.available_width()); ui.add_space(22.0);
@@ -496,13 +500,13 @@ impl App {
                 let nid = Id::new("fs_new_in"); let stroke = ui::focus_ring(ui, &t, nid, ui.memory(|m| m.has_focus(nid))); let mut nv = self.val("fs_new");
                 ui.horizontal(|ui| { egui::Frame::none().fill(t.high).rounding(Rounding::same(22.0)).stroke(stroke).inner_margin(Margin::symmetric(16.0, 8.0)).show(ui, |ui| { ui.set_width(300.0f32.min(ui.available_width() - 150.0).max(120.0)); ui.add(egui::TextEdit::singleline(&mut nv).id(nid).hint_text("New folder name").frame(false).desired_width(f32::INFINITY)); });
                     self.form.insert("fs_new".into(), nv.clone());
-                    if ui::button(ui, &t, "Make folder", Kind::Tonal, !nv.trim().is_empty() && !cur.is_empty()).clicked() { let (a, path, name) = (self.api.clone(), cur.clone(), nv.trim().to_string()); self.form.remove("fs_new");
-                        std::thread::spawn(move || match a.call("POST", "/fs/mkdir", Some(json!({"path": path, "name": name}))) { Ok(r) => { let np = s_str(&r, "path"); let q = format!("/fs?path={}", np.replace('%', "%25").replace(' ', "%20")); if let Ok(v) = a.call("GET", &q, None) { a.put("fs", v); } } Err(e) => a.toast(e) }); } });
+                    if ui::button(ui, &t, "Make folder", Kind::Tonal, !nv.trim().is_empty() && !cur.is_empty()).clicked() { let (a, path, name, srv) = (self.api.clone(), cur.clone(), nv.trim().to_string(), self.val("fs_srv") == "1"); self.form.remove("fs_new");
+                        std::thread::spawn(move || match (if srv { a.hcall("POST", "/fs/mkdir", Some(json!({"path": path, "name": name}))) } else { a.call("POST", "/fs/mkdir", Some(json!({"path": path, "name": name}))) }) { Ok(r) => { let np = s_str(&r, "path"); let q = format!("/fs?path={}", np.replace('%', "%25").replace(' ', "%20")); if let Ok(v) = (if srv { a.hcall("GET", &q, None) } else { a.call("GET", &q, None) }) { a.put("fs", v); } } Err(e) => a.toast(e) }); } });
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     let hid = self.val("fs_hidden") == "1";
                     if ui::chip(ui, &t, "Show hidden folders", hid).clicked() { self.form.insert("fs_hidden".into(), if hid { "0".into() } else { "1".into() }); self.fs_load(&cur); }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| { if ui::button(ui, &t, "Work in this folder", Kind::Filled, !cur.is_empty()).clicked() { self.new_cwd = cur.clone(); close = true; } });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| { if ui::button(ui, &t, "Work in this folder", Kind::Filled, !cur.is_empty()).clicked() { self.new_cwd = cur.clone(); if self.val("fs_srv") == "1" { self.form.insert("new_srv".into(), "1".into()); } else { self.form.remove("new_srv"); } close = true; } });
                 });
             });
         });
@@ -523,10 +527,10 @@ impl App {
                 if ui::chip(ui, &t, "Talk", self.new_talk).clicked() { self.new_talk = true; } });
             if !self.new_talk {
                 ui.horizontal_wrapped(|ui| { ui.add_space((ui.available_width() - 520.0).max(0.0) / 2.0);
-                    for p in projects.iter().take(5) { if ui::chip(ui, &t, &p.name, self.new_cwd == p.path).clicked() { self.new_cwd = p.path.clone(); } }
-                    if ui::chip(ui, &t, "Browse…", false).clicked() { self.form.insert("fs_open".into(), "1".into()); let p = self.new_cwd.clone(); self.fs_load(&p); } });
+                    for p in projects.iter().take(5) { if ui::chip(ui, &t, &p.name, self.new_cwd == p.path && self.val("new_srv") != "1").clicked() { self.new_cwd = p.path.clone(); self.form.remove("new_srv"); } }
+                    if ui::chip(ui, &t, "Browse…", false).clicked() { self.form.insert("fs_open".into(), "1".into()); if self.val("new_srv") == "1" { self.form.insert("fs_srv".into(), "1".into()); } else { self.form.remove("fs_srv"); } let p = self.new_cwd.clone(); self.fs_load(&p); } });
                 // a chosen folder that is not one of the chips
-                if !self.new_cwd.is_empty() && !projects.iter().any(|p| p.path == self.new_cwd) { ui.add_space(4.0); ui.label(ui::muted(&t, &format!("Working in {}", self.new_cwd), 12.5)); }
+                if !self.new_cwd.is_empty() && (self.val("new_srv") == "1" || !projects.iter().any(|p| p.path == self.new_cwd)) { ui.add_space(4.0); ui.label(ui::muted(&t, &format!("Working in {}{}", self.new_cwd, if self.val("new_srv") == "1" { " (on the server)" } else { "" }), 12.5)); }
                 ui.add_space(8.0);
                 // a new project: a folder with that name in your projects folder
                 ui.horizontal(|ui| { ui.add_space((ui.available_width() - 440.0).max(0.0) / 2.0);

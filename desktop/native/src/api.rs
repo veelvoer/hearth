@@ -357,14 +357,14 @@ impl Api {
     }
 
     /// Sends a message and follows the run live. `id` empty = a new chat in `cwd`.
-    pub fn send(self: &Arc<Self>, id: String, text: String, cwd: String, mode: String, model: String, effort: String, kind: &str) {
+    pub fn send(self: &Arc<Self>, id: String, text: String, cwd: String, mode: String, model: String, effort: String, kind: &str, on_srv: bool) {
         let key = if id.is_empty() { "new".to_string() } else { id.clone() };
         self.set(|st| st.run = Some(Run { key: key.clone(), sid: id.clone(), ..Default::default() }));
         let me = self.clone(); let kind = kind.to_string();
         std::thread::spawn(move || {
             let mut body = json!({"text": text, "mode": mode, "model": model, "effort": effort});
             if id.is_empty() { body["cwd"] = json!(cwd); if kind == "talk" { body["kind"] = json!("talk"); } }
-            let (base, token) = if !id.is_empty() && me.is_hub(&id) { me.hub() } else { (me.base.clone(), me.token.clone()) };
+            let (base, token) = if on_srv || (!id.is_empty() && me.is_hub(&id)) { me.hub() } else { (me.base.clone(), me.token.clone()) };
             let url = format!("{}/sessions/{}/send", base, if id.is_empty() { "new" } else { &id });
             let mut had_output = false;
             let res = Self::agent(60 * 60).post(&url).set("Authorization", &format!("Bearer {token}")).send_json(body);
