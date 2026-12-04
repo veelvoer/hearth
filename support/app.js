@@ -10,7 +10,15 @@ const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 const EMAIL = /^[^\s@<>()[\],;:"]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
 const SESSION_MS = 90 * 86400e3, CODE_MS = 10 * 60e3;
 
-function createApp({ dataDir, transport, from, owners = [], resolveMx = async (d) => { try { const r = await dns.resolveMx(d); if (r.length) return true; } catch { /* try A below */ } try { return (await dns.resolve4(d)).length > 0; } catch { return false; } }, now = () => Date.now(), onOwnerMail = async () => {}, relayToken = '' }) {
+function createApp({ dataDir, transport, from, owners = [], resolveMx = async (d) => {
+    // Only a clear "this name does not exist" counts as a bad domain: a slow or failing resolver must not turn away a real address.
+    const gone = (e) => e && (e.code === 'ENOTFOUND' || e.code === 'ENODATA');
+    let sure = true;
+    for (const f of [() => dns.resolveMx(d), () => dns.resolve4(d), () => dns.resolve6(d), () => dns.lookup(d)]) {
+      try { const r = await f(); if (Array.isArray(r) ? r.length : r) return true; } catch (e) { if (!gone(e)) sure = false; }
+    }
+    return !sure;
+  }, now = () => Date.now(), onOwnerMail = async () => {}, relayToken = '' }) {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const file = path.join(dataDir, 'support.json');
   let db = { sessions: {}, codes: {}, tickets: {}, outbox: [] };

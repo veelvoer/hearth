@@ -341,7 +341,7 @@ impl App {
         ui::card(ui, &t, t.container, R_L, 24.0, |ui| { ui.set_width(ui.available_width());
             ui.vertical_centered(|ui| {
                 let (r, resp) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::click());
-                ui::cookie(ui.painter(), r.center(), 34.0, 9, 0.06, t.primary_container); svg::icon(ui.painter(), "sparkle", r.center(), 34.0, t.on_primary_container);
+                egui::Image::new(egui::include_image!("../assets/logo.png")).rounding(Rounding::same(18.0)).paint_at(ui, r.shrink(4.0));
                 if resp.clicked() { let now = ui.input(|i| i.time); let (cnt, last) = (self.val("taps").parse::<u32>().unwrap_or(0), self.val("tap_t").parse::<f64>().unwrap_or(-9.0)); let cnt = if now - last > 2.5 { 1 } else { cnt + 1 };
                     self.form.insert("taps".into(), cnt.to_string()); self.form.insert("tap_t".into(), now.to_string());
                     if cnt >= 10 { self.form.insert("taps".into(), "0".into()); if !self.flag("betaUnlocked", false) { self.set_setting("betaUnlocked", json!(true)); self.api.toast("Beta features unlocked. Find them in Settings."); } else { self.api.toast("Beta features are already on."); } }

@@ -175,7 +175,7 @@ private fun Main() {
                         (androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { -d * it / 6 } + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(180))) }
             }) { t -> when (t) { 0 -> SessionsScreen(); 1 -> UsageScreen(); 2 -> HistoryScreen(); else -> SettingsScreen() } }
             // a new copy of the dock after every return to the app: an animation that was frozen halfway in the background must not leave it over the message box
-            if (Fx.m3) androidx.compose.runtime.key(Ui.resumes) { androidx.compose.animation.AnimatedVisibility(!Ui.chatOpen && Ui.pendingOpen == null, Modifier.align(Alignment.BottomCenter),
+            if (Fx.m3) androidx.compose.runtime.key(Ui.resumes) { androidx.compose.animation.AnimatedVisibility(!Ui.chatOpen && Ui.pendingOpen == null, Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = if (Ui.chatOpen) 0f else 1f },   // never drawn over an open chat, whatever state its animation was left in
                 enter = androidx.compose.animation.slideInVertically(Spr.move()) { it } + androidx.compose.animation.fadeIn(Spr.fade()),
                 exit = androidx.compose.animation.slideOutVertically(Spr.move()) { it } + androidx.compose.animation.fadeOut(Spr.fade())) {
                 // the floating dock: the four places, and on Chats the add button that grows out of it

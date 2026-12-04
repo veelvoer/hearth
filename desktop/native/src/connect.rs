@@ -22,7 +22,7 @@ fn parse(name_in: &str, host_in: &str, token_in: &str) -> Result<Target, String>
     if host.to_lowercase().starts_with("hearth://") {   // a pairing link
         let link = host.clone(); let mut url_new = String::new();
         if let Some((_, q)) = link.split_once('?') { for kv in q.split('&') { if let Some((k, v)) = kv.split_once('=') { let v = pdecode(v);
-            match k { "token" if !v.is_empty() => token = v, "name" if name.is_empty() => name = v, "url" => url_new = v, _ => {} } } } host = url_new; } else { host.clear(); }
+            match k { "token" | "code" | "key" if !v.is_empty() => token = v, "name" if name.is_empty() => name = v, "url" => url_new = v, _ => {} } } } host = url_new; } else { host.clear(); }
     }
     let (mut port, mut secure, mut explicit) = (0u16, false, false);
     let lower = host.to_lowercase();

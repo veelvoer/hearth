@@ -110,6 +110,14 @@ fn install_crash_log() {
     }));
 }
 
+/// The Hearth logo, for the window's corner and the taskbar.
+fn window_icon() -> eframe::egui::IconData {
+    match image::load_from_memory(include_bytes!("../assets/logo.png")) {
+        Ok(i) => { let i = i.resize(256, 256, image::imageops::FilterType::Lanczos3).to_rgba8(); let (w, h) = (i.width(), i.height()); eframe::egui::IconData { rgba: i.into_raw(), width: w, height: h } }
+        Err(_) => Default::default(),
+    }
+}
+
 fn main() -> eframe::Result {
     let argv: Vec<String> = std::env::args().collect();
     // Claude starts this program for its ask_user tool, every time a chat runs: it must not touch the crash marker or signal handlers of the real app
@@ -139,7 +147,7 @@ fn main() -> eframe::Result {
             }
         }
     };
-    let opts = eframe::NativeOptions { viewport: eframe::egui::ViewportBuilder::default().with_title("Hearth").with_inner_size([1180.0, 780.0]).with_min_inner_size([820.0, 540.0]).with_app_id("dev.voer.hearth"), ..Default::default() };
+    let opts = eframe::NativeOptions { viewport: eframe::egui::ViewportBuilder::default().with_title("Hearth").with_inner_size([1180.0, 780.0]).with_min_inner_size([820.0, 540.0]).with_app_id("dev.voer.hearth").with_icon(window_icon()), ..Default::default() };
     let base = format!("http://127.0.0.1:{port}");
     let r = eframe::run_native("Hearth", opts, Box::new(move |cc| {
         let st: api::Shared = Default::default();

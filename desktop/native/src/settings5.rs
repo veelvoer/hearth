@@ -48,7 +48,7 @@ impl App {
                     ui.label(ui::muted(&t, "On the server, run `hearth-server code` to get the code. It works for ten minutes.", 11.5)); ui.add_space(8.0);
                     let busy = !self.val("conn_busy").is_empty();
                     ui.horizontal(|ui| {
-                        let ok = !self.val("pair_addr").trim().is_empty() && (!self.val("pair_code").trim().is_empty() || self.val("pair_addr").to_lowercase().contains("token=")) && !busy;
+                        let ok = !self.val("pair_addr").trim().is_empty() && (!self.val("pair_code").trim().is_empty() || { let a = self.val("pair_addr").to_lowercase(); a.contains("token=") || a.contains("code=") || a.contains("key=") }) && !busy;
                         if ui::button(ui, &t, if busy { "Connecting…" } else { "Connect" }, Kind::Filled, ok).clicked() {
                             self.form.remove("conn_msg"); self.form.insert("conn_busy".into(), "1".into());
                             let (a, dir, n, h, c) = (self.api.clone(), self.dir.clone(), self.val("pair_name"), self.val("pair_addr"), self.val("pair_code"));
