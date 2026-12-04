@@ -70,11 +70,20 @@ impl Api {
     pub fn is_hub(&self, id: &str) -> bool { self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().any(|x| x.id == id && x.hub) }
     /// A call about one chat: to the server when the chat lives there, else to this computer.
     pub fn scall(&self, id: &str, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> { if self.is_hub(id) { self.hcall(method, path, body) } else { self.call(method, path, body) } }
-    /// The server's chat list, asked at most every 15 s (it is large), and the last good answer is kept while the server is slow.
-    fn hub_sessions(&self) -> Option<Value> {
-        static LAST: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
-        if let Some((t, v)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() { if t.elapsed() < Duration::from_secs(15) { return Some(v.clone()); } }
-        match self.hcall("GET", "/sessions", None) { Ok(v) => { *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), v.clone())); Some(v) } Err(_) => LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, v)| v.clone()) }
+    /// The server's chat list: what was loaded last (at once), and a fresh load in the background when it is over 15 s old, so a slow server never holds up the list.
+    fn hub_sessions(self: &Arc<Self>) -> Option<Value> {
+        static CACHE: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let (old, have) = { let g = CACHE.lock().unwrap_or_else(|e| e.into_inner()); (g.as_ref().map(|(t, _)| t.elapsed() >= Duration::from_secs(15)).unwrap_or(true), g.as_ref().map(|(_, v)| v.clone())) };
+        if old && !BUSY.swap(true, Ordering::SeqCst) {
+            let me = self.clone();
+            std::thread::spawn(move || {
+                let r = me.hcall("GET", "/sessions", None);
+                BUSY.store(false, Ordering::SeqCst);
+                if let Ok(v) = r { *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), v)); me.load_sessions(); }
+            });
+        }
+        have
     }
     pub fn hub(&self) -> (String, String) {
         if let Ok(x) = std::fs::read_to_string(self.dir.join("link.json")) { if let Ok(j) = serde_json::from_str::<Value>(&x) { let (u, k) = (s(&j, "url"), s(&j, "token")); if !u.is_empty() && !k.is_empty() { return (u.trim_end_matches('/').to_string(), k); } } }
@@ -111,7 +120,7 @@ impl Api {
     fn set(&self, f: impl FnOnce(&mut Store)) { f(&mut self.st.lock().unwrap_or_else(|e| e.into_inner())); self.ctx.request_repaint(); }
 
     // ───────── loading ─────────
-    pub fn load_sessions(&self) {
+    pub fn load_sessions(self: &Arc<Self>) {
         match self.call("GET", "/sessions", None) {
             Ok(v) => {
                 let mut tags = self.call("GET", "/chat-tags", None).ok().map(|t| t.get("tags").cloned().unwrap_or(json!({}))).unwrap_or(json!({}));
