@@ -134,9 +134,9 @@ impl Api {
                 if self.hub().0 != self.base { if let Some(hv) = self.hub_sessions() {
                     let have: std::collections::HashSet<String> = l.iter().map(|x| x.id.clone()).collect();
                     for x in &arr(&hv) { let id = s(x, "id"); if id.is_empty() || have.contains(&id) { continue; }
-                        let mine = s(x, "elsewhere"); if !mine.is_empty() && mine == hearth_relay::util::hostname() { continue; }   // this computer's own chats outside its folders: not reachable from here
+                        let mine = s(x, "elsewhere"); let own = !mine.is_empty() && mine == hearth_relay::util::hostname();   // this computer's own chats outside its folders: the files are here, so they are read and continued here
                         let t = tags.get(&id).cloned().unwrap_or(json!({}));
-                        l.push(Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: if mine.is_empty() { "server".into() } else { mine }, hub: true, id }); } } }
+                        l.push(Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: if own { String::new() } else if mine.is_empty() { "server".into() } else { mine }, hub: !own, id }); } } }
                 l.sort_by(|a, c| c.pinned.cmp(&a.pinned).then(c.busy.cmp(&a.busy)).then(c.mtime.partial_cmp(&a.mtime).unwrap_or(std::cmp::Ordering::Equal)));
                 self.set(|st| { st.sessions = l; st.loaded = true; st.online = true; st.fails = 0; st.err.clear(); });
             }
