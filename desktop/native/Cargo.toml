@@ -1,6 +1,6 @@
 [package]
 name = "hearth-native"
-version = "1.51.26"
+version = "1.51.27"
 edition = "2021"
 description = "Hearth for the desktop, native: no web page inside, just fast drawing on the GPU"
 

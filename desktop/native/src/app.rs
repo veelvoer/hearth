@@ -79,11 +79,14 @@ impl App {
     /// Writes one setting into the settings file the web-based app uses too.
     pub fn set_setting(&self, k: &str, v: Value) {
         let paths = [self.dir.join("state.json"), hearth_relay::util::home().join(".config/Hearth/state.json")];
-        for p in paths { if let Ok(t) = std::fs::read_to_string(&p) { if let Ok(mut j) = serde_json::from_str::<Value>(&t) {
-            if let Some(o) = j.get_mut("settings").and_then(|s| s.as_object_mut()) { o.insert(k.to_string(), v.clone()); }
-            let tmp = p.with_extension("json.native-tmp"); if std::fs::write(&tmp, j.to_string()).is_ok() { let _ = std::fs::rename(&tmp, &p); }
-            break; } } }
-        { let mut s = self.sys.lock().unwrap_or_else(|e| e.into_inner()); if let Some(o) = s.settings.as_object_mut() { o.insert(k.to_string(), v); } }
+        // a fresh computer has no settings file yet: it is made here, so the choice is kept (and every button does something)
+        let target = paths.iter().find(|p| p.exists()).cloned().unwrap_or_else(|| paths[0].clone());
+        let mut j: Value = std::fs::read_to_string(&target).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({"settings": {}, "machines": []}));
+        if !j.get("settings").map(|x| x.is_object()).unwrap_or(false) { j["settings"] = json!({}); }
+        if let Some(o) = j.get_mut("settings").and_then(|s| s.as_object_mut()) { o.insert(k.to_string(), v.clone()); }
+        if let Some(d) = target.parent() { let _ = std::fs::create_dir_all(d); }
+        let tmp = target.with_extension("json.native-tmp"); if std::fs::write(&tmp, j.to_string()).is_ok() { let _ = std::fs::rename(&tmp, &target); }
+        { let mut s = self.sys.lock().unwrap_or_else(|e| e.into_inner()); if !s.settings.is_object() { s.settings = json!({}); } if let Some(o) = s.settings.as_object_mut() { o.insert(k.to_string(), v); } }
         self.sys_ver.fetch_add(1, Ordering::Relaxed);
     }
     /// A usage level was crossed (or a fresh session began): one notification, once.

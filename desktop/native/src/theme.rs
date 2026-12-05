@@ -57,7 +57,7 @@ pub fn read_sys(dir: &std::path::Path) -> Sys {
         }
     }
     // the app's own settings (the same file as the web-based app: palette, accent, theme, motion)
-    for p in [dir.join("state.json"), home.join(".config/Hearth/state.json")] { if let Ok(t) = std::fs::read_to_string(p) { if let Ok(v) = serde_json::from_str::<Value>(&t) { s.settings = v.get("settings").cloned().unwrap_or(Value::Null); break; } } }
+    for p in [dir.join("state.json"), home.join(".config/Hearth/state.json")] { if let Ok(t) = std::fs::read_to_string(p) { if let Ok(v) = serde_json::from_str::<Value>(&t) { s.settings = v.get("settings").cloned().filter(|x| x.is_object()).unwrap_or_else(|| serde_json::json!({})); break; } } }
     s
 }
 pub type SharedSys = Arc<Mutex<Sys>>;
