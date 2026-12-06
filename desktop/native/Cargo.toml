@@ -6,6 +6,7 @@ description = "Hearth for the desktop, native: no web page inside, just fast dra
 
 [dependencies]
 libc = "0.2"
+rhai = { version = "1", features = ["serde", "no_module"] }
 hearth-relay = { path = "../relay-rs" }
 eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
 ureq = { version = "2", features = ["json"] }

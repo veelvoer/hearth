@@ -13,6 +13,8 @@ mod settings4;
 mod settings5;
 mod settings6;
 mod extras;
+mod script;
+mod modui;
 mod connect;
 mod md;
 mod svg;

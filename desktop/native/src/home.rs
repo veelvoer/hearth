@@ -64,6 +64,7 @@ impl App {
 
     pub fn home_page(&mut self, ui: &mut Ui) {
         let t = self.t;
+        self.mod_slot(ui, "home");
         self.api.range.store(self.hr(), Ordering::Relaxed);
         let (stats, stats2, recap, report, usage, plan_d, hist) = (self.d("stats"), self.d("stats2"), self.d("recap"), self.d("report"), self.d("usage"), self.d("weekplan"), self.d("history"));
         let (online, sessions, plan_name) = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); (st.online, st.sessions.clone(), st.plan_name.clone()) };

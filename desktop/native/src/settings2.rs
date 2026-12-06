@@ -101,7 +101,7 @@ impl App {
             ui::card_head(ui, &t, "heart_pulse", "Health check", "Looks at Claude Code, the projects folder, disk space and the chat files of this server, and says what to do about anything that is wrong.");
             let doc = self.d("doctor");
             if ui::button(ui, &t, if doc.is_null() { "Check now" } else { "Check again" }, Kind::Outlined, true).clicked() { let a = self.api.clone(); std::thread::spawn(move || a.hfetch("doctor", "/admin/doctor", false)); }
-            if !doc.is_null() { ui.add_space(8.0); if !self.failed(ui, &doc) { for c in arr(&doc["checks"]) { self.row_status(ui, &s(&c, "name"), &(s(&c, "text") + &if s(&c, "fix").is_empty() { String::new() } else { format!(" {}", s(&c, "fix")) }), b(&c, "ok")); } } }
+            if !doc.is_null() { ui.add_space(8.0); if !self.failed(ui, &doc) { for c in arr(&doc["checks"]) { self.row_status(ui, &s(&c, "name"), &format!("{}{}", s(&c, "text"), if s(&c, "fix").is_empty() { String::new() } else { format!(" {}", s(&c, "fix")) }), b(&c, "ok")); } } }
         });
         self.gap(ui);
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());

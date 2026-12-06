@@ -365,6 +365,7 @@ impl App {
 
     fn composer(&mut self, ui: &mut Ui, id: &str, busy: bool) {
         let t = self.t;
+        self.mod_slot(ui, "chat");
         let avail = ui.available_width(); let cw = self.chat_col_w(); let w = (avail - 32.0).min(cw);
         // a picture that was pasted in the background
         let pasted = self.d("pasted"); if let Some(pth) = pasted["path"].as_str() { let pth = pth.to_string(); self.api.put("pasted", serde_json::Value::Null); self.add_file(&pth); }
@@ -452,6 +453,7 @@ impl App {
         let text = format!("{}{}", self.composer.trim(), refs).trim().to_string();
         let cwd = if id.is_empty() { if self.new_cwd.is_empty() { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); if st.root.is_empty() { st.projects.first().map(|p| p.path.clone()).unwrap_or_default() } else { st.root.clone() } } else { self.new_cwd.clone() } } else { String::new() };
         if id.is_empty() && cwd.is_empty() { self.api.toast("Pick a folder to work in first."); return; }
+        let Some(text) = self.mods_before_send(text) else { return };   // a mod script may change the message or stop it
         self.composer.clear(); self.files.clear();
         if busy { self.queue.entry(id.to_string()).or_default().push(text); return; }
         let kind = if id.is_empty() && self.new_talk { "talk" } else { "code" };

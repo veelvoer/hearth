@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 pub struct App {
     pub api: Arc<Api>, pub st: Shared, pub dir: PathBuf,
+    pub mods_rt: Vec<crate::script::ModRt>, pub mods_check: std::time::Instant, pub mods_tick_at: std::time::Instant, pub mods_errors: HashMap<String, String>, pub mods_failed: HashMap<String, u64>, pub mods_over: HashMap<String, String>, pub mod_page: Option<(String, String)>, pub mods_static: Value, pub mods_static_at: std::time::Instant, pub mods_prev_tab: String,
     pub tab: Tab, pub t: Tok, pub sys: SharedSys, pub sys_ver: Arc<std::sync::atomic::AtomicU64>, pub seen_ver: u64, pub sys_dark: bool,
     pub sel: Option<String>, pub newc: bool, pub new_cwd: String, pub new_talk: bool, pub panel: bool,
     pub search: String, pub composer: String, pub mode: String, pub model: String, pub effort: String, pub project: String,
@@ -40,7 +41,7 @@ impl App {
         let st = api.st.clone();
         if std::env::var("HEARTH_CRASHED").is_ok() { api.toast("Hearth closed unexpectedly last time. The details are in ~/.cache/hearth-native/crash.log"); }
         { let a = api.clone(); std::thread::spawn(move || { loop { a.check_update(); std::thread::sleep(std::time::Duration::from_secs(1800)); } }); }
-        App { api, st, dir, tab: Tab::Chats, t, sys, sys_ver: ver, seen_ver: 1, sys_dark, sel: None, newc: false, new_cwd: String::new(), new_talk: false, panel: false, search: String::new(), composer: String::new(),
+        App { api, st, dir, mods_rt: vec![], mods_check: std::time::Instant::now(), mods_tick_at: std::time::Instant::now(), mods_errors: HashMap::new(), mods_failed: HashMap::new(), mods_over: HashMap::new(), mod_page: None, mods_static: Value::Null, mods_static_at: std::time::Instant::now(), mods_prev_tab: String::new(), tab: Tab::Chats, t, sys, sys_ver: ver, seen_ver: 1, sys_dark, sel: None, newc: false, new_cwd: String::new(), new_talk: false, panel: false, search: String::new(), composer: String::new(),
             mode: "auto".into(), model: String::new(), effort: String::new(), project: String::new(), queue: HashMap::new(), open_tools: HashSet::new(), hist_filter: 0, hist_search: String::new(), set_page: "devices".into(), set_search: String::new(),
             pair_addr: String::new(), pair_code: String::new(), pairing: false, nat_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), Value::Null)), mach_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), vec![])), list_w_saved: None, chat_w_saved: None, panics: 0, following: false, files: vec![], composer_h: 150.0, rename_id: None, chat_filter: String::new(), prefs_for: HashSet::new(), mods_sig: String::new(), last_mods: std::time::Instant::now() - std::time::Duration::from_secs(60), app_t0: std::time::Instant::now(), wp_hold: None, wp_ptr: 0, wp_drag: None, wp_sel: None, slide_t0: std::time::Instant::now(), form: HashMap::new(), prev_tab: 0, slide: 1.0, msg_known: HashMap::new(), msg_seen: HashMap::new(), page_t0: std::time::Instant::now(), last_fetch: std::time::Instant::now() - std::time::Duration::from_secs(60), last_pct: HashMap::new(), seen_asks: HashSet::new(), notified: HashMap::new(), busy_before: HashSet::new(), first_poll_done: false }
     }
@@ -63,6 +64,7 @@ impl App {
         { let c = self.nat_cache.borrow(); if c.0.elapsed().as_millis() < 700 && !c.1.is_null() { return c.1.clone(); } }
         let mut out = serde_json::Map::new();
         for m in api::arr(&self.d("mods")["mods"]) { if api::b(&m, "enabled") { if let Some(o) = m["native"].as_object() { for (k, v) in o { out.insert(k.clone(), v.clone()); } } } }
+        for rt in &self.mods_rt { for (k, v) in rt.host.borrow().overrides.iter() { out.insert(k.clone(), v.clone()); } }   // what mod scripts set
         let v = Value::Object(out); *self.nat_cache.borrow_mut() = (std::time::Instant::now(), v.clone()); v
     }
     pub fn make_tokens(&self, sd: bool) -> Tok {
@@ -71,9 +73,15 @@ impl App {
         let look = std::env::var("HEARTH_LOOK").ok(); let mut t = theme::tokens(&sys, sd, look.as_deref());
         if let Some(c) = nat["background"].as_str().and_then(theme::hex) { t.surface = c; }
         if nat["animations"].as_bool() == Some(false) { t.motion = false; }
+        // any colour of the theme, by name (a mod script's set_color)
+        if let Some(o) = nat.as_object() { for (k, v) in o { if let (Some(n), Some(c)) = (k.strip_prefix("color-"), v.as_str().and_then(theme::hex)) { match n {
+            "surface" | "background" => t.surface = c, "lowest" => t.lowest = c, "low" => t.low = c, "container" | "card" => t.container = c, "high" => t.high = c, "highest" => t.highest = c,
+            "on-surface" | "text" => t.on_surface = c, "on-variant" | "muted" => t.on_variant = c, "outline" => t.outline = c, "outline-variant" => t.outline_variant = c,
+            "primary" | "accent" => t.primary = c, "on-primary" => t.on_primary = c, "primary-container" => t.primary_container = c, "on-primary-container" => t.on_primary_container = c,
+            "secondary-container" => t.secondary_container = c, "on-secondary-container" => t.on_secondary_container = c, "error" => t.error = c, "ok" => t.ok = c, _ => {} } } } }
         t
     }
-    pub fn open(&mut self, id: &str) { self.prefs_for.clear(); self.api.put(&format!("prefs_{id}"), Value::Null); self.form.remove(&format!("prefs_{id}")); self.sel = Some(id.to_string()); self.newc = false; *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = id.to_string(); let a = self.api.clone(); let id = id.to_string(); std::thread::spawn(move || a.load_msgs(&id)); }
+    pub fn open(&mut self, id: &str) { self.mods_chat_opened(id); self.prefs_for.clear(); self.api.put(&format!("prefs_{id}"), Value::Null); self.form.remove(&format!("prefs_{id}")); self.sel = Some(id.to_string()); self.newc = false; *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = id.to_string(); let a = self.api.clone(); let id = id.to_string(); std::thread::spawn(move || a.load_msgs(&id)); }
     pub fn is_busy(&self, id: &str) -> bool { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); st.sessions.iter().any(|s| s.id == id && s.busy) || st.run.as_ref().map(|r| (r.sid == id || (r.sid.is_empty() && id.is_empty())) && !r.done).unwrap_or(false) }
     pub fn setting(&self, k: &str) -> Value { self.sys.lock().unwrap_or_else(|e| e.into_inner()).settings.get(k).cloned().unwrap_or(Value::Null) }
     /// Writes one setting into the settings file the web-based app uses too.
@@ -135,7 +143,7 @@ impl App {
         self.api.focus.store(ctx.input(|i| i.focused), Ordering::Relaxed);
         // a new place: the page travels in on a spring and its cards arrive one after another
         let ti = match self.tab { Tab::Chats => 0, Tab::Home => 1, Tab::History => 2, Tab::Settings => 3 };
-        if ti != self.prev_tab { self.slide = if ti > self.prev_tab { 1.0 } else { -1.0 }; self.prev_tab = ti; self.page_t0 = std::time::Instant::now(); self.slide_t0 = self.page_t0; }
+        if ti != self.prev_tab { self.mod_page = None; self.slide = if ti > self.prev_tab { 1.0 } else { -1.0 }; self.prev_tab = ti; self.page_t0 = std::time::Instant::now(); self.slide_t0 = self.page_t0; }
         let age = self.page_t0.elapsed().as_secs_f32() / std::env::var("HEARTH_SLOWMO").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
         { let rad = match self.nm_s("corners").as_deref() { Some("sharp") => 0.3, Some("round") => 1.25, _ => 1.0 }; ui::set_look(self.dens(), rad); }
         ctx.data_mut(|d| { d.insert_temp(Id::new("page_age"), age); d.insert_temp(Id::new("card_i"), 0usize); d.insert_temp(Id::new("row_i"), 0usize); });
@@ -155,6 +163,7 @@ impl App {
         let picked = self.d("picked"); if let Some(l) = picked.as_array() { let l: Vec<String> = l.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(); self.api.put("picked", Value::Null); for f in l { self.add_file(&f); } }
         let dropped: Vec<String> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.as_ref().map(|p| p.to_string_lossy().to_string())).collect()); if !dropped.is_empty() { self.tab = Tab::Chats; for f in dropped { self.add_file(&f); } }
         self.notify_changes();
+        self.mods_sync(ctx); self.mods_frame(ctx);
         // test hook: HEARTH_UI=home|history|settings|chat|new|send:text
         if let Ok(v) = std::env::var("HEARTH_UI") { std::env::remove_var("HEARTH_UI");
             if let Some(x) = v.strip_prefix("attach:") { self.tab = Tab::Chats; self.newc = true; for f in x.split(',') { self.add_file(f); } self.composer = "Look at these".into(); }
@@ -171,7 +180,9 @@ impl App {
         // the next queued message goes out when Claude is free
         if let Some(id) = self.sel.clone() { if !self.is_busy(&id) { if let Some(next) = self.queue.get_mut(&id).and_then(|q| if q.is_empty() { None } else { Some(q.remove(0)) }) { self.api.send(id.clone(), next, String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), "code", false); } } }
 
+        self.mod_panels(ctx);
         egui::CentralPanel::default().frame(egui::Frame::none().fill(t.surface)).show(ctx, |ui| {
+            if self.mod_page.is_some() { self.mod_page_view(ui); return; }
             match self.tab { Tab::Chats => self.chats_page(ui), Tab::Home => self.home_page(ui), Tab::History => self.history_page(ui), Tab::Settings => self.settings_page(ui) }
         });
         let slow = std::env::var("HEARTH_SLOWMO").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
