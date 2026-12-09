@@ -184,8 +184,8 @@ impl Relay {
             if p0 == "pair" && p1.is_empty() && self.o.public_mode {   // a phone pairs with the server using the code your desktop app showed
                 if now_ms() < self.hub_pair.lock().unwrap().locked_until { return j(429, json!({"error": "too many tries, wait a minute"})); }
                 let b = q.json().await; let mut hp = self.hub_pair.lock().unwrap();
-                if !hp.code.is_empty() && now_ms() < hp.expires && b.s("code") == hp.code { hp.code.clear(); return j(200, json!({"token": self.token, "name": self.name()})); }
-                hp.fails += 1; if hp.fails >= 5 { hp.fails = 0; hp.locked_until = now_ms() + 60000.0; }
+                if !hp.code.is_empty() && now_ms() < hp.expires && same_secret(&b.s("code"), &hp.code) { hp.code.clear(); hp.strikes = 0; return j(200, json!({"token": self.token, "name": self.name()})); }
+                hp.fails += 1; if hp.fails >= 5 { hp.fails = 0; hp.locked_until = now_ms() + lock_ms(hp.strikes); hp.strikes += 1; }
                 return j(403, json!({"error": "wrong or expired code"}));
             }
             if p0 == "pair" && p1 == "request" {   // a phone on your network asks to connect
@@ -203,9 +203,9 @@ impl Relay {
                 if self.o.public_mode || !self.reach(&q.ip) { return j(403, json!({"error": "not available here"})); }
                 if now_ms() < self.pair.lock().unwrap().locked_until { return j(429, json!({"error": "too many tries, wait a minute"})); }
                 let b = q.json().await;
-                if b.s("code") == self.pair.lock().unwrap().code { self.new_pair_code(); return j(200, json!({"token": self.token, "name": hostname()})); }
+                if { let p = self.pair.lock().unwrap(); !p.code.is_empty() && same_secret(&b.s("code"), &p.code) } { self.new_pair_code(); self.pair.lock().unwrap().strikes = 0; return j(200, json!({"token": self.token, "name": hostname()})); }
                 let lock = { let mut p = self.pair.lock().unwrap(); p.fails += 1; p.fails >= 5 };
-                if lock { self.new_pair_code(); self.pair.lock().unwrap().locked_until = now_ms() + 60000.0; }
+                if lock { self.new_pair_code(); let mut p = self.pair.lock().unwrap(); p.locked_until = now_ms() + lock_ms(p.strikes); p.strikes += 1; p.fails = 0; }
                 return j(403, json!({"error": "wrong code"}));
             }
             if p0 == "mcp" && p1 == "hub" { if !q.local_direct { return j(403, json!({"error": "local only"})); } let b = q.json().await; return j(200, self.mcp_hub(b).await); }

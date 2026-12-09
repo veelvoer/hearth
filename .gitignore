@@ -21,3 +21,5 @@ __pycache__/
 *.conflict-*
 target/
 .shot.html
+.hearth-tmp-*
+*.native-tmp

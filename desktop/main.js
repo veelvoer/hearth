@@ -748,7 +748,12 @@ h('upload', async (e, id, session, cwd, name, buf) => {
   if (res.statusCode !== 200) throw new Error((safeJson(b) || {}).error || 'Upload failed');
   return (safeJson(b) || {}).path;
 });
-h('openPath', (e, p) => { if (p) shell.openPath(String(p)); return true; });
+h('openPath', (e, p) => {
+  // folders and ordinary documents only: a link in a chat must never start a program
+  if (!p) return true; const f = String(p);
+  try { const st = fs.statSync(f); if (!st.isDirectory() && ((st.mode & 0o111) || /\.(exe|bat|cmd|com|msi|scr|ps1|sh|bash|desktop|appimage|jar|py|js|vbs|lnk|app|command)$/i.test(f))) return false; } catch { return false; }
+  shell.openPath(f); return true;
+});
 /** Opens a terminal on this computer in the chat's folder, running `claude --resume <id>`: the same Claude Code session, outside Hearth. */
 h('terminal:open', (e, cwd0, sid0) => {
   const cwd = String(cwd0 || ''), sid = String(sid0 || '');

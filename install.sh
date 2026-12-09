@@ -12,20 +12,34 @@ die() { printf '\n  \033[31m✗ %s\033[0m\n\n' "$*" >&2; exit 1; }
 SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
 
 [ "$(uname -s)" = "Linux" ] || die "This installer is for Linux servers."
-command -v curl >/dev/null || die "Please install curl first (for example: sudo apt install curl)."
+command -v curl >/dev/null || die "Please install curl first (for example: sudo apt install curl, or sudo pacman -S curl)."
 command -v tar >/dev/null || die "Please install tar first."
 
+DRY=0; for a in "$@"; do [ "$a" = "--dry-run" ] && DRY=1; done
 node_ok() { command -v node >/dev/null && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 18 ]; }
+
+# Node.js from the distribution when it ships a current one; otherwise the official download of one fixed version, checked against a fixed hash.
+NODE_VER="22.24.0"
+NODE_SHA_X64="d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2"
+NODE_SHA_ARM64="2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152"
+install_node_tarball() {
+  case "$(uname -m)" in x86_64|amd64) arch=x64; want="$NODE_SHA_X64";; aarch64|arm64) arch=arm64; want="$NODE_SHA_ARM64";; *) die "No ready-made Node.js for this processor ($(uname -m)). Install Node.js 18 or newer from nodejs.org, then run this again.";; esac
+  command -v xz >/dev/null || die "Please install xz first (for example: sudo apt install xz-utils)."
+  tmp="$(mktemp -d)"; f="node-v$NODE_VER-linux-$arch.tar.xz"
+  curl -fsSL "https://nodejs.org/dist/v$NODE_VER/$f" -o "$tmp/$f" || die "Could not download Node.js. Check the internet connection of this server."
+  got="$(sha256sum "$tmp/$f" | cut -d' ' -f1)"
+  [ "$got" = "$want" ] || { rm -rf "$tmp"; die "The Node.js download does not match its checksum, so I did not install it."; }
+  $SUDO mkdir -p /opt && $SUDO rm -rf "/opt/node-v$NODE_VER" && $SUDO tar -xJf "$tmp/$f" -C /opt && $SUDO mv "/opt/node-v$NODE_VER-linux-$arch" "/opt/node-v$NODE_VER"
+  for b in node npm npx; do $SUDO ln -sf "/opt/node-v$NODE_VER/bin/$b" "/usr/local/bin/$b"; done
+  rm -rf "$tmp"
+}
 if ! node_ok; then
+  if [ "$DRY" = 1 ]; then say "Dry run: Node.js 18 or newer is missing. I would install it now (nothing was changed)."; exit 0; fi
   say "Installing Node.js (the engine Hearth runs on)…"
-  if command -v apt-get >/dev/null; then
-    curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO -E bash - >/dev/null
-    $SUDO apt-get install -y nodejs >/dev/null
-  elif command -v dnf >/dev/null; then
-    $SUDO dnf install -y nodejs >/dev/null
-  else
-    die "I can't install Node.js on this system by myself. Install Node.js 18 or newer from nodejs.org, then run this again."
-  fi
+  if command -v pacman >/dev/null; then $SUDO pacman -S --needed --noconfirm nodejs npm >/dev/null
+  elif command -v dnf >/dev/null; then $SUDO dnf install -y nodejs npm >/dev/null
+  else install_node_tarball; fi
+  node_ok || { [ "$(command -v pacman)$(command -v dnf)" = "" ] || install_node_tarball; }
   node_ok || die "Node.js did not install correctly."
 fi
 
@@ -35,9 +49,15 @@ if [ -n "$HERE" ] && [ -f "$HERE/server/hearth-server.js" ]; then
   SRC="$HERE"
 else
   say "Downloading Hearth…"
+  # the newest released version, not whatever is on the main branch right now (HEARTH_REF overrides)
+  if [ -z "${HEARTH_REF:-}" ]; then REF="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)"; REF="${REF:-main}"; fi
   rm -rf "$DEST"; mkdir -p "$DEST"
-  curl -fsSL "https://github.com/$REPO/archive/$REF.tar.gz" | tar -xz -C "$DEST" --strip-components=1 \
-    || die "Could not download Hearth from GitHub. Check the internet connection of this server."
+  tgz="$DEST/.download.tar.gz"
+  curl -fsSL "https://github.com/$REPO/archive/$REF.tar.gz" -o "$tgz" || die "Could not download Hearth from GitHub. Check the internet connection of this server."
+  sum="$(sha256sum "$tgz" | cut -d' ' -f1)"
+  if [ -n "${HEARTH_SHA256:-}" ] && [ "$sum" != "$HEARTH_SHA256" ]; then die "The download does not match HEARTH_SHA256, so I did not use it."; fi
+  tar -xz -C "$DEST" --strip-components=1 -f "$tgz" || die "The download of Hearth is damaged."
+  rm -f "$tgz"; printf '  Version %s (sha256 %s)\n' "$REF" "${sum:0:16}…"
   SRC="$DEST"
 fi
 

@@ -476,7 +476,7 @@ function start(opts) {
     req.on('error', reject);
   });
   const bodyJson = async (req) => { try { return JSON.parse((await readBody(req)).toString() || '{}'); } catch { return {}; } };
-  const clientIp = (req) => (isLoopback(req.socket.remoteAddress) && req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',')[0].trim() : req.socket.remoteAddress);
+  const clientIp = (req) => (isLoopback(req.socket.remoteAddress) && req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',').pop().trim() : req.socket.remoteAddress);
   const failures = new Map(); // ip -> {n, until}
   const authed = (req, res) => {
     const ip = clientIp(req);
@@ -1314,8 +1314,9 @@ function start(opts) {
         if (parts[0] === 'pair' && !parts[1] && publicMode) {  // a phone pairs with the server using the code your desktop app showed
           if (Date.now() < hubPair.lockedUntil) return json(res, 429, { error: 'too many tries, wait a minute' });
           const b = await bodyJson(req);
-          if (hubPair.code && Date.now() < hubPair.expires && String(b.code || '') === hubPair.code) { hubPair.code = ''; return json(res, 200, { token, name: opts.name || os.hostname() }); }
-          if (++hubPair.fails >= 5) { hubPair.fails = 0; hubPair.lockedUntil = Date.now() + 60000; }
+          const hg = Buffer.from(String(b.code || '')), hw = Buffer.from(String(hubPair.code || ''));
+          if (hw.length && Date.now() < hubPair.expires && hg.length === hw.length && crypto.timingSafeEqual(hg, hw)) { hubPair.code = ''; hubPair.strikes = 0; return json(res, 200, { token, name: opts.name || os.hostname() }); }
+          if (++hubPair.fails >= 5) { hubPair.fails = 0; hubPair.lockedUntil = Date.now() + 60000 * 2 ** Math.min(hubPair.strikes || 0, 6); hubPair.strikes = (hubPair.strikes || 0) + 1; }
           return json(res, 403, { error: 'wrong or expired code' });
         }
         if (parts[0] === 'pair' && parts[1] === 'request') {   // a phone on your network asks to connect (no code needed: the person here must accept)
@@ -1332,8 +1333,9 @@ function start(opts) {
           if (publicMode || !reach(ip)) return json(res, 403, { error: 'not available here' });
           if (Date.now() < pair.lockedUntil) return json(res, 429, { error: 'too many tries, wait a minute' });
           const b = await bodyJson(req);
-          if (String(b.code || '') === pair.code) { newCode(); return json(res, 200, { token, name: os.hostname() }); }
-          if (++pair.fails >= 5) { newCode(); pair.lockedUntil = Date.now() + 60000; }
+          const given = Buffer.from(String(b.code || '')), want = Buffer.from(String(pair.code || ''));
+          if (want.length && given.length === want.length && crypto.timingSafeEqual(given, want)) { newCode(); pair.strikes = 0; return json(res, 200, { token, name: os.hostname() }); }
+          if (++pair.fails >= 5) { newCode(); pair.fails = 0; pair.lockedUntil = Date.now() + 60000 * 2 ** Math.min(pair.strikes || 0, 6); pair.strikes = (pair.strikes || 0) + 1; }
           return json(res, 403, { error: 'wrong code' });
         }
         if (parts[0] === 'mcp' && parts[1] === 'hub') {  // run_on_laptop / laptop_status from a chat on this server

@@ -80,6 +80,8 @@ if (!process.env.HEARTH_MEM_CHILD && !args.includes('--no-memory-limit')) {
   return;   // this process only watches, the child is the server
 }
 
+{ const h = get('host', '127.0.0.1'), u = get('url', '');
+  if (!args.includes('--lan') && !/^(127\.|localhost|::1)/.test(h) && !/^https:/i.test(u)) console.warn('Hearth: this server listens on ' + h + ' without an https address. Anyone who can reach it can read your key as it travels. Put a padlock (https) in front of it, or use --host 127.0.0.1.'); }
 start({
   dir, name,
   host: get('host', '127.0.0.1'),

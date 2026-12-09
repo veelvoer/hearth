@@ -37,7 +37,7 @@ function findInstances() {
   try { for (const d of fs.readdirSync(OPT)) if (/^hearth(-[a-z0-9]+)?$/.test(d)) { try { out.push({ instance: d, meta: JSON.parse(fs.readFileSync(path.join(OPT, d, 'install.json'), 'utf8')) }); } catch { /* not an install */ } } } catch { /* none */ }
   return out;
 }
-const setInstance = (i) => { INSTANCE = i; INSTALL_DIR = path.join(OPT, i); };
+const setInstance = (i) => { if (!/^[a-z0-9][a-z0-9-]{0,30}$/.test(String(i))) { console.error('That instance name is not allowed. Use lowercase letters, digits and dashes.'); process.exit(1); } INSTANCE = i; INSTALL_DIR = path.join(OPT, i); };
 const portFree = (p) => new Promise((res) => { const s = require('net').createServer(); s.once('error', () => res(false)); s.listen(p, '127.0.0.1', () => s.close(() => res(true))); });
 
 // ───────────────────────── looks ─────────────────────────
@@ -114,7 +114,7 @@ async function must(label, command, args, o) {
 const sudoWrite = async (file, text, mode = '644') => {
   if (DRY) { console.log('  ' + dim(`[dry run] write ${file}`)); return; }
   if (PREFIX || isRoot) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text, { mode: parseInt(mode, 8) }); return; }
-  const tmp = path.join(os.tmpdir(), 'hearth-' + process.pid + '-' + Math.random().toString(36).slice(2)); fs.writeFileSync(tmp, text);
+  const tmp = path.join(os.tmpdir(), 'hearth-' + process.pid + '-' + require('crypto').randomBytes(8).toString('hex')); fs.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' });
   const r = await run('write ' + file, 'install', ['-D', '-m', mode, tmp, file], { sudo: true }); fs.rmSync(tmp, { force: true });
   if (!r.ok) throw new Error('could not write ' + file + ': ' + r.out);
 };
@@ -134,6 +134,8 @@ function fetchText(url, ms = 6000) {
   });
 }
 async function publicIp() { for (const u of ['https://api.ipify.org', 'https://ifconfig.me/ip', 'https://icanhazip.com']) { const ip = await fetchText(u); if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return ip; } return ''; }
+/** This computer's address on a home or office network (10.x, 172.16-31.x, 192.168.x), or '' when it has none. */
+function lanIp() { for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) { if (a.family === 'IPv4' && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address)) return a.address; } return ''; }
 const localJson = (port, method, p, token, body) => new Promise((resolve, reject) => {
   const data = body ? Buffer.from(JSON.stringify(body)) : null;
   const r = http.request({ host: '127.0.0.1', port, path: p, method, timeout: 8000, headers: { Authorization: 'Bearer ' + token, ...(data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}) } }, (rs) => {
@@ -189,7 +191,7 @@ ENV HOME=/home/node
 EXPOSE ${PORT}
 CMD ["node", "/app/relay/standalone.js", "--host", "0.0.0.0", "--port", "${PORT}", "--projects", "/data/projects", "--dir", "/data/config"]
 `;
-const composeText = ({ url, name, withCaddy }) => `# Written by the Hearth installer. Start: docker compose up -d
+const composeText = ({ url, name, withCaddy, bind = '127.0.0.1' }) => `# Written by the Hearth installer. Start: docker compose up -d
 services:
   hearth:
     build: .
@@ -200,7 +202,7 @@ services:
       - ./data/config:/data/config
       - ./data/claude:/home/node/.claude
       - ./data/claude.json:/home/node/.claude.json
-${withCaddy ? '' : `    ports:\n      - "${PORT}:${PORT}"\n`}${withCaddy ? `  caddy:
+${withCaddy ? '' : `    ports:\n      - "${bind}:${PORT}:${PORT}"\n`}${withCaddy ? `  caddy:
     image: caddy:2
     restart: unless-stopped
     ports:
@@ -250,7 +252,7 @@ async function install() {
     if (have('sudo')) { say('I need your computer password once, so I can install things. Nothing is shown while you type it.'); if (!DRY && !YES) spawnSync('sudo', ['-v'], { stdio: 'inherit' }); if (!DRY && spawnSync('sudo', ['-n', 'true']).status !== 0) { bad('I could not get administrator rights. Try again, or run this as the root user.'); process.exit(1); } ok('I have the rights I need'); }
     else { bad('This needs administrator rights, but "sudo" is missing. Log in as root and run it again.'); process.exit(1); }
   }
-  const ip = DRY && !PREFIX ? '203.0.113.7' : await publicIp();
+  const ip = DRY && !PREFIX ? '203.0.113.7' : (opt('address') && opt('address') !== 'auto') ? '' : await publicIp();   // only asked when the free address is on offer: see PRIVACY.md
   if (ip) ok('Your server can be found on the internet at ' + ip); else warn('I could not find your internet address. That is OK if you have your own domain name.');
   const claudeAlready = have('claude');
   gap();
@@ -275,7 +277,7 @@ async function install() {
     const i = await choose('Which address do you want?', [
       { label: 'Get a free address for me' + (defaultFree ? ` (${defaultFree})` : ''), hint: 'Works right away. No account or shopping needed. The server must be reachable from the internet.' },
       { label: 'I have my own domain name', hint: 'For example hearth.mywebsite.com. It must already point to this server.' },
-      { label: 'No padlock, only my home network', hint: 'Only for testing. Others on the network could listen in. Not for the open internet.' },
+      { label: 'No padlock, only my home network', hint: 'Only for testing. Hearth then listens on your home network only, and others on that network could listen in.' },
     ], ip ? 0 : 1);
     addrChoice = i === 0 ? 'auto' : i === 1 ? 'domain' : 'none';
   }
@@ -284,7 +286,8 @@ async function install() {
   else if (addrChoice === 'none') domain = '';
   else { domain = addrChoice !== 'domain' ? addrChoice : (await ask('Type your domain name', '')).replace(/^https?:\/\//, '').replace(/\/.*$/, ''); if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domain)) { bad('That does not look like a domain name.'); process.exit(1); } }
   { const clash = findInstances().find((i) => i.instance !== INSTANCE && domain && i.meta.domain === domain); if (clash) { bad('The address ' + domain + ' already belongs to the Hearth of ' + clash.meta.user + '. Choose another address.'); process.exit(1); } }
-  const url = domain ? 'https://' + domain : `http://${ip || os.hostname()}:${PORT}`;
+  const url = domain ? 'https://' + domain : `http://${lanIp() || '127.0.0.1'}:${PORT}`;
+  if (!domain) { if (lanIp()) say(dim('Without an address with a padlock, Hearth only listens on your home network (' + lanIp() + '). It is not reachable from the internet.')); else say(dim('This server has no home-network address, so Hearth only listens on the server itself. For phones and laptops, choose an address with a padlock.')); }
   ok('Address: ' + bold(url));
   if (domain) say(dim('Ports 80 and 443 must be open to the internet (many hosting companies call this the "firewall"). I will open them on this server too.'));
   const name = opt('name') || await ask('What should your server be called?', 'My server');
@@ -305,13 +308,13 @@ async function install() {
       await must('Make the projects folder', 'sh', ['-c', `mkdir -p '${projects}' '${cfgDir}' && chown -R ${user} '${projects}' '${cfgDir}' 2>/dev/null || true`], { sudo: !PREFIX });
       if (!claudeAlready && !PREFIX) await must('Install Claude Code (this is the part that does the thinking)', 'npm', ['install', '-g', '@anthropic-ai/claude-code'], { sudo: true });
       else ok('Claude Code is already installed');
-      await sudoWrite(sysPath('/etc/systemd/system/' + INSTANCE + '.service'), unitText({ user, home, node: nodePath(), url, name, relayDir, cfgDir, projects, host: domain ? '127.0.0.1' : '0.0.0.0' }));
+      await sudoWrite(sysPath('/etc/systemd/system/' + INSTANCE + '.service'), unitText({ user, home, node: nodePath(), url, name, relayDir, cfgDir, projects, host: domain ? '127.0.0.1' : (lanIp() || '127.0.0.1') }));
       if (!PREFIX) await must('Start Hearth, now and every time the server starts', 'sh', ['-c', `systemctl daemon-reload && systemctl enable --now ${INSTANCE} && systemctl restart ${INSTANCE}`], { sudo: true });
       if (domain) await setupCaddy(info, domain, '127.0.0.1:' + PORT);
     } else {
       await must('Copy Hearth to ' + INSTALL_DIR, 'sh', ['-c', `mkdir -p '${INSTALL_DIR}/relay' '${INSTALL_DIR}/data/projects' '${INSTALL_DIR}/data/config' '${INSTALL_DIR}/data/claude' '${INSTALL_DIR}/data/caddy' '${INSTALL_DIR}/installer' && cp ${RELAY_FILES.map((f) => `'${RELAY_SRC}/${f}'`).join(' ')} '${INSTALL_DIR}/relay/' && cp '${__dirname}/hearth-server.js' '${INSTALL_DIR}/installer/' && { [ -s '${INSTALL_DIR}/data/claude.json' ] || echo '{}' > '${INSTALL_DIR}/data/claude.json'; } && chown -R 1000:1000 '${INSTALL_DIR}/data'`], { sudo: !PREFIX });
       await sudoWrite(path.join(INSTALL_DIR, 'Dockerfile'), dockerfileText());
-      await sudoWrite(path.join(INSTALL_DIR, 'docker-compose.yml'), composeText({ url, name, withCaddy: !!domain }));
+      await sudoWrite(path.join(INSTALL_DIR, 'docker-compose.yml'), composeText({ url, name, withCaddy: !!domain, bind: lanIp() || '127.0.0.1' }));
       if (domain) await sudoWrite(path.join(INSTALL_DIR, 'Caddyfile'), caddyText(domain, 'hearth:' + PORT, '/nonexistent').replace(/\timport .*\n/, ''));
       if (domain && !PREFIX) await openFirewall();
       if (!PREFIX) await must('Build and start Hearth (the first time takes a few minutes)', 'docker', ['compose', 'up', '-d', '--build'], { sudo: true, cwd: INSTALL_DIR });
@@ -348,6 +351,7 @@ async function setupCaddy(info, domain, upstream) {
   if (!have('caddy') && !PREFIX) {
     if (info.pm === 'apt') await must('Install Caddy (it makes the safe padlock)', 'apt-get', ['install', '-y', 'caddy'], { sudo: true });
     else if (info.pm === 'dnf') await must('Install Caddy (it makes the safe padlock)', 'dnf', ['install', '-y', 'caddy'], { sudo: true });
+    else if (info.pm === 'pacman') await must('Install Caddy (it makes the safe padlock)', 'pacman', ['-S', '--needed', '--noconfirm', 'caddy'], { sudo: true });
     else throw new Error('I do not know how to install Caddy on this system. Install it from caddyserver.com, or choose the Docker option');
   } else ok('Caddy is already installed');
   await sudoWrite(caddyDirOf(INSTANCE) + '/00-hearth.caddy', '# extra routes for this Hearth (the support desk adds one here)\n');
@@ -387,8 +391,9 @@ async function showCode(meta, first) {
   if (!DRY && !PREFIX && token) {
     try {
       if (meta.mode === 'docker') {
-        const js = `fetch('http://127.0.0.1:${PORT}/pair/new',{method:'POST',headers:{Authorization:'Bearer ${token}','Content-Type':'application/json'},body:'{}'}).then(r=>r.json()).then(j=>console.log(j.code))`;
-        code = spawnSync('sudo', ['docker', 'compose', 'exec', '-T', 'hearth', 'node', '-e', js], { cwd: INSTALL_DIR, encoding: 'utf8' }).stdout.trim();
+        // the key goes in through stdin: arguments of a running command can be read by other users of this server
+        const js = `let t='';process.stdin.on('data',d=>t+=d).on('end',()=>fetch('http://127.0.0.1:${PORT}/pair/new',{method:'POST',headers:{Authorization:'Bearer '+t.trim(),'Content-Type':'application/json'},body:'{}'}).then(r=>r.json()).then(j=>console.log(j.code)))`;
+        code = spawnSync('sudo', ['docker', 'compose', 'exec', '-T', 'hearth', 'node', '-e', js], { cwd: INSTALL_DIR, encoding: 'utf8', input: token }).stdout.trim();
       } else code = (await localJson(PORT, 'POST', '/pair/new', token, {})).code;
     } catch { /* below */ }
   }
@@ -410,9 +415,9 @@ async function showCode(meta, first) {
   item(2, 'Open it. It asks for a server. Type the ' + bold('address') + ' and the ' + bold('code') + ' from the box above.');
   item(3, 'That is all. Your laptop and phone now share the same chats and project files.');
   gap();
-  say(dim('The code works for 10 minutes. Type  ' + binOf(INSTANCE) + ' code  on this server any time to see the address, a new code and the link again, for example to connect another computer.'));
-  say(dim('Or paste this one link on a device instead (keep it secret, it opens your server):'));
-  console.log('  ' + dim(link));
+  say(dim('The code works for 10 minutes. Type  ' + binOf(INSTANCE) + ' code  on this server any time to see the address and a new code again, for example to connect another computer.'));
+  if (flag('show-link')) { say(dim('Or paste this one link on a device instead (keep it secret, it opens your server for good):')); console.log('  ' + dim(link)); }
+  else say(dim('Add  --show-link  to also print a link that opens your server without a code. It contains your server key, so only use it on a screen nobody else sees.'));
   gap();
   if (first) say('Have fun! 🔥');
 }

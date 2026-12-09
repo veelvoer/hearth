@@ -3,7 +3,7 @@ resolver = "2"
 members = ["xtask", "server", "tests"]
 
 [workspace.package]
-version = "1.51.29"
+version = "1.51.30"
 edition = "2021"
 
 [profile.release]

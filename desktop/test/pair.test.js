@@ -25,6 +25,9 @@ let pass = 0, fail = 0; const ok = (n, c, x = '') => { c ? pass++ : fail++; cons
   ok('8 declined: no key', (await call('GET', '/pair/request/' + b.j.id, null)).j.status === 'declined');
   ok('9 a declined phone must wait', (await call('POST', '/pair/request', null, { name: 'Other' })).code === 429);
   ok('10 unknown request id', (await call('GET', '/pair/request/' + 'a'.repeat(32), null)).j.status === 'expired');
+  let last = 0; for (let i = 0; i < 5; i++) last = (await call('POST', '/pair', null, { code: String(i).repeat(6) })).code;
+  ok('11 wrong 6-digit codes are refused', last === 403);
+  ok('12 after five wrong codes the pairing door closes for a while', (await call('POST', '/pair', null, { code: '123456' })).code === 429);
   p.kill(); fs.rmSync(T, { recursive: true, force: true });
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })();

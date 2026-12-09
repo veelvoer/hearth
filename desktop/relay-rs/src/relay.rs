@@ -110,8 +110,8 @@ pub struct Hub {
 }
 pub struct Waiter { pub name: String, pub epoch: Value, pub tx: tokio::sync::oneshot::Sender<Value> }
 
-pub struct PairState { pub code: String, pub fails: u32, pub locked_until: f64 }
-pub struct HubPair { pub code: String, pub expires: f64, pub fails: u32, pub locked_until: f64 }
+pub struct PairState { pub code: String, pub fails: u32, pub locked_until: f64, pub strikes: u32 }
+pub struct HubPair { pub code: String, pub expires: f64, pub fails: u32, pub locked_until: f64, pub strikes: u32 }
 pub struct PairReq { pub name: String, pub ip: String, pub at: f64, pub status: String, pub delivered: bool }
 
 pub struct Relay {
@@ -513,3 +513,8 @@ impl Relay {
         out
     }
 }
+
+/// Compares two secrets without stopping at the first difference.
+pub fn same_secret(a: &str, b: &str) -> bool { a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |x, (p, q)| x | (p ^ q)) == 0 }
+/// How long the next lock-out lasts: a minute, then doubling, up to an hour. Guessing a 6-digit code stays hopeless.
+pub fn lock_ms(strikes: u32) -> f64 { 60_000.0 * (1u64 << strikes.min(6)) as f64 }

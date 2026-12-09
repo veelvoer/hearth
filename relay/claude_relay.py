@@ -32,8 +32,10 @@ CFG: Path = Path.home() / ".config" / "hearth-relay"
 CFG.mkdir(parents=True, exist_ok=True)
 TOKEN_FILE: Path = CFG / "token"
 if not TOKEN_FILE.exists():
-    TOKEN_FILE.write_text(secrets.token_urlsafe(16))
-    TOKEN_FILE.chmod(0o600)
+    # created with owner-only rights from the start: no moment where others could read it
+    _fd = os.open(str(TOKEN_FILE), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(_fd, "w") as _f:
+        _f.write(secrets.token_urlsafe(16))
 TOKEN: str = TOKEN_FILE.read_text().strip()
 CLAUDE: str = shutil.which("claude") or str(Path.home() / ".local/bin/claude")
 NAME: str = socket.gethostname()

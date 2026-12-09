@@ -59,7 +59,7 @@ pub fn make(o: Opts) -> Result<Arc<Relay>, String> {
         ev: Mutex::new(Events { seq: 0, list: VecDeque::new(), clients: vec![], guests: vec![] }),
         hub: Mutex::new(Hub { work, agents: HashMap::new(), remote_events: HashMap::new(), remote_pending: HashMap::new(), answers_for: HashMap::new(), waiters: vec![], chat_epoch: 1 }),
         failures: Mutex::new(HashMap::new()), decisions: Mutex::new(VecDeque::new()), usage: Mutex::new(usage.clone()), week_hist: Mutex::new(week_hist), week_targets: Mutex::new(targets),
-        pair: Mutex::new(PairState { code: String::new(), fails: 0, locked_until: 0.0 }), hub_pair: Mutex::new(HubPair { code: String::new(), expires: 0.0, fails: 0, locked_until: 0.0 }),
+        pair: Mutex::new(PairState { code: String::new(), fails: 0, locked_until: 0.0, strikes: 0 }), hub_pair: Mutex::new(HubPair { code: String::new(), expires: 0.0, fails: 0, locked_until: 0.0, strikes: 0 }),
         pair_reqs: Mutex::new(HashMap::new()), asked_at: Mutex::new(HashMap::new()), last_question: Mutex::new(HashMap::new()), limit_waits: Mutex::new(HashMap::new()),
         workflows: Mutex::new(workflows), sudo_cache: Mutex::new((0.0, false, String::new(), String::new(), None)), owner_fix: Mutex::new((false, 0.0)), seen_denied: Mutex::new(0),
         cost_cache: Mutex::new((0.0, 0.0)), last_check: Mutex::new(0.0), keeping: Mutex::new(false), gt_token: Mutex::new((0.0, String::new())), room_sync: Mutex::new(room_sync),
@@ -106,7 +106,7 @@ pub async fn serve(r: Arc<Relay>, listener: tokio::net::TcpListener) {
         if segs.first().map(|s| s == "inbox").unwrap_or(false) { segs[0] = "support".into(); }   // the proxy sends /support/* to the support desk, so the apps say /inbox/*
         let q = query(parts.uri.query().unwrap_or(""));
         let peer_ip = { let ip = peer.ip(); match ip { std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map(|v4| v4.to_string()).unwrap_or_else(|| v6.to_string()), _ => ip.to_string() } };
-        let xff = parts.headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).map(|s| s.split(',').next().unwrap_or("").trim().to_string()).filter(|s| !s.is_empty());
+        let xff = parts.headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).map(|s| s.split(',').last().unwrap_or("").trim().to_string()).filter(|s| !s.is_empty());   // the last entry is the one our own proxy added; the first can be made up by the client
         let ip = if is_loopback(&peer_ip) { xff.clone().unwrap_or_else(|| peer_ip.clone()) } else { peer_ip.clone() };
         let local_direct = is_loopback(&peer_ip) && xff.is_none();
         let gz = parts.headers.get("accept-encoding").and_then(|v| v.to_str().ok()).map(|v| v.split(',').any(|x| x.trim().starts_with("gzip"))).unwrap_or(false);
