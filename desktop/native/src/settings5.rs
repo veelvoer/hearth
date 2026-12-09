@@ -30,7 +30,7 @@ impl App {
                                 ui.label(ui::muted(&t, &(if id.is_empty() { "This computer".to_string() } else { format!("{} · {}", if b(&m, "secure") || b(&m, "server") { "Server" } else { "Computer" }, s(&m, "host")) }), 12.5));
                                 if !id.is_empty() && test["text"].is_string() { ui.label(RichText::new(s(&test, "text")).size(11.5).color(if test["ok"].as_bool() == Some(true) { t.on_variant } else { t.error })); } }); }); },
                     |ui| { if !id.is_empty() { if ui::button(ui, &t, "Remove", Kind::Text, true).clicked() { crate::connect::remove_machine(&self.dir, &id); self.mach_cache.borrow_mut().0 = std::time::Instant::now() - std::time::Duration::from_secs(60); self.api.toast("Removed."); }
-                        if ui::button(ui, &t, "Check", Kind::Text, true).clicked() { let (a, mm, key) = (self.api.clone(), m.clone(), format!("conn_{id}")); a.put(&key, json!({"text": "Checking…"})); std::thread::spawn(move || { let r = crate::connect::test(&mm); a.put(&key, r); }); } } });
+                        if ui::button(ui, &t, "Check", Kind::Text, true).clicked() { crate::api::Api::hub_gate_reset(); let (a, mm, key) = (self.api.clone(), m.clone(), format!("conn_{id}")); a.put(&key, json!({"text": "Checking…"})); std::thread::spawn(move || { let r = crate::connect::test(&mm); a.put(&key, r); }); } } });
                 ui.add_space(16.0); }
             // what the scan found
             for f in arr(&found) { if self.machines().iter().any(|m| s(m, "host") == s(&f, "host")) { continue; }

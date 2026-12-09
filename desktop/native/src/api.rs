@@ -11,6 +11,8 @@ pub fn n(v: &Value, k: &str) -> f64 { v.get(k).and_then(|x| x.as_f64()).unwrap_o
 pub fn b(v: &Value, k: &str) -> bool { v.get(k).and_then(|x| x.as_bool()).unwrap_or(false) }
 pub fn arr(v: &Value) -> Vec<Value> { v.as_array().cloned().unwrap_or_default() }
 
+static HUB_GATE: Mutex<Option<(String, Instant, String)>> = Mutex::new(None);
+
 #[derive(Clone, Default)]
 pub struct Sess { pub id: String, pub title: String, pub cwd: String, pub mtime: f64, pub busy: bool, pub talk: bool, pub live: bool, pub pinned: bool, pub model: String, pub tokens: f64, pub cost: f64, pub machine: String, pub hub: bool }
 #[derive(Clone, Default)]
@@ -90,14 +92,21 @@ impl Api {
         if let Some(m) = crate::connect::server(&self.dir) { let port = n(&m, "port") as u16; return (crate::connect::base_url(&s(&m, "host"), if port == 0 { 443 } else { port }, b(&m, "secure")), s(&m, "token")); }
         (self.base.clone(), self.token.clone())
     }
+    pub fn hub_gate_reset() { *HUB_GATE.lock().unwrap_or_else(|e| e.into_inner()) = None; }
     pub fn hcall(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
         let (base, token) = self.hub(); let mut last = String::new();
+        // A key the server refused, or a lock-out (too many wrong keys), is not tried again until it can work: every extra try only
+        // makes the server's lock last longer, which is what made the connection look "always down".
+        let id = format!("{base}|{}", token.len() + token.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize)));
+        { let g = HUB_GATE.lock().unwrap_or_else(|e| e.into_inner()); if let Some((gid, until, msg)) = g.as_ref() { if *gid == id && Instant::now() < *until { return Err(msg.clone()); } } }
+        let gate = |secs: u64, msg: &str| { *HUB_GATE.lock().unwrap_or_else(|e| e.into_inner()) = Some((id.clone(), Instant::now() + Duration::from_secs(secs), msg.to_string())); };
         for attempt in 0..2 {
             let req = Self::agent(20).request(method, &format!("{base}{path}")).set("Authorization", &format!("Bearer {token}"));
             let res = match &body { Some(b) => req.send_json(b.clone()), None => req.call() };
             match res {
-                Ok(r) => return r.into_json::<Value>().map_err(|e| e.to_string()),
-                Err(ureq::Error::Status(401 | 403, _)) => return Err("The server does not accept this key any more. Pair again in Settings → Devices.".into()),
+                Ok(r) => { *HUB_GATE.lock().unwrap_or_else(|e| e.into_inner()) = None; return r.into_json::<Value>().map_err(|e| e.to_string()); }
+                Err(ureq::Error::Status(401 | 403, _)) => { let m = "The server does not accept this key. Pair again in Settings → Computers and servers."; gate(600, m); return Err(m.into()); }
+                Err(ureq::Error::Status(429, r)) => { let wait = r.header("retry-after").and_then(|x| x.parse::<u64>().ok()).unwrap_or(300).clamp(30, 900); let m = "The server has paused this computer for a few minutes because too many wrong keys reached it. Hearth tries again by itself."; gate(wait, m); return Err(m.into()); }
                 Err(ureq::Error::Status(c, r)) => return Err(r.into_json::<Value>().ok().map(|j| s(&j, "error")).filter(|e| !e.is_empty()).unwrap_or(format!("The server said {c}"))),
                 Err(e) => { last = format!("Cannot reach the server: {e}"); if attempt == 0 { std::thread::sleep(Duration::from_millis(400)); } }
             }
