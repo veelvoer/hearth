@@ -137,8 +137,13 @@ impl Relay {
         let mcp_file = self.dir.join(format!("ask-{key}.json"));
         let exe = std::env::current_exe().unwrap_or_default().to_string_lossy().to_string();
         let env = json!({"CM_RELAY_PORT": self.o.port.to_string(), "CM_JOB": key, "CM_HUB": if self.o.public_mode { "1" } else { "" }, "CM_BUGS": if bugs_on { "1" } else { "" }});
-        let _ = std::fs::write(&mcp_file, json!({"mcpServers": {"meter": {"command": exe, "args": ["mcp-ask"], "env": env}}}).to_string());
+        // your own MCP servers (a second brain, ...): the ones picked for this chat, or the ones marked for every chat. Not for the mod maker, which only touches files.
+        let own: Vec<Value> = if is_mod { vec![] } else { crate::mcpservers::for_chat(&arr(&self.cfg("mcpServers")), &if sid_param != "new" { self.get_prefs(sid_param).g("mcp").clone() } else { body.g("mcp").clone() }) };
+        let mut servers = json!({"meter": {"command": exe, "args": ["mcp-ask"], "env": env}});
+        for x in &own { servers[x.s("name")] = crate::mcpservers::entry(x); }
+        write_json_private(&mcp_file, &json!({"mcpServers": servers}));   // it can hold keys: private to this user
         let mut allowed = format!("{}{}", if self.o.public_mode { "mcp__meter__ask_user mcp__meter__laptop_status mcp__meter__run_on_laptop" } else { "mcp__meter__ask_user" }, if bugs_on { " mcp__meter__bug_list mcp__meter__bug_fixed" } else { "" });
+        for x in own.iter().filter(|x| x.t("allow")) { allowed.push_str(&format!(" mcp__{}", x.s("name"))); }   // "allow without asking": every tool of that server
         if is_mod { allowed.push_str(" Read Write Edit MultiEdit Glob Grep"); }   // allowed up front: the mod maker never stops to ask
         let mut sys = format!("{}{}{}{}{}{}{}", ASK_PROMPT, self.plain_prompt(), if kind != "talk" { self.mem_prompt() } else { String::new() },
             if self.o.public_mode && kind != "talk" { format!(" {HUB_PROMPT}") } else { String::new() }, if bugs_on { format!(" {BUGS_PROMPT}") } else { String::new() },
@@ -191,7 +196,7 @@ impl Relay {
         let job = Arc::new(Job { key: key.clone(), cwd: cwd.clone(), started: now_ms(), root_launch, bugs: bugs_on, resume_body: json!({"mode": body.g("mode"), "model": body.g("model"), "fresh": body.t("fresh")}), pid: Mutex::new(child.id()), st: Mutex::new(JobState {
             sid: if sid_param == "new" { String::new() } else { sid_param.into() }, want_kind: if is_mod && sid_param == "new" { "mod".into() } else if kind == "talk" && sid_param == "new" { "talk".into() } else { String::new() },
             want_root: as_root, want_auto: as_root && bmode == "bypassPermissions" && self.bypass_ok(),
-            want_run: if sid_param == "new" { let mut w = serde_json::Map::new(); for k in ["mode", "model", "effort"] { if let Some(Value::String(v)) = body.get(k) { if !v.is_empty() { w.insert(k.into(), json!(v)); } } } Value::Object(w) } else { Value::Null }, ..Default::default() }) });
+            want_run: if sid_param == "new" { let mut w = serde_json::Map::new(); for k in ["mode", "model", "effort"] { if let Some(Value::String(v)) = body.get(k) { if !v.is_empty() { w.insert(k.into(), json!(v)); } } } if body.g("mcp").is_array() { w.insert("mcp".into(), body.g("mcp").clone()); } Value::Object(w) } else { Value::Null }, ..Default::default() }) });
         self.jobs.lock().unwrap().insert(key.clone(), job.clone());
         crate::agent::kick(self, "job-start");
         // "call me when it's done" typed into the chat sets the call preference for this chat

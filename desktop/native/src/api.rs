@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 pub fn s(v: &Value, k: &str) -> String { v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string() }
 pub fn n(v: &Value, k: &str) -> f64 { v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0) }
 pub fn b(v: &Value, k: &str) -> bool { v.get(k).and_then(|x| x.as_bool()).unwrap_or(false) }
+/// The name the relay will keep for a server (letters, digits, dash, underscore), so the app can find it again after saving.
+pub fn clean_server_name(s: &str) -> String { s.trim().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect::<String>().trim_matches('_').chars().take(30).collect() }
 pub fn arr(v: &Value) -> Vec<Value> { v.as_array().cloned().unwrap_or_default() }
 
 static HUB_GATE: Mutex<Option<(String, Instant, String)>> = Mutex::new(None);

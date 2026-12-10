@@ -232,6 +232,7 @@ impl App {
         });
         ui.add_space(10.0);
         if !sess.cwd.is_empty() && !sess.talk { self.changes_card(ui, id, sess.busy); ui.add_space(10.0); }
+        self.tools_card(ui, id); ui.add_space(10.0);
         ui::card(ui, &t, t.low, R_M, 14.0, |ui| { ui.set_width(ui.available_width());
             ui.label(ui::label_m(&t, "Details", 13.5).color(t.on_variant)); ui.add_space(6.0);
             for (k, v) in [("Folder", sess.cwd.clone()), ("Model", pretty_model(&sess.model)), ("Tokens", ui::short(sess.tokens)), ("Cost", format!("${:.2}", sess.cost)), ("Last used", ui::ago_long(sess.mtime))] { if v.is_empty() { continue; }

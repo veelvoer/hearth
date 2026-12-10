@@ -23,5 +23,6 @@ pub mod tools;
 pub mod util;
 pub mod weekplan;
 pub mod mcpask;
+pub mod mcpservers;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

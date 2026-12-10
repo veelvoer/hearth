@@ -310,6 +310,7 @@ impl Relay {
             }
             ("mcp", "catalog") => return j(200, json!({"tools": MCP_CATALOG.iter().map(|t| json!({"id": t.id, "name": t.name, "about": t.about, "needs": t.needs})).collect::<Vec<_>>()})),
             ("memory", "") if n == 1 => return j(200, json!({"notes": self.mem_notes()})),
+            ("mcp-servers", "") if n == 1 => return j(200, json!({"servers": crate::mcpservers::public(&arr(&self.cfg("mcpServers")))})),
             ("templates", "") if n == 1 => return j(200, json!({"templates": if self.cfg("templates").is_array() { self.cfg("templates") } else { json!([]) }})),
             ("projects", "summary") => {
                 let cwd = q.qs("cwd"); if cwd.is_empty() || !self.ok_dir(&cwd) { return j(403, json!({"error": "that project is outside the projects folder"})); }

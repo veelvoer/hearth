@@ -167,6 +167,18 @@ impl Relay {
                 if self.improve_mode() == "off" { return j(403, json!({"error": "The prompt improver is switched off in Settings."})); }
                 return match self.improve_prompt(&b.s("text")).await { Ok(t) => j(200, json!({"text": t})), Err((c, e)) => j(c, json!({"error": e})) };
             }
+            ("mcp-servers", "") if n == 1 => {
+                let mut list = arr(&self.cfg("mcpServers"));
+                if b.g("test").is_object() {   // which tools does it offer? (by saved id, or a new address and key before saving)
+                    let t = b.g("test"); let saved = list.iter().find(|x| x.s("id") == t.s("id")).cloned();
+                    let (url, key) = match &saved { Some(x) => (x.s("url"), x.s("token")), None => (t.s("url"), t.s("token")) };
+                    let Some(url) = crate::mcpservers::clean_url(&url) else { return j(400, json!({"error": "The address must start with https:// (or http://)."})) };
+                    return match crate::mcpservers::test(&url, key.trim()).await { Ok(tools) => j(200, json!({"ok": true, "tools": tools})), Err(e) => j(200, json!({"ok": false, "error": e})) };
+                }
+                if let Err(e) = crate::mcpservers::apply(&mut list, &b) { return j(400, json!({"error": e})); }
+                self.write_cfg(json!({"mcpServers": list.clone()}));
+                return j(200, json!({"servers": crate::mcpservers::public(&list)}));
+            }
             ("templates", "") if n == 1 => {
                 let mut list = arr(&self.cfg("templates"));
                 if b.g("add").is_object() {
@@ -468,6 +480,7 @@ impl Relay {
                     let mut patch = obj();
                     if ["off", "done", "attention"].contains(&b.s("call").as_str()) { set(&mut patch, "call", json!(b.s("call"))); }
                     if crate::agent::valid_run(b.g("run")) { set(&mut patch, "run", b.g("run").clone()); }
+                    if b.g("mcp").is_array() { let ids: Vec<Value> = b.g("mcp").as_array().unwrap().iter().filter(|x| x.is_string()).take(20).cloned().collect(); set(&mut patch, "mcp", Value::Array(ids)); }
                     if !patch.as_object().map(|o| o.is_empty()).unwrap_or(true) { self.set_prefs(&sid, patch); }
                     let mut b2 = b.clone(); self.sync_run_prefs(&sid, &mut b2);   // mode, model and effort, picked on any device
                     return j(200, self.get_prefs(&sid));
