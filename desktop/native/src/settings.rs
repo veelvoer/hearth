@@ -251,12 +251,16 @@ impl App {
             self.row_status(ui, "This app", &if !ev.is_empty() { ev.clone() } else if latest.is_empty() { "Checking…".into() } else if newer { format!("Version {latest} is ready (you have {cur}).") } else { format!("Up to date ({cur}).") }, !newer && ev.is_empty());
             let sv = s(&hub, "version").to_string(); let sv = if sv.is_empty() { s(&status, "version") } else { sv };
             if !sv.is_empty() { self.row_status(ui, "Server", &if !latest.is_empty() && vnum(&latest) > vnum(&sv) { format!("Version {latest} is ready (it has {sv}).") } else { format!("Up to date ({sv}).") }, latest.is_empty() || vnum(&latest) <= vnum(&sv)); }
+            // this computer's own background service (what chats run through when no server is linked): it can be far behind the app
+            let lv = s(&status, "version"); let linked = !s(&hub, "version").is_empty();
+            if linked && !lv.is_empty() { let behind = vnum(cur) > vnum(&lv); self.row_status(ui, "This computer's service", &if behind { format!("Version {lv}, older than this app ({cur}). Update it to get the newest features.") } else { format!("Up to date ({lv}).") }, !behind); }
             self.row_status(ui, "Phone app", "Updates itself.", true);
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 if ui::button(ui, &t, "Check", Kind::Outlined, true).clicked() { self.api.check_update(); }
                 let srv_old = !sv.is_empty() && !latest.is_empty() && vnum(&latest) > vnum(&sv);
                 if srv_old && ui::button(ui, &t, "Update server", Kind::Filled, true).clicked() { self.api.update_server(); }
+                if !lv.is_empty() && vnum(cur) > vnum(&lv) && ui::button(ui, &t, if linked { "Update this computer's service" } else { "Update background service" }, Kind::Filled, true).clicked() { self.api.update_local(); }
                 if newer && ui::button(ui, &t, "Update now", Kind::Filled, true).clicked() { if cfg!(any(target_os = "linux", windows)) { self.api.install_update(latest.clone()); } else { open_url(&s(&up, "url")); } }
                 if ui::button(ui, &t, "What changed", Kind::Outlined, true).clicked() { open_url("https://github.com/veelvoer/hearth/releases"); }
             });

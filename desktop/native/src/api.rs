@@ -227,6 +227,33 @@ impl Api {
     pub fn set_opts(self: &Arc<Self>, patch: Value) { let me = self.clone(); std::thread::spawn(move || { if let Err(e) = me.call("POST", "/admin/options", Some(patch)) { me.toast(e); } me.fetch("opts", "/admin/options"); }); }
     /// Looks on GitHub for a newer version of Hearth.
     /// Asks the linked server (else the relay of this computer) to update itself; it restarts a moment later.
+    fn keep_service_current(self: &Arc<Self>) {
+        static TRIED: AtomicBool = AtomicBool::new(false);
+        if TRIED.load(Ordering::Relaxed) { return; }
+        let Ok(st) = self.call("GET", "/status", None) else { return };
+        let v = |x: &str| { let mut p = x.trim_start_matches('v').split('.').map(|n| n.parse::<u32>().unwrap_or(0)); (p.next().unwrap_or(0), p.next().unwrap_or(0), p.next().unwrap_or(0)) };
+        let (have, app) = (s(&st, "version"), env!("CARGO_PKG_VERSION"));
+        if have.is_empty() || !b(&st, "canSelfUpdate") || v(&have) >= v(app) { TRIED.store(true, Ordering::Relaxed); return; }
+        if self.st.lock().unwrap_or_else(|e| e.into_inner()).run.is_some() { return; }   // not while this app is sending
+        TRIED.store(true, Ordering::Relaxed);
+        match self.call("POST", "/admin/update", Some(json!({}))) {   // it refuses while Claude is working, and is tried again at the next start of the app
+            Ok(r) if b(&r, "restarting") => self.toast("Updated this computer's background service. It restarts in a moment."),
+            _ => {}
+        }
+        std::thread::sleep(Duration::from_secs(20)); self.hfetch("status", "/status", true);
+    }
+    /// The always-on relay of this computer (the background service) can be older than the app: it updates itself when asked.
+    pub fn update_local(self: &Arc<Self>) {
+        let me = self.clone(); me.toast("Asking this computer's background service to update…");
+        std::thread::spawn(move || {
+            match me.call("POST", "/admin/update", Some(json!({}))) {
+                Ok(v) if b(&v, "restarting") => me.toast("It is updating and restarts in a moment. Check again in a minute."),
+                Ok(_) => me.toast("It is already up to date."),
+                Err(e) => me.toast(e),
+            }
+            std::thread::sleep(Duration::from_secs(20)); me.hfetch("status", "/status", true);
+        });
+    }
     pub fn update_server(self: &Arc<Self>) {
         let me = self.clone(); me.toast("Asking the server to update…");
         std::thread::spawn(move || {
@@ -437,6 +464,8 @@ impl Api {
                 if t % 6 == 0 { me.load_sessions(); }
                 if t % 5 == 1 { if let Ok(v) = me.call("GET", "/pair/requests", None) { me.put("pairreq", v); } }
                 if t % 15 == 4 { me.hfetch("sync", "/sync/status", true); }
+                // the background service of this computer is often far older than the app (nothing else updates it): bring it up to date once, when Claude is idle
+                if t % 20 == 9 { me.keep_service_current(); }
                 if t % 8 == 3 { me.check_hub(); }
                 if t % 20 == 0 { me.load_usage(); }
                 match me.tab.load(Ordering::Relaxed) { 1 if t % 30 == 1 => me.load_home(), 3 if t % 6 == 2 => me.load_settings_data(), _ => {} }

@@ -38,7 +38,15 @@ impl App {
         let list = arr(&servers); let on = effective(&servers, &prefs);
         ui::card(ui, &t, t.low, R_M, 14.0, |ui| { ui.set_width(ui.available_width());
             ui.label(ui::label_m(&t, "Tools (MCP servers)", 13.5).color(t.on_variant)); ui.add_space(6.0);
-            if let Some(e) = data["_error"].as_str() { ui.label(RichText::new(e).size(12.0).color(t.error)); ui.add_space(4.0); }
+            if let Some(e) = data["_error"].as_str() {
+                if e.to_lowercase().contains("not found") {   // the relay that runs this chat is older than the app and does not know about tools yet
+                    let hub = self.api.is_hub(id);
+                    ui.label(RichText::new(if hub { "The server that runs this chat is older than the app, so it does not know about tools yet." } else { "The background service of this computer is older than the app, so it does not know about tools yet." }).size(12.0).color(t.error)); ui.add_space(4.0);
+                    if ui::button(ui, &t, if hub { "Update the server" } else { "Update the service" }, Kind::Filled, true).clicked() { if hub { self.api.update_server(); } else { self.api.update_local(); } }
+                    ui.add_space(4.0); ui.label(ui::muted(&t, "It restarts in a moment. If Claude is working it waits until it is done; then open this card again.", 11.0));
+                    return;
+                }
+                ui.label(RichText::new(e).size(12.0).color(t.error)); ui.add_space(4.0); }
             if data.is_null() { ui.label(ui::muted(&t, "Looking…", 12.5)); }
             else if list.is_empty() { ui.label(ui::muted(&t, "No servers yet. Add your second brain or any MCP server by its address.", 12.5)); }
             for x in &list {
