@@ -134,6 +134,10 @@ jobs:
           (cd out && sha256sum hearth-server-linux-x64 > hearth-server.sha256)
       - name: Checksums
         run: cd out && sha256sum hearth-relay-linux-* > hearth-relay.sha256
+      - name: The program files of the server, with a checksum (the installer and the updater check it before unpacking)
+        run: |
+          tar -czf out/hearth-relay-js.tar.gz desktop/relay/*.js server/hearth-server.js
+          (cd out && sha256sum hearth-relay-js.tar.gz > hearth-relay-js.sha256)
       - uses: actions/upload-artifact@v4
         with: { name: relay-front, path: out/* }
   android:

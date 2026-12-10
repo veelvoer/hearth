@@ -1,0 +1,42 @@
+# Hearth threat model
+
+What Hearth protects, from whom, and what it does not. It covers the two ways to run a Hearth: **LAN mode** (a computer on your own network) and **public mode** (a server on the internet, behind HTTPS).
+
+## What is worth protecting
+
+- **The owner key.** One secret per computer or server. Whoever has it can read every chat and project on that machine and run Claude Code there (with the permissions you set). It is the only thing that matters.
+- **Your projects and chats**, which can contain other secrets (files, `.env`, tokens).
+- **Your Claude login**, which stays on the machine that runs Claude Code. Hearth never sees it.
+
+## Who we defend against
+
+| Attacker | LAN mode | Public mode |
+| --- | --- | --- |
+| Someone on the internet | Cannot connect: the relay answers only private addresses (`--lan`). | Can connect and try. Must know the key or guess a 6-digit pairing code. |
+| Someone on the same Wi-Fi | **Can see traffic** (plain HTTP) and can try pairing. | Same as the internet, plus nothing extra. |
+| Someone who steals a phone or laptop | Holds the key stored on it (Android KeyStore on the phone). Remove the device and change the key. | Same. |
+| A friend you shared one chat with | Gets a separate `share.` key for that one chat only. | Same. |
+| A malicious page or chat message | Links in chats cannot open programs; the app opens folders and ordinary documents only. | Same. |
+
+## What stands between an attacker and the key
+
+1. **The key is long and random.** It is compared in constant time. Wrong keys lock the address out for 15 minutes after 8 tries; the right key always gets in, so an old device cannot lock you out.
+2. **Pairing codes** are 6 digits, valid for 10 minutes and single use. After 5 wrong guesses the door closes for 1, 2, 4 … up to 64 minutes, so guessing a code stays hopeless. The code is compared in constant time.
+3. **Addresses behind a proxy.** Only the last `X-Forwarded-For` entry (the one our own proxy added) is used, so the lock cannot be dodged with a made-up header.
+4. **HTTPS in public mode.** The installer sets up Caddy and a certificate when you give a domain (or take the free `sslip.io` one). Without a domain it listens only on your home network, or only on the server itself.
+5. **Files.** The key file is mode 0600; API keys are stored hashed; "full auto" (no permission prompts) needs an explicit switch on the machine.
+6. **Updates.** The installer and the updater check a published SHA-256 of the program files before unpacking. This protects against a damaged or swapped download, not against someone who controls the GitHub release itself (see below).
+
+## What is not covered (known gaps)
+
+- **LAN traffic is plain HTTP.** On a shared network someone can read the key as it travels. Use public mode (HTTPS) or a private network such as Tailscale when the network is not yours. The Android app allows cleartext traffic for this reason; Android cannot limit it to local addresses only.
+- **The pairing link** (`--show-link`) contains the permanent key. Use it only on a screen nobody else sees; prefer the 6-digit code.
+- **Releases are not signed.** The checksum comes from the same GitHub release as the files, so a compromised release account defeats it. Signing with a key kept off GitHub is the next step.
+- **A compromised machine** (malware, an attacker with a shell) has the key and the projects by definition.
+- **Claude Code itself.** What Claude is allowed to do is decided by the permission mode of each chat. Hearth does not sandbox it.
+
+## Rules for changes
+
+- Anything that listens on a network address must say, in the installer and in the docs, whether it is reachable from the internet.
+- A secret never goes into a command-line argument, a log, or a link that is printed by default.
+- A new way to authenticate needs a lock-out and a constant-time comparison, and a test for both.

@@ -2,6 +2,7 @@
 /* Looks for a newer Hearth on GitHub and, on a server, replaces its own program files with the newer ones.
    Only ever talks to github.com/veelvoer/hearth. The new files are checked before they replace the old ones. */
 const https = require('https');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -23,6 +24,7 @@ function get(url, { json = false, redirects = 5, ms = 20000 } = {}) {
     r.on('error', reject); r.on('timeout', () => r.destroy(new Error('GitHub did not answer')));
   });
 }
+const readAll = async (rs) => { const c = []; for await (const d of rs) c.push(d); return Buffer.concat(c); };
 const parse = (v) => String(v || '').replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
 const newer = (a, b) => { const x = parse(a), y = parse(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
 
@@ -40,10 +42,21 @@ async function apply(tag, relayDir) {
   try { fs.accessSync(relayDir, fs.constants.W_OK); } catch { throw new Error('This installation cannot update itself. On the server run: hearth-server update'); }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hearth-update-'));
   try {
-    const rs = await get(`https://github.com/${REPO}/archive/${tag}.tar.gz`, { ms: 60000 });
-    const tar = spawn('tar', ['-xz', '-C', tmp, '--strip-components=1', '--wildcards', '*/desktop/relay/*.js', '*/server/hearth-server.js']);
+    // A release carries its program files with a checksum, and the files are only unpacked when they match it. Older releases do not: they are taken from the source archive of the tag.
+    const rel = `https://github.com/${REPO}/releases/download/${tag}`;
+    let bundle = null;
+    try {
+      const sum = (await readAll(await get(rel + '/hearth-relay-js.sha256'))).toString().trim().split(/\s+/)[0];
+      if (!/^[0-9a-f]{64}$/.test(sum)) throw new Error('the checksum of the update is not readable');
+      const data = await readAll(await get(rel + '/hearth-relay-js.tar.gz', { ms: 60000 }));
+      if (crypto.createHash('sha256').update(data).digest('hex') !== sum) throw new Error('the update does not match its checksum, so it was not installed');
+      bundle = data;
+    } catch (e) { if (!/GitHub said 404/.test(String(e.message))) throw e; }
+    const tar = bundle
+      ? spawn('tar', ['-xz', '-C', tmp, '--wildcards', 'desktop/relay/*.js', 'server/hearth-server.js'])
+      : spawn('tar', ['-xz', '-C', tmp, '--strip-components=1', '--wildcards', '*/desktop/relay/*.js', '*/server/hearth-server.js']);
     let err = ''; tar.stderr.on('data', (d) => { err += d; });
-    rs.pipe(tar.stdin);
+    if (bundle) tar.stdin.end(bundle); else (await get(`https://github.com/${REPO}/archive/${tag}.tar.gz`, { ms: 60000 })).pipe(tar.stdin);
     const code = await new Promise((res) => tar.on('close', res));
     if (code !== 0) throw new Error('could not unpack the update: ' + err.trim().slice(0, 120));
     const src = path.join(tmp, 'desktop', 'relay');

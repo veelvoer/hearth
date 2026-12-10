@@ -460,7 +460,14 @@ async function main() {
     ok('Hearth ' + have + ' → ' + to); gap();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hearth-update-'));
     try {
-      await must('Download Hearth ' + to, 'sh', ['-c', `curl -fsSL 'https://github.com/veelvoer/hearth/archive/refs/tags/${tag}.tar.gz' | tar -xz -C '${tmp}' --strip-components=1`]);
+      // the release's own program files, checked against its checksum; releases from before that existed come from the source archive
+      const rel = `https://github.com/veelvoer/hearth/releases/download/${tag}`;
+      const checked = spawnSync('sh', ['-c', `cd '${tmp}' && curl -fsSL '${rel}/hearth-relay-js.sha256' -o b.sha256 && curl -fsSL '${rel}/hearth-relay-js.tar.gz' -o hearth-relay-js.tar.gz`]).status === 0;
+      if (checked) {
+        await must('Check the download of Hearth ' + to + ' against its checksum', 'sh', ['-c', `cd '${tmp}' && sha256sum -c b.sha256 && tar -xz -f hearth-relay-js.tar.gz && rm -f hearth-relay-js.tar.gz b.sha256`]);
+      } else {
+        await must('Download Hearth ' + to, 'sh', ['-c', `curl -fsSL 'https://github.com/veelvoer/hearth/archive/refs/tags/${tag}.tar.gz' | tar -xz -C '${tmp}' --strip-components=1`]);
+      }
       const srcRelay = path.join(tmp, 'desktop', 'relay'), srcServer = path.join(tmp, 'server', 'hearth-server.js');
       const files = fs.readdirSync(srcRelay).filter((f) => f.endsWith('.js') && f !== 'embedded.js');
       if (!files.includes('standalone.js') || !fs.existsSync(srcServer)) throw new Error('the download of ' + tag + ' is not a Hearth release');

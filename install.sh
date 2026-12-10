@@ -52,12 +52,24 @@ else
   # the newest released version, not whatever is on the main branch right now (HEARTH_REF overrides)
   if [ -z "${HEARTH_REF:-}" ]; then REF="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)"; REF="${REF:-main}"; fi
   rm -rf "$DEST"; mkdir -p "$DEST"
-  tgz="$DEST/.download.tar.gz"
-  curl -fsSL "https://github.com/$REPO/archive/$REF.tar.gz" -o "$tgz" || die "Could not download Hearth from GitHub. Check the internet connection of this server."
-  sum="$(sha256sum "$tgz" | cut -d' ' -f1)"
+  tgz="$DEST/.download.tar.gz"; got=0
+  # a release carries its program files with a checksum: that one is checked before anything is unpacked
+  case "$REF" in v[0-9]*)
+    base="${HEARTH_RELEASE_BASE:-https://github.com/$REPO/releases/download/$REF}"
+    if curl -fsSL "$base/hearth-relay-js.sha256" -o "$DEST/.sum" 2>/dev/null && curl -fsSL "$base/hearth-relay-js.tar.gz" -o "$tgz" 2>/dev/null; then
+      want="$(cut -d' ' -f1 "$DEST/.sum")"; sum="$(sha256sum "$tgz" | cut -d' ' -f1)"
+      [ -n "$want" ] && [ "$sum" = "$want" ] || die "The download of Hearth does not match its published checksum, so I did not use it."
+      tar -xz -C "$DEST" -f "$tgz" || die "The download of Hearth is damaged."
+      got=1
+    fi;;
+  esac
+  if [ "$got" = 0 ]; then
+    curl -fsSL "https://github.com/$REPO/archive/$REF.tar.gz" -o "$tgz" || die "Could not download Hearth from GitHub. Check the internet connection of this server."
+    sum="$(sha256sum "$tgz" | cut -d' ' -f1)"
+    tar -xz -C "$DEST" --strip-components=1 -f "$tgz" || die "The download of Hearth is damaged."
+  fi
   if [ -n "${HEARTH_SHA256:-}" ] && [ "$sum" != "$HEARTH_SHA256" ]; then die "The download does not match HEARTH_SHA256, so I did not use it."; fi
-  tar -xz -C "$DEST" --strip-components=1 -f "$tgz" || die "The download of Hearth is damaged."
-  rm -f "$tgz"; printf '  Version %s (sha256 %s)\n' "$REF" "${sum:0:16}…"
+  rm -f "$tgz" "$DEST/.sum"; printf '  Version %s (sha256 %s)%s\n' "$REF" "${sum:0:16}…" "$([ "$got" = 1 ] && echo ', checked against the release checksum')"
   SRC="$DEST"
 fi
 
