@@ -158,6 +158,7 @@ ExecStart=${node} ${relayDir}/standalone.js --host ${host} --port ${PORT} --proj
 Environment=HOME=${home}
 Environment=PATH=/usr/local/bin:/usr/bin:/bin:${home}/.local/bin
 Restart=always
+RestartPreventExitStatus=98
 RestartSec=3
 NoNewPrivileges=yes
 PrivateTmp=yes

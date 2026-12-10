@@ -63,7 +63,9 @@ async fn run(args: Vec<String>) {
     };
     let r = match boot::make(o) { Ok(r) => r, Err(e) => { eprintln!("Could not start: {e}"); std::process::exit(1); } };
     let bind = if host.contains(':') && !host.starts_with('[') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
-    let listener = match tokio::net::TcpListener::bind(&bind).await { Ok(l) => l, Err(e) => { eprintln!("Could not start: {e}"); std::process::exit(1); } };
+    let listener = match tokio::net::TcpListener::bind(&bind).await { Ok(l) => l, Err(e) => {
+        if e.kind() == std::io::ErrorKind::AddrInUse { eprintln!("Could not start: {bind} is already used by another program (maybe another Hearth). Stop that one or choose another port with --port. Not trying again by itself."); std::process::exit(98); }   // 98: the service files do not restart on this, so it does not loop
+        eprintln!("Could not start: {e}"); std::process::exit(1); } };
     println!("Hearth relay listening on {host}:{port}");
     println!("Projects folder: {}", r.root.clone().unwrap_or_else(|| "null".into()));
     if !url.is_empty() && is_tty() { println!("Pairing link (keep it secret): hearth://pair?{}", util::qbuild(&[("url", url), ("token", r.token.clone()), ("name", name)])); }   // never into service logs

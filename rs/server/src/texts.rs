@@ -29,6 +29,7 @@ Environment=HOME={home}
 Environment=PATH=/usr/local/bin:/usr/bin:/bin:{home}/.local/bin
 Restart=always
 RestartSec=3
+RestartPreventExitStatus=98
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=full
@@ -53,6 +54,7 @@ ExecStart={}
 Environment=PATH={home}/.local/bin:/usr/local/bin:/usr/bin
 Restart=always
 RestartSec=3
+RestartPreventExitStatus=98
 
 [Install]
 WantedBy=default.target
@@ -136,6 +138,7 @@ Environment=CM_PORT=47602
 Environment=CM_SIDECAR=1
 Restart=always
 RestartSec=3
+RestartPreventExitStatus=98
 
 [Install]
 WantedBy=default.target

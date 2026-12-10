@@ -65,6 +65,7 @@ Environment=HOME=/home/alice
 Environment=PATH=/usr/local/bin:/usr/bin:/bin:/home/alice/.local/bin
 Restart=always
 RestartSec=3
+RestartPreventExitStatus=98
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=full
@@ -108,7 +109,7 @@ fn docker_files_use_the_binary_and_quote_values() {
 fn local_unit_matches_install_node_sh() {
     let t = local_unit_text("/h/.local/share/hearth-node/hearth-relay", "/h", "/h/.config/hearth-node", &["--seed-token-file".into(), "/h/t".into(), "--voice-port".into(), "47602".into(), "--voice-token-file".into(), "/h/t".into()]);
     assert!(t.contains("ExecStart=/h/.local/share/hearth-node/hearth-relay --lan --host 0.0.0.0 --port 47601 --dir /h/.config/hearth-node --move-root /h/projects --seed-token-file /h/t --voice-port 47602 --voice-token-file /h/t\n"));
-    assert!(t.contains("Environment=PATH=/h/.local/bin:/usr/local/bin:/usr/bin\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n"));
+    assert!(t.contains("Environment=PATH=/h/.local/bin:/usr/local/bin:/usr/bin\nRestart=always\nRestartSec=3\nRestartPreventExitStatus=98\n\n[Install]\nWantedBy=default.target\n"));
 }
 #[test]
 fn voice_unit_and_exec_patch() {

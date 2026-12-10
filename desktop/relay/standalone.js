@@ -95,7 +95,7 @@ start({
   voice: get('voice-port', '') ? { port: Number(get('voice-port', '')), tokenFile: get('voice-token-file', '') } : null,
   onLog: (m) => console.error(new Date().toISOString(), m),
 }).then((r) => {
-  if (!r.ok) { console.error('Could not start:', r.error); process.exit(1); }
+  if (!r.ok) { console.error('Could not start:', r.error); process.exit(/EADDRINUSE|in use/i.test(String(r.error)) ? 98 : 1); }   // 98: the service does not restart on this, so a port clash does not loop
   console.log(`Hearth relay listening on ${get('host', '127.0.0.1')}:${r.port}`);
   console.log(`Projects folder: ${r.root}`);
   if (url && process.stdout.isTTY) console.log('Pairing link (keep it secret):', link(r.token));  // never into service logs

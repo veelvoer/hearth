@@ -37,6 +37,7 @@ ExecStart=$(command -v node) $DEST/standalone.js --lan --host 0.0.0.0 --port 476
 Environment=PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin
 Restart=always
 RestartSec=3
+RestartPreventExitStatus=98
 
 [Install]
 WantedBy=default.target

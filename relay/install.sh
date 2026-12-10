@@ -21,6 +21,7 @@ Environment=CM_PORT=47602
 Environment=CM_SIDECAR=1
 Restart=always
 RestartSec=3
+RestartPreventExitStatus=98
 
 [Install]
 WantedBy=default.target

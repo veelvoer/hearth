@@ -775,7 +775,14 @@ def main() -> None:
         threading.Thread(target=discovery, daemon=True).start()
     threading.Thread(target=warm_up, daemon=True).start()
     print(f"Hearth {'voice engine' if sidecar else 'relay'} on port {PORT}")
-    ThreadingHTTPServer(("127.0.0.1" if sidecar else "0.0.0.0", PORT), Handler).serve_forever()
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1" if sidecar else "0.0.0.0", PORT), Handler)
+    except OSError as e:
+        if e.errno == 98:   # address in use: another program (maybe another Hearth) has the port; 98 tells the service not to restart in a loop
+            print(f"Port {PORT} is already used by another program. Stop it or choose another port (CM_PORT). Not trying again by itself.")
+            raise SystemExit(98)
+        raise
+    server.serve_forever()
 
 
 if __name__ == "__main__":

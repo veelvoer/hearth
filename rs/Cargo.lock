@@ -540,7 +540,7 @@ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 
 [[package]]
 name = "hearth-relay"
-version = "1.51.21"
+version = "1.51.31"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -568,7 +568,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-server"
-version = "1.51.21"
+version = "1.51.31"
 dependencies = [
  "anyhow",
  "clap",
@@ -584,7 +584,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-tests"
-version = "1.51.21"
+version = "1.51.31"
 dependencies = [
  "axum",
  "flate2",
@@ -1992,7 +1992,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "1.51.21"
+version = "1.51.31"
 dependencies = [
  "anyhow",
  "clap",
