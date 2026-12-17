@@ -157,7 +157,7 @@ impl Api {
     pub fn load_msgs(&self, id: &str) {
         let tail = self.tails.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied().unwrap_or(120);
         if let Ok(v) = self.scall(id, "GET", &format!("/sessions/{id}/messages?tail={tail}"), None) {
-            let l: Vec<Msg> = arr(&v).iter().map(|m| Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: { let i = m.get("input").cloned().unwrap_or(Value::Null); ["command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default() }, desc: m.get("input").and_then(|i| i.get("description")).and_then(|x| x.as_str()).unwrap_or("").to_string(), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts") }).collect();
+            let l: Vec<Msg> = arr(&v).iter().map(|m| Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: { let i = m.get("input").cloned().unwrap_or(Value::Null); ["plan", "command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default() }, desc: m.get("input").and_then(|i| i.get("description")).and_then(|x| x.as_str()).unwrap_or("").to_string(), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts") }).collect();
             let id = id.to_string(); self.set(move |st| { st.msgs.insert(id, l); });
         }
         if let Ok(v) = self.scall(id, "GET", &format!("/sessions/{id}/plan"), None) {

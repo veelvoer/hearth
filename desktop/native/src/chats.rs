@@ -262,6 +262,12 @@ impl App {
             let mut group: Vec<&Msg> = vec![];
             for (i, m) in msgs.iter().enumerate() {
                 // the simple view: the commands are not shown, but a sentence says what Claude did before it answered
+                if m.role == "tool" && m.name == "ExitPlanMode" && !m.detail.is_empty() {
+                    if !group.is_empty() { self.activity(ui, pad, w, &group, &format!("{id}:g{i}")); group.clear(); }
+                    let active = i + 1 == msgs.len() && !self.is_busy(id);
+                    ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.plan_approval(ui, id, &m.detail, active); }); });
+                    ui.add_space(8.0); continue;
+                }
                 if m.role == "tool" { if !is_plan_tool(&m.name) { group.push(m); } continue; }
                 if !group.is_empty() { self.activity(ui, pad, w, &group, &format!("{id}:g{i}")); group.clear(); }
                 let key = format!("{id}:{i}");
@@ -340,6 +346,24 @@ impl App {
         ui::fit_text(ui.painter(), pos2(r.left() + 34.0, r.center().y), egui::Align2::LEFT_CENTER, &line, egui::FontId::proportional(12.0), t.on_variant, r.width() - 46.0);
         if resp.clicked() { if open { self.open_tools.remove(key); } else { self.open_tools.insert(key.to_string()); } }
         if open && !m.result.is_empty() { egui::Frame::none().fill(t.lowest).rounding(Rounding::same(R_M)).inner_margin(Margin::same(10.0)).show(ui, |ui| { ui.label(RichText::new(m.result.chars().take(1500).collect::<String>()).monospace().size(11.5).color(t.on_variant)); }); }
+    }
+
+    /// Claude's plan before it builds: read it, then approve (it starts working) or ask for changes.
+    fn plan_approval(&mut self, ui: &mut Ui, id: &str, plan: &str, active: bool) {
+        let t = self.t;
+        ui::card(ui, &t, t.low, R_M, 14.0, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(ui::label_m(&t, if active { "PLAN READY FOR YOUR OK" } else { "PLAN" }, 11.5).color(t.primary));
+            ui.add_space(6.0);
+            ScrollArea::vertical().id_source(format!("plan_{id}_{}", plan.len())).max_height(280.0).auto_shrink([false, true]).show(ui, |ui| { ui.add(egui::Label::new(RichText::new(plan).size(13.5).color(t.on_surface)).wrap()); });
+            if active {
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui::button(ui, &t, "Approve and build", Kind::Filled, true).clicked() { self.mode = "acceptEdits".into(); self.composer = "The plan is approved. Go ahead and build it.".into(); self.submit(id, false); }
+                    if ui::button(ui, &t, "Change the plan", Kind::Tonal, true).clicked() { ui.ctx().memory_mut(|m| m.request_focus(Id::new("composer_in"))); self.api.toast("Tell Claude what to change, then send."); }
+                });
+            }
+        });
     }
 
     fn plan_card(&mut self, ui: &mut Ui, steps: &[Step]) {
