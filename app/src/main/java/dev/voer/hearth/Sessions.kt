@@ -205,7 +205,8 @@ fun SessionsScreen() {
 @Composable
 private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Machine>) -> Unit, newSession: () -> Unit, talk: (Machine) -> Unit, join: () -> Unit, open: (Machine, Sess) -> Unit) {
     val c = LocalContext.current
-    val lists = remember { mutableStateMapOf<String, List<Sess>?>() }
+    // the last known lists show at once (also when you come back from a chat or open the app); the fresh ones replace them
+    val lists = remember { mutableStateMapOf<String, List<Sess>?>().apply { putAll(SessCache.all(c)) } }
     val errs = remember { mutableStateMapOf<String, String>() }
     val now by tick()
     val current by rememberUpdatedState(machines)
@@ -222,7 +223,7 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
     LaunchedEffect(machines, guests, refreshTick) {
         while (true) {
             // every computer is asked at the same time and shows up as soon as it answers; a computer that is off must not hold the others back
-            (machines + guests).map { mm -> launch { val k = mm.host + "|" + mm.token.take(8); lists[k] = runCatching { withContext(Dispatchers.IO) { Relay.sessions(mm) } }.onSuccess { errs.remove(k) }.onFailure { errs[k] = friendlyError(it, mm.name).replace(" Your message is back in the box.", "").replace(" Your message is back in the box: try again in a moment.", " Try again in a moment.").replace(" Your message is back in the box: try again.", "") }.getOrNull() } }.forEach { it.join() }
+            (machines + guests).map { mm -> launch { val k = mm.host + "|" + mm.token.take(8); lists[k] = runCatching { withContext(Dispatchers.IO) { Relay.sessions(mm) } }.onSuccess { SessCache.put(c, k, it) }.onSuccess { errs.remove(k) }.onFailure { errs[k] = friendlyError(it, mm.name).replace(" Your message is back in the box.", "").replace(" Your message is back in the box: try again in a moment.", " Try again in a moment.").replace(" Your message is back in the box: try again.", "") }.getOrNull() } }.forEach { it.join() }
             (machines.firstOrNull { it.secure } ?: machines.firstOrNull())?.let { hm ->   // pins and names live on the server, so the phone and the computer agree
                 runCatching { withContext(Dispatchers.IO) {
                     val t = Relay.chatTags(hm)

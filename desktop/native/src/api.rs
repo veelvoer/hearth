@@ -149,6 +149,7 @@ impl Api {
                         let t = tags.get(&id).cloned().unwrap_or(json!({}));
                         l.push(Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), label: s(&t, "label"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: if own { String::new() } else if mine.is_empty() { "server".into() } else { mine }, hub: !own, id }); } } }
                 l.sort_by(|a, c| c.pinned.cmp(&a.pinned).then(c.busy.cmp(&a.busy)).then(c.mtime.partial_cmp(&a.mtime).unwrap_or(std::cmp::Ordering::Equal)));
+                sess_cache_save(&l);
                 let top: Vec<String> = l.iter().filter(|x| !x.busy).take(6).map(|x| x.id.clone()).collect();
                 self.set(|st| { st.sessions = l; st.loaded = true; st.online = true; st.fails = 0; st.err.clear(); });
                 self.prefetch(top);
@@ -513,6 +514,21 @@ fn trim_days(v: &mut Value) {
     if let Some(first) = days.iter().position(used) { let keep_from = first.saturating_sub(1); days.drain(..keep_from); }
 }
 
+fn sess_cache_path() -> std::path::PathBuf { hearth_relay::util::home().join(".cache").join("hearth-native").join("chat-list.json") }
+/// The chat list of the last visit: the list shows at once when the app opens, the fresh one replaces it.
+fn sess_cache_save(l: &[Sess]) {
+    let v: Vec<Value> = l.iter().take(300).map(|x| json!({"id": x.id, "title": x.title, "cwd": x.cwd, "mtime": x.mtime, "busy": false, "talk": x.talk, "live": false, "pinned": x.pinned, "label": x.label, "model": x.model, "tokens": x.tokens, "cost": x.cost, "machine": x.machine, "hub": x.hub})).collect();
+    let p = sess_cache_path(); if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
+    let tmp = p.with_extension("tmp"); if std::fs::write(&tmp, Value::Array(v).to_string()).is_ok() { let _ = std::fs::rename(&tmp, &p); }
+}
+fn sess_cache_load() -> Vec<Sess> {
+    let Some(v) = std::fs::read_to_string(sess_cache_path()).ok().and_then(|x| serde_json::from_str::<Value>(&x).ok()) else { return vec![] };
+    arr(&v).iter().filter(|x| !s(x, "id").is_empty()).map(|x| Sess { id: s(x, "id"), title: s(x, "title"), cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: false, talk: b(x, "talk"), live: false, pinned: b(x, "pinned"), label: s(x, "label"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: s(x, "machine"), hub: b(x, "hub") }).collect()
+}
+impl Api {
+    /// Shows the list of the last visit before the first answer arrives.
+    pub fn seed_sessions(&self) { let l = sess_cache_load(); if l.is_empty() { return; } self.set(move |st| { if !st.loaded { st.sessions = l; st.loaded = true; } }); }
+}
 static PREFETCHED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
 static CACHE_SIG: Mutex<Option<std::collections::HashMap<String, (usize, usize, usize)>>> = Mutex::new(None);
 fn msg_cache_dir() -> std::path::PathBuf { hearth_relay::util::home().join(".cache").join("hearth-native").join("msgs") }

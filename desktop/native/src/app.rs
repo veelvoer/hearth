@@ -26,6 +26,7 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, api: Arc<Api>, dir: PathBuf) -> Self {
+        api.seed_sessions();
         theme::fonts(&cc.egui_ctx); egui_extras::install_image_loaders(&cc.egui_ctx);
         let sys: SharedSys = Arc::new(Mutex::new(theme::read_sys(&dir)));
         let ver = Arc::new(std::sync::atomic::AtomicU64::new(1));
