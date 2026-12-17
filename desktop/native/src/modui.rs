@@ -147,6 +147,7 @@ impl App {
                     Ok(r) => { let status = r.status(); let mut body = String::new(); use std::io::Read; let _ = r.into_reader().take(2_000_000).read_to_string(&mut body); let json = serde_json::from_str::<Value>(&body).unwrap_or(Value::Null); json!({"status": status, "body": body, "json": json}) }
                     Err(e) => json!({"_error": e.to_string(), "status": 0}) };
                 api.put(&format!("mod_{key}"), v); }); }
+            Action::Append { path, text } => { use std::io::Write; let p = expand(&path); if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); } let r = std::fs::OpenOptions::new().create(true).append(true).open(&p).and_then(|mut f| f.write_all(text.as_bytes())); if let Err(e) = r { api.toast(format!("A mod could not write {path}: {e}")); } }
             Action::Write { path, text } => { let p = expand(&path); if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); } if let Err(e) = std::fs::write(&p, text) { api.toast(format!("A mod could not write {path}: {e}")); } }
         }
     }

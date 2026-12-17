@@ -42,7 +42,7 @@ pub enum Action {
     Post { path: String, body: Value, hub: bool },
     Shell { key: String, cmd: String },
     Http { key: String, url: String },
-    Write { path: String, text: String },
+    Write { path: String, text: String }, Append { path: String, text: String },
 }
 
 #[derive(Clone, Debug)]
@@ -225,6 +225,13 @@ fn register(e: &mut Engine, host: &Rc<RefCell<Host>>) {
         if !need_full(&h, "read a file") { return String::new(); }
         let p = if let Some(r) = p.strip_prefix("~/") { hearth_relay::util::home().join(r) } else { std::path::PathBuf::from(p) };
         match std::fs::metadata(&p) { Ok(m) if m.len() <= 2_000_000 => std::fs::read_to_string(&p).unwrap_or_default(), _ => String::new() }
+    }); }
+    { let h = host.clone(); e.register_fn("append_file", move |p: &str, t: &str| { if need_full(&h, "write a file") { h.borrow_mut().actions.push(Action::Append { path: p.to_string(), text: t.to_string() }); } }); }
+    { let h = host.clone(); e.register_fn("list_dir", move |p: &str| -> rhai::Array {
+        if !need_full(&h, "read a folder") { return rhai::Array::new(); }
+        let p = if let Some(r) = p.strip_prefix("~/") { hearth_relay::util::home().join(r) } else { std::path::PathBuf::from(p) };
+        let mut v: Vec<String> = std::fs::read_dir(&p).map(|d| d.flatten().take(500).map(|e| { let n = e.file_name().to_string_lossy().to_string(); if e.path().is_dir() { format!("{n}/") } else { n } }).collect()).unwrap_or_default(); v.sort();
+        v.into_iter().map(Dynamic::from).collect()
     }); }
     // ── drawing: plain functions that draw into the panel being drawn right now ──
     e.register_fn("label", |t: &str| with_ui(|u| u.text(t, 13.0, None, false, false, false)));

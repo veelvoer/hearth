@@ -106,6 +106,7 @@ impl App {
         ui::fit_text(ui.painter(), pos2(x, rr.top() + 18.0), egui::Align2::LEFT_CENTER, &title, ui::medium(13.5), c, w);
         let sub = format!("{}{}{}", if s.label.is_empty() { String::new() } else { format!("[{}] ", s.label) }, ui::ago(s.mtime), if s.cwd.is_empty() { String::new() } else { format!(" · {}", s.cwd.rsplit('/').next().unwrap_or("")) });
         ui::fit_text(ui.painter(), pos2(x, rr.top() + 36.0), egui::Align2::LEFT_CENTER, &sub, egui::FontId::proportional(11.5), ui::lerp(t.on_variant, t.on_secondary_container, a * 0.8), w);
+        if resp.hovered() { self.api.prefetch(vec![s.id.clone()]); }
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         if resp.clicked() { self.open(&s.id); }
         // right-click: pin, rename, copy

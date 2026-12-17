@@ -81,7 +81,7 @@ impl App {
             "secondary-container" => t.secondary_container = c, "on-secondary-container" => t.on_secondary_container = c, "error" => t.error = c, "ok" => t.ok = c, _ => {} } } } }
         t
     }
-    pub fn open(&mut self, id: &str) { self.mods_chat_opened(id); self.prefs_for.clear(); self.api.put(&format!("prefs_{id}"), Value::Null); self.form.remove(&format!("prefs_{id}")); self.sel = Some(id.to_string()); self.newc = false; *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = id.to_string(); let a = self.api.clone(); let id = id.to_string(); std::thread::spawn(move || a.load_msgs(&id)); }
+    pub fn open(&mut self, id: &str) { self.mods_chat_opened(id); self.api.seed_from_cache(id); self.prefs_for.clear(); self.api.put(&format!("prefs_{id}"), Value::Null); self.form.remove(&format!("prefs_{id}")); self.sel = Some(id.to_string()); self.newc = false; *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = id.to_string(); let a = self.api.clone(); let id = id.to_string(); std::thread::spawn(move || a.load_msgs(&id)); }
     pub fn is_busy(&self, id: &str) -> bool { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); st.sessions.iter().any(|s| s.id == id && s.busy) || st.run.as_ref().map(|r| (r.sid == id || (r.sid.is_empty() && id.is_empty())) && !r.done).unwrap_or(false) }
     pub fn setting(&self, k: &str) -> Value { self.sys.lock().unwrap_or_else(|e| e.into_inner()).settings.get(k).cloned().unwrap_or(Value::Null) }
     /// Writes one setting into the settings file the web-based app uses too.

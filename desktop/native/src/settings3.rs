@@ -95,8 +95,8 @@ impl App {
             let log = arr(&ai["log"]);
             egui::ScrollArea::vertical().id_source("modlog").max_height(260.0).stick_to_bottom(true).auto_shrink([true, true]).show(ui, |ui| {
                 if log.is_empty() { ui.label(ui::muted(&t, "Tell the AI what to change: “make the chat text bigger”, “use a blue accent”, “make the chat wider”. It writes a mod, you can switch it off any time.", 12.5)); }
-                for m in &log { let you = s(m, "role") == "user";
-                    egui::Frame::none().fill(if you { t.primary_container } else { t.low }).rounding(Rounding::same(R_M)).inner_margin(Margin::symmetric(12.0, 8.0)).show(ui, |ui| { ui.set_width(ui.available_width()); ui.label(RichText::new(s(m, "text")).size(13.0).color(if you { t.on_primary_container } else { t.on_surface })); }); ui.add_space(6.0); }
+                for m in &log { let you = s(m, "role") == "user"; let build = !you && s(m, "text").trim_start().to_uppercase().starts_with("NEEDS APP BUILD");
+                    egui::Frame::none().fill(if you { t.primary_container } else if build { t.secondary_container } else { t.low }).rounding(Rounding::same(R_M)).inner_margin(Margin::symmetric(12.0, 8.0)).show(ui, |ui| { ui.set_width(ui.available_width()); if build { ui.label(ui::label_m(&t, "THIS NEEDS A NEW BUILD OF THE APP", 11.0).color(t.on_secondary_container)); ui.add_space(3.0); } ui.label(RichText::new(s(m, "text")).size(13.0).color(if you { t.on_primary_container } else if build { t.on_secondary_container } else { t.on_surface })); }); ui.add_space(6.0); }
                 if busy { ui.horizontal(|ui| { ui::spinner(ui, &t, 14.0); ui.label(ui::muted(&t, &if s(&ai, "status").is_empty() { "Working…".to_string() } else { s(&ai, "status") }, 12.5)); }); }
             });
             ui.add_space(6.0);

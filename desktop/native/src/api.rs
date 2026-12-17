@@ -149,7 +149,9 @@ impl Api {
                         let t = tags.get(&id).cloned().unwrap_or(json!({}));
                         l.push(Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), label: s(&t, "label"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: if own { String::new() } else if mine.is_empty() { "server".into() } else { mine }, hub: !own, id }); } } }
                 l.sort_by(|a, c| c.pinned.cmp(&a.pinned).then(c.busy.cmp(&a.busy)).then(c.mtime.partial_cmp(&a.mtime).unwrap_or(std::cmp::Ordering::Equal)));
+                let top: Vec<String> = l.iter().filter(|x| !x.busy).take(6).map(|x| x.id.clone()).collect();
                 self.set(|st| { st.sessions = l; st.loaded = true; st.online = true; st.fails = 0; st.err.clear(); });
+                self.prefetch(top);
             }
             Err(e) => self.set(|st| { st.fails = st.fails.saturating_add(1); if st.fails >= 3 || !st.loaded { st.online = false; } st.err = e; }),
         }
@@ -158,12 +160,25 @@ impl Api {
         let tail = self.tails.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied().unwrap_or(120);
         if let Ok(v) = self.scall(id, "GET", &format!("/sessions/{id}/messages?tail={tail}"), None) {
             let l: Vec<Msg> = arr(&v).iter().map(|m| Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: { let i = m.get("input").cloned().unwrap_or(Value::Null); ["plan", "command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default() }, desc: m.get("input").and_then(|i| i.get("description")).and_then(|x| x.as_str()).unwrap_or("").to_string(), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts") }).collect();
+            msg_cache_save(id, &l);
             let id = id.to_string(); self.set(move |st| { st.msgs.insert(id, l); });
         }
         if let Ok(v) = self.scall(id, "GET", &format!("/sessions/{id}/plan"), None) {
             let p: Vec<Step> = arr(v.get("items").unwrap_or(&Value::Null)).iter().map(|x| Step { text: s(x, "text"), status: s(x, "status") }).collect();
             let id = id.to_string(); self.set(move |st| { st.plans.insert(id, p); });
         }
+    }
+    /// A chat you opened before shows at once from the copy kept on this device; the fresh messages replace it a moment later.
+    pub fn seed_from_cache(&self, id: &str) {
+        if self.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.contains_key(id) { return; }
+        if let Some(l) = msg_cache_load(id) { let id = id.to_string(); self.set(move |st| { st.msgs.entry(id).or_insert(l); }); }
+    }
+    /// Loads a chat in the background (once per run) so it is ready before you click it.
+    pub fn prefetch(self: &Arc<Self>, ids: Vec<String>) {
+        let todo: Vec<String> = { let mut g = PREFETCHED.lock().unwrap_or_else(|e| e.into_inner()); let seen = g.get_or_insert_with(Default::default); ids.into_iter().filter(|i| seen.insert(i.clone())).collect() };
+        if todo.is_empty() { return; }
+        let me = self.clone();
+        std::thread::spawn(move || { for id in todo { if me.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.contains_key(&id) { continue; } me.seed_from_cache(&id); me.load_msgs(&id); std::thread::sleep(Duration::from_millis(250)); } });
     }
     /// "Show earlier messages": three times as many.
     pub fn more_msgs(self: &Arc<Self>, id: &str) { { let mut t = self.tails.lock().unwrap_or_else(|e| e.into_inner()); let n = t.entry(id.to_string()).or_insert(120); *n = (*n * 3).min(1000); } let (me, id) = (self.clone(), id.to_string()); std::thread::spawn(move || me.load_msgs(&id)); }
@@ -498,6 +513,28 @@ fn trim_days(v: &mut Value) {
     if let Some(first) = days.iter().position(used) { let keep_from = first.saturating_sub(1); days.drain(..keep_from); }
 }
 
+static PREFETCHED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+static CACHE_SIG: Mutex<Option<std::collections::HashMap<String, (usize, usize, usize)>>> = Mutex::new(None);
+fn msg_cache_dir() -> std::path::PathBuf { hearth_relay::util::home().join(".cache").join("hearth-native").join("msgs") }
+fn msg_cache_path(id: &str) -> Option<std::path::PathBuf> { if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') || id.len() > 80 { return None; } Some(msg_cache_dir().join(format!("{id}.json"))) }
+/// Keeps the last messages of a chat on this device (only when they changed).
+fn msg_cache_save(id: &str, l: &[Msg]) {
+    let Some(p) = msg_cache_path(id) else { return };
+    let sig = (l.len(), l.last().map(|m| m.text.len()).unwrap_or(0), l.last().map(|m| m.result.len()).unwrap_or(0));
+    { let mut g = CACHE_SIG.lock().unwrap_or_else(|e| e.into_inner()); let m = g.get_or_insert_with(Default::default); if m.get(id) == Some(&sig) { return; } m.insert(id.to_string(), sig); }
+    let keep = &l[l.len().saturating_sub(120)..];
+    let v: Vec<Value> = keep.iter().map(|m| json!({"role": m.role, "text": m.text, "name": m.name, "detail": m.detail, "desc": m.desc, "result": m.result.chars().take(2000).collect::<String>(), "error": m.error, "ts": m.ts})).collect();
+    let _ = std::fs::create_dir_all(msg_cache_dir()); let tmp = p.with_extension("tmp");
+    if std::fs::write(&tmp, Value::Array(v).to_string()).is_ok() { let _ = std::fs::rename(&tmp, &p); }
+    // the folder does not grow forever: the 150 newest chats stay
+    if let Ok(rd) = std::fs::read_dir(msg_cache_dir()) { let mut f: Vec<(std::time::SystemTime, std::path::PathBuf)> = rd.flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect(); if f.len() > 150 { f.sort_by(|a, b| b.0.cmp(&a.0)); for (_, old) in f.into_iter().skip(150) { let _ = std::fs::remove_file(old); } } }
+}
+fn msg_cache_load(id: &str) -> Option<Vec<Msg>> {
+    let p = msg_cache_path(id)?; let v: Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
+    let l: Vec<Msg> = arr(&v).iter().map(|m| Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: s(m, "detail"), desc: s(m, "desc"), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts") }).collect();
+    if l.is_empty() { None } else { Some(l) }
+}
+
 const NATIVE_NOTE: &str = "\n\n[Note for the mod maker: the user runs Hearth Native, the Rust desktop app. It has no web page, so CSS and JavaScript do nothing there. A mod for it needs a `=== native ===` section of `key: value` lines (a mod file still needs the header). Keys: accent: #rrggbb; background: #rrggbb; text-scale: 0.8-1.4; animations: on|off; chat-width: 500-1600; chat-width-resizable: on (a drag handle on the chat column edge, remembered); chat-list-width: 240-520; chat-list-resizable: on (a draggable divider between the chat list and the chat); chat-list-groups: off; density: compact|cozy|comfortable; corners: sharp|normal|round; message-style: bubbles|flat; timestamps: off; dock-align: center|left|right; dock-status: off; home-hide: week,usage,numbers,fun,charts,heatmap,projects,models,tools,sessions; start-page: chats|home|history|settings. Use these keys whenever they fit what is asked (a resizable chat bar or list is possible with the resizable keys). Anything beyond these keys is done with a SCRIPT: a `=== script ===` section holding a Rhai program (Rust-like syntax: `let x = 1; if a { } else { }; for i in 0..5 { }; fn name(a, b) { return a + b; }`, maps `#{a: 1}`, arrays `[1, 2]`, strings with `${x}` inside backticks). A script can add panels, windows and whole pages, change any colour or setting, react to events, read the app's data and (when the user allows it) use the computer. A mod file may hold only a script. Nothing is impossible that these functions can express; combine them. Functions cannot see variables outside themselves: keep values with remember/recall. Avoid Rhai's reserved words as names (go, match, case, exit, sync, async, spawn, thread, goto, public, static, with, yield).
 LAYOUT: panel(id, mount, draw_fn_name) or panel(id, mount, draw_fn_name, #{title: \"T\", w: 300, h: 0, x: 40, y: 40, open: true}). mount is top, bottom, left, right (bars around the app), window (floating, draggable, closable), page (a full page: open it with page(id), leave with close_page()), home (a card on Home), chat (a card above the message box), settings (a card in Settings -> Mods). show(id, true/false) opens or closes a panel. The draw function takes no arguments and is called every frame, so keep it light; it draws by calling: label(t), label(t, size), label_c(t, \"#hex\"), muted(t), mono(t), heading(t), strong(t), sep(), space(px), progress(0..1), progress(f, text), image(path_or_url), image(src, height), link(text, url), icon(lucide_name), button(text) -> true on the frame after it was clicked, button_primary(text), icon_button(icon, text), chip(text), chip(text, on), toggle(text, key) -> bool, slider(text, key, min, max) -> number, edit(hint, key) -> text, area(hint, key) -> text (toggle, slider and edit keep their value in remember/recall under that key), and containers row(|| { .. }), col(|| { .. }), card(|| { .. }), wrap(|| { .. }), scroll(height, || { .. }).
 LOOK: set(key, value) sets any key listed above (accent, chat-width, density, ...). set_color(name, \"#rrggbb\") sets any theme colour: surface, lowest, low, container, high, highest, on_surface, on_variant, outline, outline_variant, primary, on_primary, primary_container, on_primary_container, secondary_container, on_secondary_container, error, ok. unset(key) takes a setting back.
@@ -505,6 +542,6 @@ MEMORY: remember(key, value), recall(key), recall(key, default), forget(key): ke
 EVENTS (define any of these functions): on_start(), on_tick() once a second, on_tab(name), on_chat_open(id, title), on_key(\"ctrl+j\") for ctrl/alt combinations and F-keys, on_send(text) which returns the text to send instead, or false to stop the message.
 DO: toast(t), notify(title, body), open_url(url), copy(t), tab(\"chats\"|\"home\"|\"history\"|\"settings\"), open_chat(id), new_chat(), new_chat(folder), set_composer(t), send(t), pin(id, on), set_setting(key, value), post(path, map), server_post(path, map).
 READ: sessions() (array of maps: id, title, cwd, mtime, busy, pinned, machine, tokens, cost, model), chat() (open chat id or \"\"), messages() (the open chat: role, text, name), composer(), current_tab(), dark(), busy(), setting(key), now() (ms), fmt_time(ms, \"%H:%M\"), json_parse(text), json_str(value), fetch(key, path) then data(key) (loads a path of this computer's relay in the background; data(key) is () until it arrives), server_fetch(key, path) for the linked server, app_data(\"stats\"|\"usage\"|\"week\"|\"projects\").
-COMPUTER (only works when the user switched on Settings -> Mods -> Let mod scripts use this computer; otherwise the user is asked): shell(key, command) then data(key) gives #{out, err, code}; http_get(key, url) then data(key) gives #{status, body, json}; read_file(path), write_file(path, text).
-Errors in a script are shown in Settings -> Mods and never crash the app; a script that runs longer than 40 ms per frame is cut off. Example: `panel(\"stats\", \"top\", \"bar\", #{h: 30}); fn bar() { row(|| { label(`${sessions().len()} chats`); if button(\"New\") { new_chat(); } }); }`. Say plainly that a script mod can do nearly everything, and ask the user to switch on computer access when a mod needs it.]";
+COMPUTER (only works when the user switched on Settings -> Mods -> Let mod scripts use this computer; otherwise the user is asked): shell(key, command) then data(key) gives #{out, err, code}; http_get(key, url) then data(key) gives #{status, body, json}; read_file(path), write_file(path, text), append_file(path, text), list_dir(path) (array of names, folders end with /).
+Errors in a script are shown in Settings -> Mods and never crash the app; a script that runs longer than 40 ms per frame is cut off. Example: `panel(\"stats\", \"top\", \"bar\", #{h: 30}); fn bar() { row(|| { label(`${sessions().len()} chats`); if button(\"New\") { new_chat(); } }); }`. Say plainly that a script mod can do nearly everything, and ask the user to switch on computer access when a mod needs it.]\n\nWHEN A SCRIPT IS NOT ENOUGH: scripts can draw, react, run commands, read and write files, use the internet and talk to the relay, so say yes to nearly everything. But some things need the app itself to be built again (a new kind of window or widget the drawing functions cannot make, a new engine feature, a new connection to a service, anything that must run inside the app before scripts start, or changes to the phone app or server code). Then do NOT fake it and do NOT write a mod that pretends. Answer plainly in the first line: `NEEDS APP BUILD:` followed by what is missing in one plain sentence, then offer the closest thing a mod can do today and say the user can ask for the change to be built into the app.";
 const PHONE_NOTE: &str = "\n\n[Note for the mod maker: this mod is for the Hearth PHONE app. The phone is changed only by a `=== phone ===` section of `key: value` lines (a mod file still needs the header; CSS and JavaScript do nothing on the phone). Keys: accent: #rrggbb (the accent colour); background: #rrggbb (the page); card: #rrggbb (the cards); text: #rrggbb (the text colour); text-scale: 0.8-1.4; theme: dark|light (whatever the phone says); corners: sharp|normal|round; animations: on|off. Use these whenever they fit what is asked; only say something cannot be done on the phone when no key fits. The phone picks the mod up the next time it is opened.]";
