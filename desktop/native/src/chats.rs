@@ -135,11 +135,12 @@ impl App {
         ui.allocate_ui_at_rect(ir, |ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui::icon_button(ui, &t, "panel_right", "Plan and details", if self.panel { Kind::Tonal } else { Kind::Text }, true).clicked() { self.panel = !self.panel; }
             let more = ui::icon_button(ui, &t, "more", "More", Kind::Text, true);
-            let mut it = vec![(if pinned { "pin_off|Unpin this chat".to_string() } else { "pin|Pin this chat".to_string() }, false), ("pencil|Rename…".to_string(), false), ("copy|Copy the conversation".to_string(), false)]; if busy { it.push(("stop|Stop Claude".to_string(), false)); }
+            let mut it = vec![(if pinned { "pin_off|Unpin this chat".to_string() } else { "pin|Pin this chat".to_string() }, false), ("pencil|Rename…".to_string(), false), ("copy|Copy the conversation".to_string(), false), ("file|Save as Markdown".to_string(), false)]; if busy { it.push(("stop|Stop Claude".to_string(), false)); }
             if let Some(i) = ui::popup_menu(ui, &t, Id::new("chatmenu"), &more, &it) { match i {
                 0 => self.api.pin(id.to_string(), !pinned),
                 1 => { self.rename_id = Some(id.to_string()); self.form.insert("rename".into(), title.clone()); }
                 2 => { let txt: String = self.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.get(id).map(|m| m.iter().filter(|x| x.role == "user" || x.role == "assistant").map(|x| format!("{}: {}", if x.role == "user" { "You" } else { "Claude" }, x.text)).collect::<Vec<_>>().join("\n\n")).unwrap_or_default(); ui.ctx().copy_text(txt); self.api.toast("Conversation copied."); }
+                3 => self.export_chat_md(id, ui.ctx()),
                 _ => self.api.stop(id.to_string()) } }
         }));
         ui.painter().line_segment([pos2(hr.left(), hr.bottom()), pos2(hr.right(), hr.bottom())], egui::Stroke::new(1.0, t.outline_variant));

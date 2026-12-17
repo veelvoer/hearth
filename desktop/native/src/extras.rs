@@ -14,7 +14,68 @@ impl App {
     pub fn shortcuts(&mut self, ctx: &egui::Context) {
         let (k, n1, n2, n3, n4) = ctx.input(|i| (i.modifiers.command && i.key_pressed(egui::Key::K), i.modifiers.command && i.key_pressed(egui::Key::Num1), i.modifiers.command && i.key_pressed(egui::Key::Num2), i.modifiers.command && i.key_pressed(egui::Key::Num3), i.modifiers.command && i.key_pressed(egui::Key::Num4)));
         if n1 { self.tab = Tab::Chats; } if n2 { self.tab = Tab::Home; } if n3 { self.tab = Tab::History; } if n4 { self.tab = Tab::Settings; }
-        if k { self.tab = Tab::Chats; ctx.memory_mut(|m| m.request_focus(Id::new("chatsearch"))); }
+        if k { let on = self.val("pal_open").is_empty(); if on { self.form.insert("pal_open".into(), "1".into()); self.form.remove("pal_q"); } else { self.form.remove("pal_open"); } }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) { self.tab = Tab::Chats; ctx.memory_mut(|m| m.request_focus(Id::new("chatsearch"))); }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::N)) { let c = self.new_cwd.clone(); self.fresh_chat(&c); }
+        self.palette(ctx);
+    }
+
+    /// The whole chat as Markdown, saved in Downloads.
+    pub fn export_chat_md(&self, id: &str, ctx: &egui::Context) {
+        let (st, title) = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); (st.msgs.get(id).cloned().unwrap_or_default(), st.sessions.iter().find(|s| s.id == id).map(|s| s.title.clone()).unwrap_or_default()) };
+        let mut out = format!("# {}\n\n", if title.is_empty() { "Chat" } else { &title });
+        for m in st.iter().filter(|x| x.role == "user" || x.role == "assistant") { out.push_str(&format!("**{}**\n\n{}\n\n---\n\n", if m.role == "user" { "You" } else { "Claude" }, m.text)); }
+        let slug: String = title.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect::<String>().split('-').filter(|x| !x.is_empty()).take(8).collect::<Vec<_>>().join("-");
+        let name = format!("{}.md", if slug.is_empty() { "chat".to_string() } else { slug });
+        let dir = hearth_relay::util::home().join("Downloads"); let _ = std::fs::create_dir_all(&dir);
+        let ok = std::fs::write(dir.join(&name), &out).is_ok(); ctx.copy_text(out);
+        self.api.toast(if ok { format!("{name} saved in Downloads, and its text copied.") } else { "Copied the chat as Markdown.".to_string() });
+    }
+
+    /// Ctrl+K: type to find an action or a chat, Enter does it, Esc closes.
+    fn palette(&mut self, ctx: &egui::Context) {
+        if self.val("pal_open").is_empty() { return; }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) { self.form.remove("pal_open"); return; }
+        let t = self.t; let mut q = self.val("pal_q"); let ql = q.to_lowercase();
+        let mut items: Vec<(String, String)> = vec![("act:new".into(), "New chat".into()), ("act:chats".into(), "Go to Chats".into()), ("act:home".into(), "Go to Home".into()), ("act:history".into(), "Go to History".into()), ("act:settings".into(), "Go to Settings".into()), ("act:search".into(), "Search inside all chats".into()), ("act:panel".into(), "Show or hide the plan and details".into())];
+        if let Some(id) = self.sel.clone() { items.push((format!("md:{id}"), "Save this chat as Markdown".into())); items.push((format!("copy:{id}"), "Copy this conversation".into())); }
+        items.push(("act:keys".into(), "Show keyboard shortcuts".into()));
+        { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); for s in st.sessions.iter().take(60) { items.push((format!("chat:{}", s.id), format!("Chat: {}", if s.title.is_empty() { "Untitled" } else { &s.title }))); } }
+        let hits: Vec<(String, String)> = items.into_iter().filter(|x| ql.split_whitespace().all(|w| x.1.to_lowercase().contains(w))).take(9).collect();
+        let sel = self.val("pal_i").parse::<usize>().unwrap_or(0).min(hits.len().saturating_sub(1));
+        let (down, up, enter) = ctx.input(|i| (i.key_pressed(egui::Key::ArrowDown), i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::Enter)));
+        let sel = if down { (sel + 1).min(hits.len().saturating_sub(1)) } else if up { sel.saturating_sub(1) } else { sel };
+        self.form.insert("pal_i".into(), sel.to_string());
+        let mut chosen: Option<String> = enter.then(|| hits.get(sel).map(|x| x.0.clone())).flatten();
+        let scr = ctx.screen_rect();
+        egui::Area::new(Id::new("palveil")).order(egui::Order::Foreground).fixed_pos(scr.min).show(ctx, |ui| { let (_, r) = ui.allocate_exact_size(scr.size(), Sense::click()); ui.painter().rect_filled(scr, Rounding::ZERO, Color32::from_black_alpha(90)); if r.clicked() { chosen = Some("close".into()); } });
+        egui::Area::new(Id::new("palette")).order(egui::Order::Tooltip).anchor(Align2::CENTER_TOP, vec2(0.0, 90.0)).show(ctx, |ui| {
+            egui::Frame::none().fill(t.container).rounding(Rounding::same(22.0)).inner_margin(Margin::same(12.0)).shadow(egui::epaint::Shadow { offset: vec2(0.0, 8.0), blur: 30.0, spread: 0.0, color: Color32::from_black_alpha(90) }).show(ui, |ui| {
+                ui.set_width(scr.width().min(560.0) - 24.0);
+                let te = ui.add(egui::TextEdit::singleline(&mut q).id(Id::new("palin")).hint_text("Type a command or a chat name").desired_width(f32::INFINITY).frame(false).font(egui::FontId::proportional(16.0)));
+                te.request_focus(); ui.add_space(6.0);
+                if hits.is_empty() { ui.label(ui::muted(&t, "Nothing matches.", 13.0)); }
+                for (i, (key, label)) in hits.iter().enumerate() {
+                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+                    ui.painter().rect_filled(r, Rounding::same(12.0), if i == sel { t.secondary_container } else if resp.hovered() { t.on_surface.gamma_multiply(0.08) } else { Color32::TRANSPARENT });
+                    ui::fit_text(ui.painter(), pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, label, ui::medium(13.5), t.on_surface, r.width() - 24.0);
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { chosen = Some(key.clone()); }
+                }
+            });
+        });
+        if q != self.val("pal_q") { self.form.insert("pal_q".into(), q); self.form.insert("pal_i".into(), "0".into()); }
+        let Some(c) = chosen else { return }; self.form.remove("pal_open");
+        match c.split_once(':') {
+            Some(("chat", id)) => { self.tab = Tab::Chats; self.open(id); }
+            Some(("md", id)) => self.export_chat_md(id, ctx),
+            Some(("copy", id)) => { let txt: String = self.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.get(id).map(|m| m.iter().filter(|x| x.role == "user" || x.role == "assistant").map(|x| format!("{}: {}", if x.role == "user" { "You" } else { "Claude" }, x.text)).collect::<Vec<_>>().join("\n\n")).unwrap_or_default(); ctx.copy_text(txt); self.api.toast("Conversation copied.".to_string()); }
+            Some(("act", "new")) => { let cw = self.new_cwd.clone(); self.fresh_chat(&cw); }
+            Some(("act", "chats")) => self.tab = Tab::Chats, Some(("act", "home")) => self.tab = Tab::Home, Some(("act", "history")) => self.tab = Tab::History, Some(("act", "settings")) => self.tab = Tab::Settings,
+            Some(("act", "search")) => { self.tab = Tab::Chats; ctx.memory_mut(|m| m.request_focus(Id::new("chatsearch"))); }
+            Some(("act", "panel")) => self.panel = !self.panel,
+            Some(("act", "keys")) => self.api.toast("Ctrl+K commands · Ctrl+F search chats · Ctrl+N new chat · Ctrl+1 to 4 switch tab · Enter send · Shift+Enter new line".to_string()),
+            _ => {}
+        }
     }
 
     // ───────── slash menu ─────────
