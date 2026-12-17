@@ -95,7 +95,8 @@ impl Relay {
                 let mut cur = tags.g(&id).clone(); if !cur.is_object() { cur = obj(); }
                 if b.get("pin").is_some() { if b.t("pin") { set(&mut cur, "pin", json!(true)); } else if let Some(m) = cur.as_object_mut() { m.remove("pin"); } }
                 if b.get("name").is_some() { let nm = clip(vstr(b.g("name")).trim(), 120); if !nm.is_empty() { set(&mut cur, "name", json!(nm)); } else if let Some(m) = cur.as_object_mut() { m.remove("name"); } }
-                if cur.t("pin") || !cur.s("name").is_empty() { set(&mut cur, "t", json!(now_i())); set(&mut tags, &id, cur); } else if let Some(m) = tags.as_object_mut() { m.remove(&id); }
+                if b.get("label").is_some() { let lb = clip(vstr(b.g("label")).trim(), 24); if !lb.is_empty() { set(&mut cur, "label", json!(lb)); } else if let Some(m) = cur.as_object_mut() { m.remove("label"); } }
+                if cur.t("pin") || !cur.s("name").is_empty() || !cur.s("label").is_empty() { set(&mut cur, "t", json!(now_i())); set(&mut tags, &id, cur); } else if let Some(m) = tags.as_object_mut() { m.remove(&id); }
                 if tags.as_object().map(|m| m.len()).unwrap_or(0) > 2000 { return j(400, json!({"error": "too many"})); }
                 self.write_cfg(json!({"chatTags": tags})); return j(200, json!({"tags": tags}));
             }

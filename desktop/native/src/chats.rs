@@ -63,15 +63,16 @@ impl App {
         let (filter, host, hide_talk) = (self.chat_filter.clone(), crate::settings::hostname(), self.flag("hideTalk", false));
         let sessions: Vec<Sess> = sessions.into_iter().filter(|x| (filter.is_empty() || (filter == host && (x.machine.is_empty() || x.machine.eq_ignore_ascii_case(&host))) || x.machine.eq_ignore_ascii_case(&filter)) && !(hide_talk && x.talk)).collect();
         let now = chrono::Utc::now().timestamp_millis() as f64; let day = 86_400_000.0;
-        let groups: [(&str, Box<dyn Fn(&Sess) -> bool>); 6] = [
-            ("Working now", Box::new(|s| s.busy)), ("Pinned", Box::new(|s| !s.busy && s.pinned)),
+        let need: std::collections::HashSet<String> = self.st.lock().unwrap_or_else(|e| e.into_inner()).asks.iter().map(|a| a.session.clone()).collect();
+        let groups: [(&str, Box<dyn Fn(&Sess) -> bool>); 7] = [
+            ("Needs you", Box::new(move |s| need.contains(&s.id))), ("Working now", Box::new(|s| s.busy)), ("Pinned", Box::new(|s| !s.busy && s.pinned)),
             ("Today", Box::new(move |s| !s.busy && !s.pinned && now - s.mtime < day)), ("Yesterday", Box::new(move |s| !s.busy && !s.pinned && now - s.mtime >= day && now - s.mtime < 2.0 * day)),
             ("This week", Box::new(move |s| !s.busy && !s.pinned && now - s.mtime >= 2.0 * day && now - s.mtime < 7.0 * day)), ("Older", Box::new(move |s| !s.busy && !s.pinned && now - s.mtime >= 7.0 * day))];
         ScrollArea::vertical().id_source("chatlist").auto_shrink([false, false]).show(ui, |ui| {
-            let mut any = false;
+            let mut any = false; let mut shown: std::collections::HashSet<String> = Default::default();
             for (name, f) in &groups {
-                let items: Vec<&Sess> = sessions.iter().filter(|s| f(s) && (q.is_empty() || s.title.to_lowercase().contains(&q))).collect();
-                if items.is_empty() { continue; } any = true;
+                let items: Vec<&Sess> = sessions.iter().filter(|s| !shown.contains(&s.id) && f(s) && (q.is_empty() || s.title.to_lowercase().contains(&q) || s.label.to_lowercase().contains(&q))).collect();
+                if items.is_empty() { continue; } any = true; for s in &items { shown.insert(s.id.clone()); }
                 if self.nm_b("chat-list-groups") != Some(false) { ui.add_space(8.0); ui.label(ui::label_m(&t, &name.to_uppercase(), 11.5).color(t.on_variant)); ui.add_space(2.0); }
                 for s in items { let k = { let c = ui.ctx().clone(); c.data_mut(|d| { let n = d.get_temp::<usize>(Id::new("row_i")).unwrap_or(0); d.insert_temp(Id::new("row_i"), n + 1); n }) }; let age = if t.motion { ui::page_age(ui.ctx()) } else { 9.0 }; ui::enter(ui, 0.05 + k.min(12) as f32 * 0.03, age, 22.0, |ui| self.chat_row(ui, s)); }
             }
@@ -101,14 +102,14 @@ impl App {
         if s.busy { ui.painter().circle_filled(pos2(x + 3.0, rr.top() + 17.0), 3.5, t.primary); x += 12.0; }
         let w = rr.right() - 12.0 - x;
         ui::fit_text(ui.painter(), pos2(x, rr.top() + 18.0), egui::Align2::LEFT_CENTER, &title, ui::medium(13.5), c, w);
-        let sub = format!("{}{}", ui::ago(s.mtime), if s.cwd.is_empty() { String::new() } else { format!(" · {}", s.cwd.rsplit('/').next().unwrap_or("")) });
+        let sub = format!("{}{}{}", if s.label.is_empty() { String::new() } else { format!("[{}] ", s.label) }, ui::ago(s.mtime), if s.cwd.is_empty() { String::new() } else { format!(" · {}", s.cwd.rsplit('/').next().unwrap_or("")) });
         ui::fit_text(ui.painter(), pos2(x, rr.top() + 36.0), egui::Align2::LEFT_CENTER, &sub, egui::FontId::proportional(11.5), ui::lerp(t.on_variant, t.on_secondary_container, a * 0.8), w);
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         if resp.clicked() { self.open(&s.id); }
         // right-click: pin, rename, copy
         let mut act: Option<usize> = None;
         resp.context_menu(|ui| {
-            let items = vec![(if s.pinned { "pin_off|Unpin this chat".to_string() } else { "pin|Pin this chat".to_string() }, false), ("pencil|Rename…".to_string(), false), ("copy|Copy the conversation".to_string(), false)];
+            let items = vec![(if s.pinned { "pin_off|Unpin this chat".to_string() } else { "pin|Pin this chat".to_string() }, false), ("pencil|Rename or label…".to_string(), false), ("copy|Copy the conversation".to_string(), false)];
             ui.set_max_width(230.0); act = ui::menu_rows(ui, &t, &items, 220.0); if act.is_some() { ui.close_menu(); }
         });
         match act { Some(0) => self.api.pin(s.id.clone(), !s.pinned), Some(1) => { self.rename_id = Some(s.id.clone()); self.form.insert("rename".into(), s.title.clone()); }
@@ -135,7 +136,7 @@ impl App {
         ui.allocate_ui_at_rect(ir, |ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui::icon_button(ui, &t, "panel_right", "Plan and details", if self.panel { Kind::Tonal } else { Kind::Text }, true).clicked() { self.panel = !self.panel; }
             let more = ui::icon_button(ui, &t, "more", "More", Kind::Text, true);
-            let mut it = vec![(if pinned { "pin_off|Unpin this chat".to_string() } else { "pin|Pin this chat".to_string() }, false), ("pencil|Rename…".to_string(), false), ("copy|Copy the conversation".to_string(), false), ("file|Save as Markdown".to_string(), false)]; if busy { it.push(("stop|Stop Claude".to_string(), false)); }
+            let mut it = vec![(if pinned { "pin_off|Unpin this chat".to_string() } else { "pin|Pin this chat".to_string() }, false), ("pencil|Rename or label…".to_string(), false), ("copy|Copy the conversation".to_string(), false), ("file|Save as Markdown".to_string(), false)]; if busy { it.push(("stop|Stop Claude".to_string(), false)); }
             if let Some(i) = ui::popup_menu(ui, &t, Id::new("chatmenu"), &more, &it) { match i {
                 0 => self.api.pin(id.to_string(), !pinned),
                 1 => { self.rename_id = Some(id.to_string()); self.form.insert("rename".into(), title.clone()); }
@@ -177,15 +178,20 @@ impl App {
                 if !ctx.memory(|m| m.has_focus(fid)) && age < 0.5 { resp.request_focus(); }
                 self.form.insert("rename".into(), v.clone());
                 let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if !self.form.contains_key("rename_label") { let cur = self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().find(|s| s.id == id).map(|s| s.label.clone()).unwrap_or_default(); self.form.insert("rename_label".into(), cur); }
+                ui.add_space(12.0); ui.label(ui::muted(&t, "Label (optional, shown on the chat and searchable)", 12.0)); ui.add_space(4.0);
+                let mut lb = self.val("rename_label");
+                egui::Frame::none().fill(t.high).rounding(Rounding::same(14.0)).inner_margin(Margin::symmetric(14.0, 10.0)).show(ui, |ui| ui.add(egui::TextEdit::singleline(&mut lb).id(Id::new("rename_lb")).frame(false).desired_width(f32::INFINITY).char_limit(24)));
+                self.form.insert("rename_label".into(), lb.clone());
                 ui.add_space(14.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui::button(ui, &t, "Save", Kind::Filled, !v.trim().is_empty()).clicked() || (enter && !v.trim().is_empty()) { let (a, idc, nm) = (self.api.clone(), id.clone(), v.trim().to_string()); std::thread::spawn(move || { let _ = a.call("POST", "/chat-tags", Some(json!({"id": idc, "name": nm}))); a.load_sessions(); }); close = true; }
+                    if ui::button(ui, &t, "Save", Kind::Filled, !v.trim().is_empty()).clicked() || (enter && !v.trim().is_empty()) { let (a, idc, nm, lbl) = (self.api.clone(), id.clone(), v.trim().to_string(), lb.trim().to_string()); std::thread::spawn(move || { let _ = a.call("POST", "/chat-tags", Some(json!({"id": idc, "name": nm, "label": lbl}))); a.load_sessions(); }); close = true; }
                     if ui::button(ui, &t, "Cancel", Kind::Text, true).clicked() { close = true; }
                 });
             });
         });
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) { close = true; }
-        if close { self.rename_id = None; self.form.remove("rename"); ctx.data_mut(|d| d.remove::<f64>(Id::new("rename_t0"))); }
+        if close { self.rename_id = None; self.form.remove("rename"); self.form.remove("rename_label"); ctx.data_mut(|d| d.remove::<f64>(Id::new("rename_t0"))); }
     }
 
     /// What Claude did, one plain sentence per step (hover a step for the command itself).

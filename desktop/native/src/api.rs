@@ -16,7 +16,7 @@ pub fn arr(v: &Value) -> Vec<Value> { v.as_array().cloned().unwrap_or_default() 
 static HUB_GATE: Mutex<Option<(String, Instant, String)>> = Mutex::new(None);
 
 #[derive(Clone, Default)]
-pub struct Sess { pub id: String, pub title: String, pub cwd: String, pub mtime: f64, pub busy: bool, pub talk: bool, pub live: bool, pub pinned: bool, pub model: String, pub tokens: f64, pub cost: f64, pub machine: String, pub hub: bool }
+pub struct Sess { pub id: String, pub title: String, pub cwd: String, pub mtime: f64, pub busy: bool, pub talk: bool, pub live: bool, pub pinned: bool, pub label: String, pub model: String, pub tokens: f64, pub cost: f64, pub machine: String, pub hub: bool }
 #[derive(Clone, Default)]
 pub struct Msg { pub role: String, pub text: String, pub name: String, pub detail: String, pub desc: String, pub result: String, pub error: bool, pub ts: f64 }
 #[derive(Clone, Default)]
@@ -139,7 +139,7 @@ impl Api {
                 { let ht = self.st.lock().unwrap_or_else(|e| e.into_inner()).hub_tags.clone(); if let (Some(o), Some(h)) = (tags.as_object_mut(), ht.as_object()) { for (k, v) in h { let e = o.entry(k.clone()).or_insert_with(|| json!({})); if let (Some(eo), Some(vo)) = (e.as_object_mut(), v.as_object()) { for (kk, vv) in vo { eo.entry(kk.clone()).or_insert_with(|| vv.clone()); } } } } }
                 let mut l: Vec<Sess> = arr(&v).iter().filter(|x| !s(x, "id").is_empty()).map(|x| {
                     let id = s(x, "id"); let t = tags.get(&id).cloned().unwrap_or(json!({}));
-                    Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: s(x, "machine"), hub: false, id }
+                    Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), label: s(&t, "label"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: s(x, "machine"), hub: false, id }
                 }).collect();
                 // chats that only exist on the linked server (run there, outside the projects folder, or on another computer) are listed too
                 if self.hub().0 != self.base { if let Some(hv) = self.hub_sessions() {
@@ -147,7 +147,7 @@ impl Api {
                     for x in &arr(&hv) { let id = s(x, "id"); if id.is_empty() || have.contains(&id) { continue; }
                         let mine = s(x, "elsewhere"); let own = !mine.is_empty() && mine == hearth_relay::util::hostname();   // this computer's own chats outside its folders: the files are here, so they are read and continued here
                         let t = tags.get(&id).cloned().unwrap_or(json!({}));
-                        l.push(Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: if own { String::new() } else if mine.is_empty() { "server".into() } else { mine }, hub: !own, id }); } } }
+                        l.push(Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), label: s(&t, "label"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: if own { String::new() } else if mine.is_empty() { "server".into() } else { mine }, hub: !own, id }); } } }
                 l.sort_by(|a, c| c.pinned.cmp(&a.pinned).then(c.busy.cmp(&a.busy)).then(c.mtime.partial_cmp(&a.mtime).unwrap_or(std::cmp::Ordering::Equal)));
                 self.set(|st| { st.sessions = l; st.loaded = true; st.online = true; st.fails = 0; st.err.clear(); });
             }
