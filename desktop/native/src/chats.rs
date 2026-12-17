@@ -85,7 +85,9 @@ impl App {
                     ui::fit_text(ui.painter(), pos2(r.left() + 14.0, r.top() + 17.0), egui::Align2::LEFT_CENTER, title, ui::medium(13.0), t.on_surface, r.width() - 28.0);
                     ui::fit_text(ui.painter(), pos2(r.left() + 14.0, r.top() + 36.0), egui::Align2::LEFT_CENTER, h["snippet"].as_str().unwrap_or(""), egui::FontId::proportional(11.5), t.on_variant, r.width() - 28.0);
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { if let Some(i) = h["id"].as_str() { self.open(i); } } } }
-            if !any { ui.add_space(24.0); ui.vertical_centered(|ui| ui.label(ui::muted(&t, "No chats yet. Start one with +.", 13.0))); }
+            if !any { ui.add_space(24.0); let linked = self.api.hub().0 != self.api.base;
+                ui.vertical_centered(|ui| { ui.label(ui::muted(&t, "No chats yet. Start one with +.", 13.0));
+                    if !linked && q.is_empty() { ui.add_space(10.0); ui.label(ui::muted(&t, "Chats stay on the computer they ran on. To see the chats of your other computers or your server here, connect this computer to your server.", 12.0)); ui.add_space(8.0); if ui::button(ui, &t, "Connect to a server", Kind::Tonal, true).clicked() { self.tab = crate::app::Tab::Settings; } } }); }
         });
     }
 
