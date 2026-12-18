@@ -199,6 +199,7 @@ pub fn tool_input(name: &str, arg: Option<&Value>) -> Value {
             o.insert("edits".into(), Value::Array(edits));
         }
         "Write" => { o.insert("file_path".into(), json!(or_empty(g("file_path")))); o.insert("content".into(), json!(clip(g("content"), 1500))); }
+        "ExitPlanMode" => { o.insert("plan".into(), json!(clip(g("plan"), 8000))); }   // the plan card shows the whole plan
         "Bash" => { o.insert("command".into(), json!(clip(g("command"), 1500))); o.insert("description".into(), json!(clip(g("description"), 200))); }
         "TodoWrite" => {   // the plan: every step and where it stands (the watch and the apps draw it as a checklist)
             let todos: Vec<Value> = g("todos").and_then(|t| t.as_array()).map(|a| a.iter().take(30).map(|t| json!({"content": clip(t.get("content"), 160), "status": or_empty(t.get("status")), "activeForm": clip(t.get("activeForm"), 160)})).collect()).unwrap_or_default();
@@ -839,5 +840,16 @@ mod cache_tests {
         let a = messages(&f, 10); let b = messages(&f, 10);
         assert_eq!(a, b); assert_eq!(a.as_array().map(|x| x.len()), Some(1));
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+    #[test]
+    fn plan_text_is_kept_whole() {
+        let plan = "1. Do a thing that takes a lot of words. ".repeat(30);
+        let v = tool_input("ExitPlanMode", Some(&json!({"plan": plan.clone()})));
+        assert_eq!(v["plan"].as_str().unwrap().len(), plan.len());
     }
 }

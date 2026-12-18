@@ -356,7 +356,9 @@ impl App {
             ui.set_width(ui.available_width());
             ui.label(ui::label_m(&t, if active { "PLAN READY FOR YOUR OK" } else { "PLAN" }, 11.5).color(t.primary));
             ui.add_space(6.0);
-            ScrollArea::vertical().id_source(format!("plan_{id}_{}", plan.len())).max_height(280.0).auto_shrink([false, true]).show(ui, |ui| { ui.add(egui::Label::new(RichText::new(plan).size(13.5).color(t.on_surface)).wrap()); });
+            // a short plan is shown whole; only a long one scrolls
+            if plan.len() < 1400 && plan.lines().count() <= 14 { ui.add(egui::Label::new(RichText::new(plan).size(13.5).color(t.on_surface)).wrap()); }
+            else { ScrollArea::vertical().id_source(format!("plan_{id}_{}", plan.len())).max_height(300.0).auto_shrink([false, false]).show(ui, |ui| { ui.add(egui::Label::new(RichText::new(plan).size(13.5).color(t.on_surface)).wrap()); }); }
             if active {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
