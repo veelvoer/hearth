@@ -21,10 +21,14 @@
 - 🔁 **Same chats, same files, everywhere.** Your laptop, your phone and your server always show the same chats and the same project folder.
 - 📥 **"A project was made while you were away."** If your laptop is off, Hearth asks next time: *Install* it here, or *Later*.
 - 🔔 **Get told when Claude is done or needs you.** A message, or even a phone call if you want one.
+- ✅ **A "Needs you" group and plan cards.** Chats waiting for your OK or an answer sit at the top of the list. When Claude has made a plan, the chat shows it as a card: **Approve and build**, or change the plan. Same on the phone and on the computer.
 - 💻 **Several computers, your choice.** Link a laptop and a desktop PC to your server and pick, per chat, which one works on it. You can also just ask Claude to do something on another PC.
 - 📈 **Usage and cost at a glance:** total tokens, estimated cost at API prices, per model and per project, streaks, cache savings. Like `/usage`, for all time.
 - 🧰 **Everything the terminal can do, without the terminal.** Slash commands, skills, plugins, connections, project notes, save & undo changes, model and effort pickers. (Talking by voice needs an optional voice engine, see `relay/install_voice.sh`.)
 - 🧭 **A setup that sets everything up with you, and a guided tour** that lights up each button and explains it.
+- 🧩 **Mods.** Change how Hearth looks or works with a small `.hearthmod` file, or tell the built-in AI what you want and it writes the mod for you. Share them, switch them on and off.
+- ⌚ **On your wrist.** A Wear OS app and a watch face with your 5-hour Claude usage; approve or deny from the watch.
+- ✨ **Improve my prompts** (optional): a button that rewrites your message with more structure before you send it. You can also run Claude on your own Anthropic API key instead of your Claude account.
 - 🎨 **Your colors, your icon.** Hearth follows your desktop's accent color (Windows, macOS, GNOME, KDE, Hyprland) or any color you pick, and the app icon changes with it.
 - 🔄 **Updates itself from GitHub.** Press *Check for updates*: the phone app, the desktop app and your server all update, no cable needed.
 - 📊 **See your Claude limit.** Usage on your desktop and as a phone widget.
@@ -90,7 +94,7 @@ Found a problem? See [SECURITY.md](SECURITY.md).
 
 **Do I need a server?** It is the easy way: it is always on, so your phone works when your laptop is closed. Hearth also works with only your computer: the desktop app can be the server. Your phone then connects while both are on the same Wi-Fi, or anywhere with the free app [Tailscale](https://tailscale.com) on both.
 **Does it cost money?** Hearth is free. You pay for your server (a few euros) and for your Claude plan.
-**Mac / iPhone?** Not yet. The desktop app is built with Electron, so a Mac build is possible; the phone app is Android only for now. Help is welcome!
+**Mac / iPhone?** Not yet. The desktop app is built for Windows and Linux, and the phone app is Android only for now. Help is welcome!
 **Is this an official Anthropic product?** No. Hearth is an independent project and is not made by or affiliated with Anthropic. "Claude" is a trademark of Anthropic.
 
 More answers in the [FAQ](docs/FAQ.md). Still stuck? Open **Settings → Support** in the app and write to us. We answer by email ([how the support desk works](docs/SUPPORT.md)).
