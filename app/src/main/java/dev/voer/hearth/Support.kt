@@ -188,6 +188,7 @@ private fun SupportHome(email: String, newRequest: () -> Unit, openTicket: (Stri
         Txt("Signed in as $email", T.small, muted = true)
         Button("New request", Modifier.fillMaxWidth(), newRequest)
         if (err.isNotBlank()) Txt(err, T.small, color = MaterialTheme.colorScheme.primary)
+        DeviceSyncCard()
         autoFix?.let { on ->
             Card { Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f).padding(end = 12.dp)) { Txt("Fix new reports automatically", T.body); Txt("Only you see this. A new report from somebody else goes to your list and Claude starts on it by itself. Fixed ones are mailed back.", T.small, muted = true) }
                 Switch(on, { v -> autoFix = v; scope.launch { runCatching { withContext(Dispatchers.IO) { SupportApi.call(c, "POST", "/settings", JSONObject().put("autoFix", v)) } }.onFailure { autoFix = !v; err = it.message ?: "" } } }) } }
@@ -381,4 +382,62 @@ private fun SupportActions(id: String, title: String, category: String, from: St
         TextAction("Fix with Claude") { act("claude", "Starting Claude") }
     }
     if (msg.isNotEmpty()) Txt(msg, T.small, muted = true)
+}
+
+/** Passphrase encryption for the device backup: the support server only ever holds the unreadable result. */
+private object VaultCrypto {
+    private const val ITER = 600_000
+    private fun key(pass: CharArray, salt: ByteArray): javax.crypto.spec.SecretKeySpec =
+        javax.crypto.spec.SecretKeySpec(javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(javax.crypto.spec.PBEKeySpec(pass, salt, ITER, 256)).encoded, "AES")
+    fun seal(plain: String, pass: String): String {
+        val r = java.security.SecureRandom(); val salt = ByteArray(16).also { r.nextBytes(it) }; val iv = ByteArray(12).also { r.nextBytes(it) }
+        val ci = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding"); ci.init(javax.crypto.Cipher.ENCRYPT_MODE, key(pass.toCharArray(), salt), javax.crypto.spec.GCMParameterSpec(128, iv))
+        return android.util.Base64.encodeToString(byteArrayOf(1) + salt + iv + ci.doFinal(plain.toByteArray()), android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP)
+    }
+    fun open(blob: String, pass: String): String? = runCatching {
+        val b = android.util.Base64.decode(blob, android.util.Base64.URL_SAFE); require(b[0].toInt() == 1)
+        val ci = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding"); ci.init(javax.crypto.Cipher.DECRYPT_MODE, key(pass.toCharArray(), b.copyOfRange(1, 17)), javax.crypto.spec.GCMParameterSpec(128, b.copyOfRange(17, 29)))
+        String(ci.doFinal(b.copyOfRange(29, b.size)))
+    }.getOrNull()
+}
+
+@Composable
+private fun DeviceSyncCard() {
+    val c = LocalContext.current; val scope = rememberCoroutineScope()
+    var pass by remember { mutableStateOf("") }; var msg by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }
+    Card {
+        Txt("Sync my devices", T.body)
+        Txt("Saves your list of computers under this account, locked with a passphrase that only you know. The server cannot read it, and if you forget the passphrase nobody can recover it. Use at least 10 characters.", T.small, muted = true)
+        Spacer(Modifier.height(6.dp))
+        Field(pass, { pass = it }, "Passphrase")
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button("Save", Modifier.weight(1f)) {
+                if (pass.length < 10) { msg = "Use at least 10 characters."; return@Button }
+                if (busy) return@Button; busy = true
+                scope.launch {
+                    runCatching { withContext(Dispatchers.IO) {
+                        val cur = JSONObject(SupportApi.call(c, "GET", "/vault")).optInt("rev")
+                        val a = JSONArray(); Store.machines(c).filter { !it.guest }.forEach { a.put(JSONObject().put("n", it.name).put("h", it.host).put("p", it.port).put("t", it.token).put("s", it.secure)) }
+                        SupportApi.call(c, "PUT", "/vault", JSONObject().put("blob", VaultCrypto.seal(a.toString(), pass)).put("rev", cur))
+                    } }.onSuccess { msg = "Saved. Your other phones can load it with the same passphrase." }.onFailure { msg = it.message ?: "Could not save." }
+                    busy = false
+                }
+            }
+            Button("Load", Modifier.weight(1f)) {
+                if (busy) return@Button; busy = true
+                scope.launch {
+                    runCatching { withContext(Dispatchers.IO) {
+                        val blob = JSONObject(SupportApi.call(c, "GET", "/vault")).optString("blob").takeIf { it.isNotBlank() && it != "null" } ?: throw ApiException(0, "Nothing saved under this account yet.")
+                        val plain = VaultCrypto.open(blob, pass) ?: throw ApiException(0, "Wrong passphrase, or the backup is damaged.")
+                        val a = JSONArray(plain); val have = Store.machines(c).toMutableList(); var added = 0
+                        for (i in 0 until a.length()) { val o = a.getJSONObject(i); if (have.none { it.host == o.getString("h") && it.port == o.getInt("p") }) { have.add(Machine(o.getString("n"), o.getString("h"), o.getInt("p"), o.getString("t"), o.optBoolean("s"))); added++ } }
+                        Store.saveMachines(c, have); added
+                    } }.onSuccess { msg = if (it == 0) "Already up to date." else "Added $it computer(s)." }.onFailure { msg = it.message ?: "Could not load." }
+                    busy = false
+                }
+            }
+        }
+        if (msg.isNotBlank()) Txt(msg, T.small, muted = true)
+    }
 }

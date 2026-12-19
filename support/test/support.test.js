@@ -58,6 +58,9 @@ srv.listen(0, '127.0.0.1', async () => {
   ok('25b only the owner can see/change the auto-fix toggle', (await call('POST', '/settings', tok, { autoFix: true })).code === 403 && (await call('GET', '/me', tok)).j.owner === undefined);
   ok('25c the owner can turn it on and sees it in /me', (await call('POST', '/settings', ot, { autoFix: true })).j.autoFix === true && (await call('GET', '/me', ot)).j.autoFix === true);
   await call('POST', '/settings', ot, { autoFix: false });
+  const blob = Buffer.from('x'.repeat(40)).toString('base64');
+  ok('25d vault: empty at first, can be saved, read back, and others never see it', (await call('GET', '/vault', tok)).j.blob === null && (await call('PUT', '/vault', tok, { blob, rev: 0 })).j.rev === 1 && (await call('GET', '/vault', tok)).j.blob === blob && (await call('GET', '/vault', ot)).j.blob === null);
+  ok('25e vault: stale revision refused, junk refused, no sign-in refused, delete works', (await call('PUT', '/vault', tok, { blob, rev: 0 })).code === 409 && (await call('PUT', '/vault', tok, { blob: '<script>', rev: 1 })).code === 400 && (await call('GET', '/vault', null)).code === 401 && (await call('DELETE', '/vault', tok)).code === 200 && (await call('GET', '/vault', tok)).j.blob === null);
   // the owner's Hearth server asks for a mail to the person
   const rel = createApp({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'hs4-')), transport, from: 'hearth.support1@gmail.com', owners: [], relayToken: 'secret-token-123', resolveMx: async () => true });
   const srv2 = http.createServer((q, r) => rel.handle(q, r)).listen(0, '127.0.0.1'); await new Promise((r) => srv2.once('listening', r));

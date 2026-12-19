@@ -21,7 +21,7 @@ function createApp({ dataDir, transport, from, owners = [], resolveMx = async (d
   }, now = () => Date.now(), onOwnerMail = async () => {}, relayToken = '' }) {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const file = path.join(dataDir, 'support.json');
-  let db = { sessions: {}, codes: {}, tickets: {}, outbox: [], settings: {} };
+  let db = { sessions: {}, codes: {}, tickets: {}, outbox: [], settings: {}, vaults: {} };
   try { db = { ...db, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch { /* first run */ }
   const save = () => { fs.writeFileSync(file + '.tmp', JSON.stringify(db), { mode: 0o600 }); fs.renameSync(file + '.tmp', file); };
   const ownerSet = new Set([from, ...owners].map((x) => String(x).toLowerCase()));
@@ -157,6 +157,18 @@ function createApp({ dataDir, transport, from, owners = [], resolveMx = async (d
       if (!email) return send(401, { error: 'Please sign in again.' });
       const isOwner = ownerSet.has(String(email).toLowerCase());
       if (req.method === 'GET' && parts[0] === 'me') return send(200, isOwner ? { email, owner: true, autoFix: !!(db.settings && db.settings.autoFix) } : { email });
+      if (parts[0] === 'vault') {   // the person's devices, encrypted on their phone with their own passphrase: we only keep unreadable bytes
+        db.vaults = db.vaults || {}; const key = String(email).toLowerCase();
+        if (limited('vault:' + key, 60, 3600e3)) return send(429, { error: 'Too many tries. Wait a while.' });
+        if (req.method === 'GET') { const v = db.vaults[key]; return send(200, v ? { blob: v.blob, rev: v.rev, at: v.at } : { blob: null, rev: 0 }); }
+        if (req.method === 'PUT') {
+          const b = await readJson(req, 70000), blob = typeof b.blob === 'string' ? b.blob : '', cur = (db.vaults[key] || {}).rev || 0;
+          if (!/^[A-Za-z0-9+/=_-]{16,60000}$/.test(blob)) return send(400, { error: 'That is not a valid backup.' });
+          if (Number(b.rev) !== cur) return send(409, { error: 'Another device saved first. Load it, then save again.', rev: cur });
+          db.vaults[key] = { blob, rev: cur + 1, at: now() }; save(); return send(200, { rev: cur + 1 });
+        }
+        if (req.method === 'DELETE') { delete db.vaults[key]; save(); return send(200, { ok: true }); }
+      }
       if (parts[0] === 'settings') {   // owner only: "fix new reports automatically"
         if (!isOwner) return send(403, { error: 'Only the owner can change this.' });
         db.settings = db.settings || {};
