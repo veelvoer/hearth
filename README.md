@@ -65,6 +65,10 @@ That's it. Start a chat anywhere and find it everywhere. [Step-by-step guide wit
 
 | | |
 |---|---|
+| ![Plan card](docs/screenshots/desktop-chat.png) | ![Command palette](docs/screenshots/desktop-palette.png) |
+| Claude shows its plan first. You approve it | Press Ctrl+K and jump to anything |
+| ![Usage](docs/screenshots/desktop-usage.png) | ![Colours](docs/screenshots/desktop-looks.png) |
+| Tokens, cost and cache savings | Pick a colour, the whole app follows |
 | ![Add-ons](docs/screenshots/desktop-addons.png) | ![Changes](docs/screenshots/desktop-changes.png) |
 | Find and add skills, plugins and connections | See what changed, save it, or undo it safely |
 | ![Setup](docs/screenshots/desktop-setup.png) | ![Sync](docs/screenshots/desktop-sync.png) |
