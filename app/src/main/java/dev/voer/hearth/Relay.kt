@@ -164,7 +164,7 @@ object Relay {
         return List(a.length()) {
             val o = a.getJSONObject(it)
             val inp = o.optJSONObject("input")
-            val detail = inp?.let { i -> listOf("command", "file_path", "pattern", "path", "url").firstNotNullOfOrNull { k -> i.optString(k).takeIf { v -> v.isNotBlank() } } }.orEmpty()
+            val detail = inp?.let { i -> listOf("plan", "command", "file_path", "pattern", "path", "url").firstNotNullOfOrNull { k -> i.optString(k).takeIf { v -> v.isNotBlank() } } }.orEmpty()
             Msg(o.getString("role"), o.getString("text"), o.optString("name"), detail, if (o.has("result")) o.optString("result") else null, o.optBoolean("error"), o.optBoolean("own"), o.optLong("ts"))
         }
     }
