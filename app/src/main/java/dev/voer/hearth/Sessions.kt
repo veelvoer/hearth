@@ -898,7 +898,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
                         if (msg.ts > 0) Txt(clock(msg.ts), T.small.copy(fontSize = 12.sp), muted = true, modifier = Modifier.padding(top = 2.dp, end = 4.dp))
                         }
                     }
-                    "tool" -> if (msg.name == "ExitPlanMode" && msg.detail.isNotBlank()) PlanCard(msg.detail, active = idx == msgs.lastIndex && !working && !guest) {
+                    "tool" -> if (msg.name == "ExitPlanMode" && msg.detail.isNotBlank()) PlanCard(msg.detail, active = msgs.drop(idx + 1).none { it.role == "user" || it.role == "assistant" } && !working && !guest) {
                         mode = "acceptEdits"; Store.setChatMode(appCtx, sess.id, "acceptEdits"); pushRun(); doSend("The plan is approved. Go ahead and build it.")
                     } else if (!Store.simpleView(c) && !planTool(msg.name, msg.detail + msg.text)) ToolCard(msg.name, msg.detail.ifEmpty { msg.text }, msg.result, msg.err, msg.ts)
                     "meta" -> if (!Regex("^[0-9.,]+k? output").containsMatchIn(msg.text)) Txt(msg.text, T.small, muted = true)   // token counts after each reply are for the computer view, not the phone

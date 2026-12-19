@@ -265,7 +265,7 @@ impl App {
                 // the simple view: the commands are not shown, but a sentence says what Claude did before it answered
                 if m.role == "tool" && m.name == "ExitPlanMode" && !m.detail.is_empty() {
                     if !group.is_empty() { self.activity(ui, pad, w, &group, &format!("{id}:g{i}")); group.clear(); }
-                    let active = i + 1 == msgs.len() && !self.is_busy(id);
+                    let active = msgs[i + 1..].iter().all(|x| x.role != "user" && x.role != "assistant") && !self.is_busy(id);   // the usage line after a turn does not count
                     ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.plan_approval(ui, id, &m.detail, active); }); });
                     ui.add_space(8.0); continue;
                 }
