@@ -85,13 +85,25 @@ object Relay {
     }
 
     /** Machines on the local network answering the relay's discovery ping (token left empty). */
-    fun discover(): List<Machine> {
+    /** The computers on this Wi-Fi. The question goes out through the Wi-Fi itself (not through a VPN such as Tailscale or mobile data, where a broadcast never reaches the computer) and to the network's own broadcast address as well. */
+    fun discover(c: android.content.Context? = null): List<Machine> {
         val found = LinkedHashMap<String, Machine>()
         runCatching {
+            val cm = c?.getSystemService(android.net.ConnectivityManager::class.java)
+            val wifi = runCatching { cm?.allNetworks?.firstOrNull { n -> cm.getNetworkCapabilities(n)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true } }.getOrNull()
+            val targets = linkedSetOf("255.255.255.255")
+            runCatching { wifi?.let { cm?.getLinkProperties(it)?.linkAddresses } }.getOrNull()?.forEach { la ->
+                val a = la.address
+                if (a is java.net.Inet4Address && la.prefixLength in 8..30) {
+                    val ip = a.address.fold(0) { acc, b -> (acc shl 8) or (b.toInt() and 255) }; val mask = (-1 shl (32 - la.prefixLength)); val bc = ip or mask.inv()
+                    targets += listOf(24, 16, 8, 0).joinToString(".") { ((bc ushr it) and 255).toString() }
+                }
+            }
             DatagramSocket().use { s ->
-                s.broadcast = true; s.soTimeout = 1200
+                runCatching { wifi?.bindSocket(s) }
+                s.broadcast = true; s.soTimeout = 1500
                 val ping = "CLAUDE_METER_DISCOVER".toByteArray()
-                s.send(DatagramPacket(ping, ping.size, InetAddress.getByName("255.255.255.255"), 47600))
+                for (t in targets) runCatching { s.send(DatagramPacket(ping, ping.size, InetAddress.getByName(t), 47600)) }
                 val buf = ByteArray(512)
                 while (true) {
                     val p = DatagramPacket(buf, buf.size)
@@ -148,6 +160,12 @@ object Relay {
         return (0 until a.length()).map { val o = a.getJSONObject(it); Triple(o.optString("id"), o.optString("name") + "|" + o.optString("about"), o.optString("needs")) }
     }
     fun mcpInstall(m: Machine, id: String, secret: String = ""): String = postJson(m, "/mcp/install", JSONObject().put("id", id).put("secret", secret)).optString("text", "Added.")
+    /** Your own MCP servers (kept on the server; the keys never come back to the app). */
+    fun mcpServers(m: Machine): List<JSONObject> { val a = JSONObject(getJson(m, "/mcp-servers")).optJSONArray("servers") ?: return emptyList(); return (0 until a.length()).map { a.getJSONObject(it) } }
+    fun mcpSave(m: Machine, name: String, url: String, key: String, default: Boolean): JSONObject = postJson(m, "/mcp-servers", JSONObject().put("add", JSONObject().put("name", name).put("url", url).put("token", key).put("default", default).put("allow", false)))
+    fun mcpTest(m: Machine, url: String, key: String): JSONObject = postJson(m, "/mcp-servers", JSONObject().put("test", JSONObject().put("url", url).put("token", key)))
+    fun mcpUpdate(m: Machine, id: String, default: Boolean): JSONObject = postJson(m, "/mcp-servers", JSONObject().put("update", JSONObject().put("id", id).put("default", default)))
+    fun mcpRemove(m: Machine, id: String): JSONObject = postJson(m, "/mcp-servers", JSONObject().put("remove", id))
     fun chatTags(m: Machine): JSONObject = JSONObject(getJson(m, "/chat-tags")).optJSONObject("tags") ?: JSONObject()
     fun setChatTag(m: Machine, id: String, pin: Boolean?, name: String?) { val b = JSONObject().put("id", id); if (pin != null) b.put("pin", pin); if (name != null) b.put("name", name); postJson(m, "/chat-tags", b) }
 

@@ -55,6 +55,9 @@ srv.listen(0, '127.0.0.1', async () => {
   ok('23 and opens one completely', od.code === 200 && od.j.messages.length >= 1 && od.j.theirs === true && od.j.email === 'kid@example.com');
   ok('24 but cannot write into it (answer by email)', (await call('POST', '/tickets/' + ol.j[0].id + '/messages', ot, { text: 'hello there' })).code === 403);
   ok('25 a normal user still sees only their own', (await call('GET', '/tickets', tok)).j.every((x) => !x.email));
+  ok('25b only the owner can see/change the auto-fix toggle', (await call('POST', '/settings', tok, { autoFix: true })).code === 403 && (await call('GET', '/me', tok)).j.owner === undefined);
+  ok('25c the owner can turn it on and sees it in /me', (await call('POST', '/settings', ot, { autoFix: true })).j.autoFix === true && (await call('GET', '/me', ot)).j.autoFix === true);
+  await call('POST', '/settings', ot, { autoFix: false });
   // the owner's Hearth server asks for a mail to the person
   const rel = createApp({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'hs4-')), transport, from: 'hearth.support1@gmail.com', owners: [], relayToken: 'secret-token-123', resolveMx: async () => true });
   const srv2 = http.createServer((q, r) => rel.handle(q, r)).listen(0, '127.0.0.1'); await new Promise((r) => srv2.once('listening', r));

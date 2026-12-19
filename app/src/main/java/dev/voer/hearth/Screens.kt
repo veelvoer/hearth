@@ -90,7 +90,8 @@ object Ui {
     private var running = false
     var history by mutableStateOf<List<Sample>>(emptyList())
     var rev by mutableIntStateOf(0)
-    var chatOpen by mutableStateOf(false)
+    var chatDepth by mutableIntStateOf(0)   // how many chat screens exist right now: a counter, so an old chat that is removed late can never switch the "a chat is open" flag off under a new one
+    val chatOpen: Boolean get() = chatDepth > 0
     var resumes by mutableIntStateOf(0)   // counts every return to the app: screens that were running in the background catch up
 
     var tab by mutableIntStateOf(0)
@@ -1148,6 +1149,7 @@ fun SettingsScreen() {
                 "tools" -> {
         SkillsCard()
         ToolCatalogCard()
+        McpServersCard()
         McpBuildCard()
         ApiKeysCard()
         PermissionsCard()

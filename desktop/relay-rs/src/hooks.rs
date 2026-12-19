@@ -170,7 +170,7 @@ impl Relay {
                     for e in rd.flatten() { let n = e.file_name().to_string_lossy().to_string(); let to = up.join(format!("{}-{}", now_i(), strip.replace(&n, ""))); if std::fs::copy(e.path(), &to).is_ok() { files.push(to.to_string_lossy().to_string()); } }
                 }
             }
-            let text = format!("A support report came in ({}). Look into it here in this project, fix it, and tell me what you changed. Do not email anyone.\n\n{}{}", clean.s("id"), Self::support_text(clean), if files.is_empty() { String::new() } else { format!("\n\nThe person sent these pictures/files:\n{}", files.iter().map(|f| format!("@{f}")).collect::<Vec<_>>().join("\n")) });
+            let text = format!("A support report came in ({}). Look into it here in this project, fix it, and tell me what you changed. Do not email anyone yourself: when it is really fixed, call mcp__meter__bug_fixed with {} and a short, honest note of what you changed (the person then gets a mail by itself). If you could not fix it, do not call it.\n\n{}{}", clean.s("id"), clean.s("id"), Self::support_text(clean), if files.is_empty() { String::new() } else { format!("\n\nThe person sent these pictures/files:\n{}", files.iter().map(|f| format!("@{f}")).collect::<Vec<_>>().join("\n")) });
             let mut body = json!({"text": text, "mode": "acceptEdits"}); if !cwd.is_empty() { set(&mut body, "cwd", json!(cwd)); }
             let tid = target.as_ref().map(|t| t.s("id")).unwrap_or_default();
             match self.start_job(&body, if tid.is_empty() { "new" } else { &tid }) {
@@ -214,9 +214,13 @@ impl Relay {
         let cat = match clean.s("category").as_str() { "bug" => "bug report", "question" => "question", "idea" => "idea", _ => "support mail" };
         let ev = json!({"kind": "support", "req": req, "session": "", "title": clean.s("title"), "cwd": "", "machine": self.name(), "ts": now_i(), "call": false, "ticket": clean.s("id"),
             "text": format!("{} {} from {}: {}", if clean.s("kind") == "follow-up" { "Follow-up on a" } else { "New" }, cat, clean.s("from"), clip(&clean.s("text").split_whitespace().collect::<Vec<_>>().join(" "), 160))});
-        let me = self.clone(); let mc = self.name();
+        let me = self.clone(); let mc = self.name(); let clean2 = clean.clone(); let is_new = clean.s("kind") == "new";
         self.add_pending(&req, ev.clone(), Box::new(move |b: Value| { let me2 = me.clone(); let b = vstr(&b); tokio::spawn(async move { me2.support_act(&clean, &b, &mc).await; }); }));
         self.publish(ev);
+        if m.get("autoFix") == Some(&Value::Bool(true)) && is_new && self.read_cfg().get("autoFix") != Some(&Value::Bool(false)) {   // the owner turned on "fix automatically" in the support page: list it (so a fix can be mailed back) and hand it to Claude
+            let me = self.clone(); let mc = self.name(); let cl = clean2;
+            tokio::spawn(async move { me.support_act(&cl, "list", &mc).await; me.support_act(&cl, "claude", &mc).await; });
+        }
         (200, json!({"ok": true}))
     }
 

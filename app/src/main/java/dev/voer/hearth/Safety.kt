@@ -235,6 +235,63 @@ fun ToolCatalogCard() {
         confirmButton = { TextAction("Add") { val s = secret; asking = null; add(t.first, s) } }, dismissButton = { TextAction("Cancel") { asking = null } }) }
 }
 
+/** Your own MCP servers (an address and, if it needs one, a key): add, test, switch "use in every chat", remove. The same list as in the desktop app. */
+@Composable
+fun McpServersCard() {
+    val c = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val hub = remember { hubOf(c) }
+    var list by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var err by remember { mutableStateOf("") }
+    var adding by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }; var url by remember { mutableStateOf("") }; var key by remember { mutableStateOf("") }
+    var every by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }
+    fun load() { if (hub == null) return; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.mcpServers(hub) } }.onSuccess { list = it; err = "" }.onFailure { err = if ((it.message ?: "").contains("404")) "This server is too old for this. Update it first." else "Could not read your servers." } } }
+    LaunchedEffect(Unit) { load() }
+    val cs = MaterialTheme.colorScheme
+    Fold("plug", "Your own MCP servers", "Connect a server of your own by its address (https://…). It stays on your server; the key never comes back to the phone.") {
+        Spacer(Modifier.height(8.dp))
+        if (hub == null) Txt("Connect a server first.", T.small, muted = true)
+        if (err.isNotBlank()) Txt(err, T.small, color = cs.primary)
+        if (list == null && err.isBlank() && hub != null) Skeleton(48.dp, radius = 14.dp)
+        list?.forEach { s ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                    Txt(s.optString("name"), T.body.copy(fontWeight = FontWeight.SemiBold)); Txt(s.optString("url") + if (s.optBoolean("hasKey")) " · has a key" else "", T.small, muted = true, maxLines = 1)
+                    Txt(if (s.optBoolean("default")) "Used in every chat" else "Pick it per chat", T.small, muted = true)
+                }
+                TextAction(if (s.optBoolean("default")) "Not in every chat" else "Use in every chat") { if (hub != null) scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.mcpUpdate(hub, s.optString("id"), !s.optBoolean("default")) } }; load() } }
+                TextAction("Remove") { if (hub != null) scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.mcpRemove(hub, s.optString("id")) } }; load() } }
+            }
+        }
+        if (list?.isEmpty() == true) Txt("No servers of your own yet.", T.small, muted = true)
+        if (hub != null) TextAction("Add a server") { adding = true; name = ""; url = ""; key = ""; every = false; note = "" }
+    }
+    if (adding && hub != null) androidx.compose.material3.AlertDialog(onDismissRequest = { if (!busy) adding = false }, containerColor = cs.surfaceVariant,
+        title = { Txt("Add an MCP server", T.h2) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Field(name, { name = it }, "Name, e.g. second-brain")
+            Field(url, { url = it; note = "" }, "Address, https://…")
+            Field(key, { key = it; note = "" }, "Key (leave empty if it needs none)")
+            Row(verticalAlignment = Alignment.CenterVertically) { androidx.compose.material3.Switch(every, { every = it }); Spacer(Modifier.width(10.dp)); Txt("Use in every chat", T.small) }
+            if (note.isNotBlank()) Txt(note, T.small, color = if (note.startsWith("Works")) cs.primary else cs.error)
+        } },
+        confirmButton = { TextAction(if (busy) "Checking…" else "Add") {
+            if (!busy) { busy = true; scope.launch {
+                val t = runCatching { withContext(Dispatchers.IO) { Relay.mcpTest(hub, url.trim(), key.trim()) } }
+                val o = t.getOrNull()
+                if (o == null) note = "Could not ask your server. Is it online?"
+                else if (!o.optBoolean("ok")) note = o.optString("error", "That did not work.")   // the real reason: no key, wrong address, not an MCP address
+                else {
+                    val r = runCatching { withContext(Dispatchers.IO) { Relay.mcpSave(hub, name.trim(), url.trim(), key.trim(), every) } }
+                    if (r.isSuccess) { adding = false; load(); android.widget.Toast.makeText(c, "Added. It offers ${o.optJSONArray("tools")?.length() ?: 0} tools.", android.widget.Toast.LENGTH_LONG).show() }
+                    else note = r.exceptionOrNull()?.message?.take(160) ?: "Could not save it."
+                }
+                busy = false } } } },
+        dismissButton = { TextAction("Cancel") { if (!busy) adding = false } })
+}
+
 /** What is different in the project right now (git): the files, and the lines that changed. */
 @Composable
 fun ChangesDialog(m: Machine, sid: String, onUndo: () -> Unit, onClose: () -> Unit) {

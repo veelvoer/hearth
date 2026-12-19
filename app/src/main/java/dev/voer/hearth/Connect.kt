@@ -17,11 +17,12 @@ import org.json.JSONObject
 @Composable
 fun FindComputers(flat: Boolean = false, onConnected: (List<Machine>) -> Unit) {
     val scope = rememberCoroutineScope()
+    val appC = androidx.compose.ui.platform.LocalContext.current
     var found by remember { mutableStateOf<List<Machine>?>(null) }
     var scanning by remember { mutableStateOf(false) }
     var waiting by remember { mutableStateOf<Machine?>(null) }
     var msg by remember { mutableStateOf("") }
-    fun scan() { scope.launch { scanning = true; msg = ""; found = withContext(Dispatchers.IO) { Relay.discover() }; scanning = false } }
+    fun scan() { scope.launch { scanning = true; msg = ""; found = withContext(Dispatchers.IO) { Relay.discover(appC) }; scanning = false } }
     LaunchedEffect(Unit) { scan() }
     fun ask(m: Machine) {
         scope.launch {

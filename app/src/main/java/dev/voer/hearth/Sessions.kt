@@ -196,7 +196,7 @@ fun SessionsScreen() {
     val po = Ui.pendingOpen
     LaunchedEffect(po) {
         if (po != null) {
-            (Store.machines(c) + Shares.guests(c)).firstOrNull { it.host == po.host }?.let { Ui.chatOpen = true; view = View.Chat(it, Sess(po.session, po.title, po.cwd, 0, true), po.voice) }   // chatOpen now: the dock is gone before the chat is drawn
+            (Store.machines(c) + Shares.guests(c)).firstOrNull { it.host == po.host }?.let { view = View.Chat(it, Sess(po.session, po.title, po.cwd, 0, true), po.voice) }   // chatOpen now: the dock is gone before the chat is drawn
             Ui.pendingOpen = null
         }
     }
@@ -231,7 +231,7 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
     val current by rememberUpdatedState(machines)
     LaunchedEffect(Unit) {
         while (true) {  // a computer whose IP address changed is found again by name
-            val f = withContext(Dispatchers.IO) { Relay.discover() }
+            val f = withContext(Dispatchers.IO) { Relay.discover(c) }
             val moved = current.map { mm -> if (mm.secure) mm else f.firstOrNull { it.name == mm.name && it.host != mm.host }?.let { mm.copy(host = it.host, port = it.port) } ?: mm }
             if (moved != current) save(moved)
             pollDelay(30_000)
@@ -702,7 +702,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
     var voice by remember { mutableStateOf(startVoice || (CallSession.active && CallSession.sessId == s0.id)) }
     val list = rememberLazyListState()
     val cs = MaterialTheme.colorScheme
-    DisposableEffect(Unit) { Ui.chatOpen = true; onDispose { Ui.chatOpen = false } }
+    DisposableEffect(Unit) { Ui.chatDepth++; onDispose { Ui.chatDepth = (Ui.chatDepth - 1).coerceAtLeast(0) } }
     if (shareOpen) ShareDialog(m, sess.id, sess.title) { shareOpen = false; isShared = true }
     if (optionsOpen) UsageDialog(gInfo, guest, shareKey, choice, onChanged = { choiceRev++ }) { optionsOpen = false }
     BackHandler { back() }
@@ -977,6 +977,16 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
             if (uploading) Txt("Uploading…", T.small, muted = true, modifier = Modifier.padding(vertical = 8.dp))
         }
         if (sess.id.isNotEmpty() && !guest) PlanDock(m, sess.id, working)
+        // a chat left alone for a while loses its cache on Claude's side: the next message reads the whole conversation again, which can use a big piece of the session at once
+        run {
+            var gone by remember(sess.id) { mutableStateOf(false) }
+            val idle = sess.mtime > 0 && System.currentTimeMillis() - sess.mtime > 3_600_000L
+            androidx.compose.animation.AnimatedVisibility(!gone && !working && idle && !guest && msgs.size >= 12 && input.isEmpty()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerHigh).clickable(onClickLabel = "Hide") { gone = true }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Txt("This chat has been quiet for a while. Claude has to read the whole conversation again, so the first message can use a big part of your session. A short chat or a new one is cheaper.", T.small, muted = true, modifier = Modifier.weight(1f))
+                }
+            }
+        }
         val perm = asks.firstOrNull { it.kind == "permission" }
         val reqAsk = asks.firstOrNull { it.kind == "request" && it.forMember.isEmpty() }
         val incoming = if (guest) gInfo?.incoming?.firstOrNull { it.status == "pending" && it.id !in handledInc } else null
@@ -1036,7 +1046,7 @@ private fun PlanDock(m: Machine, id: String, working: Boolean) {
         }
     }
     val cs = MaterialTheme.colorScheme
-    androidx.compose.animation.AnimatedVisibility(items.isNotEmpty(), enter = androidx.compose.animation.expandVertically(Spr.move()) + androidx.compose.animation.fadeIn(Spr.fade()),
+    androidx.compose.animation.AnimatedVisibility(items.isNotEmpty() && working, enter = androidx.compose.animation.expandVertically(Spr.move()) + androidx.compose.animation.fadeIn(Spr.fade()),   // only while Claude is working: after the run, a step that was left as "in progress" must not keep spinning
         exit = androidx.compose.animation.shrinkVertically(Spr.move()) + androidx.compose.animation.fadeOut(Spr.fade())) {
         val done = items.count { it.second == "completed" }; val all = done == items.size
         val isOpen = open ?: !all

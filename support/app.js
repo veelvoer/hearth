@@ -21,7 +21,7 @@ function createApp({ dataDir, transport, from, owners = [], resolveMx = async (d
   }, now = () => Date.now(), onOwnerMail = async () => {}, relayToken = '' }) {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const file = path.join(dataDir, 'support.json');
-  let db = { sessions: {}, codes: {}, tickets: {}, outbox: [] };
+  let db = { sessions: {}, codes: {}, tickets: {}, outbox: [], settings: {} };
   try { db = { ...db, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch { /* first run */ }
   const save = () => { fs.writeFileSync(file + '.tmp', JSON.stringify(db), { mode: 0o600 }); fs.renameSync(file + '.tmp', file); };
   const ownerSet = new Set([from, ...owners].map((x) => String(x).toLowerCase()));
@@ -97,7 +97,7 @@ function createApp({ dataDir, transport, from, owners = [], resolveMx = async (d
     const t = { id, email, category, title, status: 'open', createdAt: now(), updatedAt: now(), meta: { app: String(m.app || '').slice(0, 30), version: String(m.version || '').slice(0, 20), platform: String(m.platform || '').slice(0, 80) }, messages: [{ from: 'user', text, at: now(), ...(files.length ? { files } : {}) }] };
     db.tickets[id] = t; save();
     const sent = await Promise.all([send(mail.confirmation(t, plus(id)), email), send(mail.notifyOwner(t, plus(id)), ownerTo, mailFiles(files))]);
-    Promise.resolve(onOwnerMail({ kind: 'new', id, title, category, from: email, text, files: fileData(files) })).catch(() => {});   // tells the owner's Hearth, which asks what to do with it
+    Promise.resolve(onOwnerMail({ kind: 'new', id, title, category, from: email, text, files: fileData(files), autoFix: !!(db.settings && db.settings.autoFix) && !ownerSet.has(String(email).toLowerCase()) })).catch(() => {});   // tells the owner's Hearth, which asks what to do with it
     return { code: 200, body: { id, mailed: sent.every(Boolean) } };
   }
   async function addUserMessage(t, text, files = []) {
@@ -155,7 +155,14 @@ function createApp({ dataDir, transport, from, owners = [], resolveMx = async (d
       }
       const token = String(req.headers.authorization || '').replace(/^Bearer /, ''), email = who(token);
       if (!email) return send(401, { error: 'Please sign in again.' });
-      if (req.method === 'GET' && parts[0] === 'me') return send(200, { email });
+      const isOwner = ownerSet.has(String(email).toLowerCase());
+      if (req.method === 'GET' && parts[0] === 'me') return send(200, isOwner ? { email, owner: true, autoFix: !!(db.settings && db.settings.autoFix) } : { email });
+      if (parts[0] === 'settings') {   // owner only: "fix new reports automatically"
+        if (!isOwner) return send(403, { error: 'Only the owner can change this.' });
+        db.settings = db.settings || {};
+        if (req.method === 'POST') { const b = await readJson(req); if (typeof b.autoFix === 'boolean') { db.settings.autoFix = b.autoFix; save(); } }
+        return send(200, { autoFix: !!db.settings.autoFix });
+      }
       if (req.method === 'POST' && parts[0] === 'auth' && parts[1] === 'logout') { delete db.sessions[sha(token)]; save(); return send(200, { ok: true }); }
       if (parts[0] === 'tickets') {
         const owner = ownerSet.has(String(email).toLowerCase());   // signed in as an owner: every request of everybody, read only (answers go by email)

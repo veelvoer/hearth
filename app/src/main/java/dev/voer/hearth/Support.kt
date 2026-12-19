@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -169,6 +170,8 @@ private fun SupportHome(email: String, newRequest: () -> Unit, openTicket: (Stri
     val scope = rememberCoroutineScope()
     val hub = remember { Store.machines(c).let { l -> l.firstOrNull { it.secure } ?: l.firstOrNull() } }
     fun checklist(body: JSONObject) { if (hub != null) scope.launch { runCatching { withContext(Dispatchers.IO) { Shares.postJson(hub, "/inbox/checklist", body) } }.onSuccess { items = parseItems(it); checkErr = "" }.onFailure { checkErr = if ((it.message ?: "").let { m -> m.contains("unknown", true) || m.contains("404") || m.contains("not found", true) }) "Your server does not know the checklist yet. Update it in Settings, Updates, and this fills in by itself." else (it.message ?: "The checklist could not be loaded.") } } }
+    var autoFix by remember { mutableStateOf<Boolean?>(null) }   // null = not the owner
+    LaunchedEffect(Unit) { runCatching { withContext(Dispatchers.IO) { JSONObject(SupportApi.call(c, "GET", "/me")) } }.onSuccess { if (it.optBoolean("owner")) autoFix = it.optBoolean("autoFix") } }
     LaunchedEffect(tickets) {   // looks at every report: the open ones are listed, the ones that are fixed are ticked, and the list is kept in step as long as this screen is open
         val t = tickets ?: return@LaunchedEffect
         if (hub != null && t.any { it.theirs }) checklist(JSONObject().put("sync", JSONArray().also { a -> t.filter { it.theirs }.forEach { x -> a.put(JSONObject().put("id", x.id).put("title", x.title).put("email", x.email).put("last", x.last).put("text", x.thread.ifEmpty { x.last }).put("updatedAt", x.updatedAt).put("from", x.from).put("fixed", statusOf(x.status, x.from, x.last) == "fixed")) } }))
@@ -185,6 +188,10 @@ private fun SupportHome(email: String, newRequest: () -> Unit, openTicket: (Stri
         Txt("Signed in as $email", T.small, muted = true)
         Button("New request", Modifier.fillMaxWidth(), newRequest)
         if (err.isNotBlank()) Txt(err, T.small, color = MaterialTheme.colorScheme.primary)
+        autoFix?.let { on ->
+            Card { Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f).padding(end = 12.dp)) { Txt("Fix new reports automatically", T.body); Txt("Only you see this. A new report from somebody else goes to your list and Claude starts on it by itself. Fixed ones are mailed back.", T.small, muted = true) }
+                Switch(on, { v -> autoFix = v; scope.launch { runCatching { withContext(Dispatchers.IO) { SupportApi.call(c, "POST", "/settings", JSONObject().put("autoFix", v)) } }.onFailure { autoFix = !v; err = it.message ?: "" } } }) } }
+        }
         when {
             tickets == null && err.isBlank() -> Txt("Loading…", T.small, muted = true)
             tickets.isNullOrEmpty() -> Card { Txt("No requests yet", T.h2); Spacer(Modifier.height(4.dp)); Txt("Press “New request” and tell us what is going on. We answer by email, and you can read the answer here too.", T.small, muted = true) }
