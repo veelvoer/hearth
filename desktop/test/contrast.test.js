@@ -9,6 +9,8 @@ const light = vars(css.slice(css.indexOf(':root {'), css.indexOf('}', css.indexO
 for (const [name, P] of [['desktop light', light], ['desktop dark', dark]]) {
   ok(`${name}: text on background`, cr(P.ink, P.bg), 4.5); ok(`${name}: muted text on background`, cr(P.muted, P.bg), 4.5); ok(`${name}: muted text on card`, cr(P.muted, P.card), 4.5);
   ok(`${name}: accent text on background`, cr(P.clay, P.bg), 4.5); ok(`${name}: text on accent buttons`, cr(P.onclay, P.clay), 4.5); ok(`${name}: border of inputs and chips on card`, cr(P['line-ctl'], P.card), 3);
+  for (const k of ['ok', 'err']) { ok(`${name}: ${k} text on background`, cr(P[k], P.bg), 4.5); ok(`${name}: ${k} text on card`, cr(P[k], P.card), 4.5); }
+  ok(`${name}: code text on code background`, cr('#F1EEE6', P['code-bg']), 4.5);
 }
 const kt = fs.readFileSync(path.join(__dirname, '..', '..', 'app', 'src', 'main', 'java', 'dev', 'voer', 'hearth', 'Theme.kt'), 'utf8');
 const hex = (s) => '#' + s.toUpperCase().slice(-6);

@@ -411,7 +411,7 @@ function drawPane() {
 async function showChanges(s) {
   let r; try { r = await cm.relay(s.mid, 'GET', '/sessions/' + s.id + '/changes'); } catch (e) { toast(tooOld(e) ? 'This server is too old for this. Update it first.' : clean(e)); return; }
   const close = () => over.remove();
-  const line = (l) => h('div', { style: 'white-space:pre;color:' + (/^\+(?!\+\+)/.test(l) ? '#4CAF7D' : /^-(?!--)/.test(l) ? 'var(--clay)' : /^@@/.test(l) ? 'var(--muted)' : 'inherit') }, l);
+  const line = (l) => h('div', { style: 'white-space:pre;color:' + (/^\+(?!\+\+)/.test(l) ? 'var(--ok)' : /^-(?!--)/.test(l) ? 'var(--clay)' : /^@@/.test(l) ? 'var(--muted)' : 'inherit') }, l);
   const over = h('div', { class: 'overlay', onclick: (e) => { if (e.target === over) close(); } },
     h('div', { class: 'card', role: 'dialog', 'aria-label': 'What changed', style: 'width:min(760px,94vw);max-height:84vh;display:flex;flex-direction:column;gap:10px' },
       h('h3', { style: 'margin:0' }, 'What changed'),

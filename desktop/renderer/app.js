@@ -441,7 +441,7 @@ function routinesCard() {
       h('div', { class: 'row wrap' }, ...ROUTINES_READY.map(([n, g, s]) => chip('+ ' + n, false, () => load({ add: { name: n, goal: g, schedule: s, mode: 'plan' } }))), chip('My own…', false, custom)),
       t.length ? h('div', { class: 'small muted', style: 'margin-top:6px;text-transform:uppercase;letter-spacing:.06em' }, 'What it did') : null,
       ...t.map((x) => h('button', { class: 'spitem', style: 'text-align:left', onclick: () => { if (x.session) { setTab('sessions'); openSession({ id: x.session, title: x.name, cwd: '', mid: m.id, mtime: Date.now(), live: false }); } } },
-        h('div', { class: 'row' }, h('i', { class: 'pdot', style: 'background:' + (x.status === 'done' ? '#4CAF7D' : x.status === 'failed' ? 'var(--clay)' : 'var(--muted)') }), h('b', { class: 'grow ellip', style: 'margin-left:8px' }, x.name), h('span', { class: 'small muted' }, new Date(x.at).toLocaleString())),
+        h('div', { class: 'row' }, h('i', { class: 'pdot', style: 'background:' + (x.status === 'done' ? 'var(--ok)' : x.status === 'failed' ? 'var(--clay)' : 'var(--muted)') }), h('b', { class: 'grow ellip', style: 'margin-left:8px' }, x.name), h('span', { class: 'small muted' }, new Date(x.at).toLocaleString())),
         h('div', { class: 'small muted' }, x.status === 'running' ? 'Working on it…' : (String(x.summary || '').replace(/\*\*|`/g, '').replace(/(^|\s)- /g, '$1· ').trim() || (x.status === 'failed' ? 'It did not finish.' : 'Done.'))))));
   };
   load(); const iv = setInterval(() => { if (body.isConnected) load(); else if (iv && body.dataset.seen) clearInterval(iv); else body.dataset.seen = '1'; }, 15000);   // stops by itself once the card is gone
@@ -507,7 +507,7 @@ function rulesCard() {
     fill(body, ...(o.denyRules || []).map((r) => h('div', { class: 'row' }, h('span', { class: 'mono grow' }, r.label), h('button', { class: 'ghost sm', 'aria-label': 'Remove ' + r.label, onclick: () => load({ removeDeny: r.id }) }, 'Remove'))),
       h('div', { class: 'row' }, input, h('button', { class: 'ghost sm', onclick: add }, 'Add')),
       lg.length ? h('div', { class: 'small muted', style: 'margin-top:6px;text-transform:uppercase;letter-spacing:.06em' }, 'Lately') : null,
-      ...lg.map((x) => h('div', { class: 'row', style: 'align-items:flex-start;gap:8px' }, h('i', { class: 'pdot', style: 'margin-top:7px;background:' + (/^denied/.test(x.result) ? 'var(--clay)' : /^allowed/.test(x.result) ? '#4CAF7D' : 'var(--muted)') }), h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 'mono ellip small' }, x.text), h('div', { class: 'small muted' }, x.result)))));
+      ...lg.map((x) => h('div', { class: 'row', style: 'align-items:flex-start;gap:8px' }, h('i', { class: 'pdot', style: 'margin-top:7px;background:' + (/^denied/.test(x.result) ? 'var(--clay)' : /^allowed/.test(x.result) ? 'var(--ok)' : 'var(--muted)') }), h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 'mono ellip small' }, x.text), h('div', { class: 'small muted' }, x.result)))));
   };
   load();
   return h('div', { class: 'card stack' }, ch('lock', 'Never allow', 'Claude asks before it runs a command. A word you add here is refused at once, without asking: for example "rm -rf" or "sudo". Below you see what was allowed and refused lately.'), body);
@@ -821,7 +821,7 @@ function permsCard() {
       body.append(sw('Allow chats with root rights', 'A chat can run as root through sudo, and Claude is told it is root. Friends’ prompts in a shared chat never run as root.', !!o.root, () => save({ root: !o.root })));
       if (o.root) {
         const rr = o.rootReady || {};
-        const status = h('div', { class: rr.ok ? 'small' : 'warnnote' }, rr.ok ? h('span', {}, h('b', { style: 'color:#4CAF7D' }, '● Ready. '), rr.how || '') : h('span', {}, h('b', {}, 'Not possible yet: '), rr.why || 'sudo is not available.'));
+        const status = h('div', { class: rr.ok ? 'small' : 'warnnote' }, rr.ok ? h('span', {}, h('b', { style: 'color:var(--ok)' }, '● Ready. '), rr.how || '') : h('span', {}, h('b', {}, 'Not possible yet: '), rr.why || 'sudo is not available.'));
         const test = h('button', { class: 'ghost sm', onclick: async (e) => { e.target.disabled = true; e.target.textContent = 'Checking…'; try { o = { ...o, ...(await cm.relay(m.id, 'POST', '/admin/options', { recheck: true })) }; } catch (er) { toast(clean(er)); } draw(); } }, 'Check again');
         body.append(status, h('div', { class: 'row wrap' }, test, !rr.ok && rr.line ? h('button', { class: 'ghost sm', onclick: () => { try { navigator.clipboard.writeText(rr.line); toast('Copied. Add it with: sudo visudo'); } catch { toast(rr.line); } } }, 'Copy the sudoers line') : null));
       }
