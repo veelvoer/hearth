@@ -22,6 +22,7 @@ const filehub = require('./filehub');
 const selfupdate = require('./selfupdate');
 const VERSION = require('./version');
 const tools = require('./tools');
+const worktrees = require('./worktrees');
 const apikeys = require('./apikeys');
 const mcpkit = require('./mcpkit-files');
 const zlib = require('zlib');
@@ -232,6 +233,10 @@ function start(opts) {
   const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
   /** A folder Claude may work in: inside the projects folder, or (when that is switched on) any folder of this server. */
   const okDir = (p) => inRoot(p) || (outsideOk() && isDir(p));
+  /** A project folder whose git repository (the main checkout, when it is a worktree) is allowed too. */
+  const okRepo = (p) => { if (!p || !okDir(p)) return false; const r = worktrees.repoOf(p); return !r || okDir(r); };
+  /** The newest chat in each of these folders (for the chat branches list). */
+  const chatsIn = (paths) => { const want = new Set(paths), out = {}; if (!want.size) return out; for (const x of core.sessions(new Set(), (f, sm) => want.has(sm.cwd), 300)) if (!out[x.cwd]) out[x.cwd] = x.id; return out; };
   const setPrefs = (sid, p) => { const all = readCfg().prefs || {}; all[sid] = { ...(all[sid] || { call: 'off' }), ...p }; writeCfg({ prefs: all }); return all[sid]; };
 
   // ── pairing code (desktop app only) ──
@@ -563,6 +568,12 @@ function start(opts) {
       if (kind === 'talk') { try { fs.mkdirSync(cwd, { recursive: true }); } catch { /* checked below */ } }
       try { if (!fs.statSync(cwd).isDirectory()) throw new Error(); } catch { return { error: 400, message: "that folder doesn't exist on this computer" }; }
       if (!okDir(cwd)) return { error: 403, message: outsideOk() ? "that folder doesn't exist on this server" : 'new chats must be inside the projects folder (you can allow other folders in Settings)' };
+      if (kind !== 'talk' && body.worktree && typeof body.worktree === 'object') {   // its own branch in its own folder, so other chats on this project are not in the way
+        if (!okRepo(cwd)) return { error: 403, message: 'that repository is outside the projects folder' };
+        const wt = worktrees.create(cwd, { branch: body.worktree.branch, base: body.worktree.base, text: body.text });
+        if (wt.error) return { error: wt.code, message: wt.error };
+        cwd = wt.path; onLog('chat branch ' + wt.branch + ' from ' + wt.base);
+      }
       key = 'new-' + crypto.randomBytes(4).toString('hex');
     } else {
       const f = core.findSession(sidParam);
@@ -1178,6 +1189,8 @@ function start(opts) {
         if (parts[0] === 'stats') { const sd = Math.max(1, Math.min(90, Number(u.searchParams.get('days')) || 30)); await core.prefetchUsage(sd); return json(res, 200, core.stats(sd)); }
         if (parts[0] === 'commands') { const cwd = String(u.searchParams.get('cwd') || ''); return json(res, 200, await tools.commands(cwd && (!root || okDir(cwd)) ? cwd : '', findClaude())); }
         if (parts[0] === 'projects' && parts.length === 1) return json(res, 200, listProjects());
+        if (parts[0] === 'branches') { const c = String(u.searchParams.get('cwd') || ''); if (!okRepo(c)) return json(res, 403, { error: 'that project is outside the projects folder' }); return json(res, 200, worktrees.branches(c)); }
+        if (parts[0] === 'worktrees' && parts.length === 1) { const c = String(u.searchParams.get('cwd') || ''); if (!okRepo(c)) return json(res, 403, { error: 'that project is outside the projects folder' }); return json(res, 200, worktrees.list(c, chatsIn)); }
         if (parts[0] === 'usage') return json(res, 200, usage);
         if (parts[0] === 'weekplan') { rollWeek(); return json(res, 200, weekplan.plan(usage, weekHist, weekTargets, Date.now(), Number(u.searchParams.get('tz')) || 0)); }
         if (parts[0] === 'projects' && parts[1] === 'exists') { const c = String(u.searchParams.get('cwd') || ''); let ok = false; try { ok = fs.statSync(c).isDirectory() && (!root || okDir(c)); } catch { /* no */ } return json(res, 200, { exists: ok }); }
@@ -1341,6 +1354,13 @@ function start(opts) {
         return json(res, 404, { error: 'not found' });
       }
       if (req.method === 'POST') {
+        if (parts[0] === 'worktrees' && (parts.length === 1 || ['merge', 'remove'].includes(parts[1]))) {   // a chat's own branch: make, merge back, remove (limited keys too: it is part of chatting)
+          const b = await bodyJson(req), c = String(b.cwd || '');
+          if (!okRepo(c)) return json(res, 403, { error: 'that project is outside the projects folder' });
+          const r = parts[1] === 'merge' ? worktrees.merge(c, b.path) : parts[1] === 'remove' ? worktrees.remove(c, b.path, b.deleteBranch === true, b.force === true)
+            : worktrees.create(c, { branch: b.branch, base: b.base, text: b.text });
+          return r.error ? json(res, r.code, { error: r.error }) : json(res, 200, r);
+        }
         if (parts[0] === 'pair' && !parts[1] && publicMode) {  // a phone pairs with the server using the code your desktop app showed
           if (Date.now() < hubPair.lockedUntil) return json(res, 429, { error: 'too many tries, wait a minute' });
           const b = await bodyJson(req);
