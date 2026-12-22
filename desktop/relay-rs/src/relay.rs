@@ -543,21 +543,58 @@ impl Relay {
     pub fn limited_key(&self, bearer: &str) -> Option<Value> {
         if !bearer.starts_with("lk_") || bearer.len() < 20 { return None; }
         let h = crate::util::sha256_hex(bearer.as_bytes());
-        self.read_cfg().get("keys").and_then(|k| k.as_array()).and_then(|a| a.iter().find(|k| k.get("hash").and_then(|x| x.as_str()) == Some(h.as_str())).cloned())
+        self.read_cfg().get("keys").and_then(|k| k.as_array()).and_then(|a| a.iter().find(|k| k.get("scope").and_then(|x| x.as_str()) != Some("device") && k.get("hash").and_then(|x| x.as_str()) == Some(h.as_str())).cloned())
+    }
+    /// Device keys: one per paired phone or computer, with the owner's rights, so a lost device can be cut off alone. Notes when and from where it was last used (at most one write a minute).
+    pub fn device_key(&self, bearer: &str, ip: &str) -> bool {
+        if !(bearer.len() == 51 && bearer.starts_with("dk_") && bearer[3..].bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) { return false; }
+        let h = crate::util::sha256_hex(bearer.as_bytes());
+        let mut list: Vec<Value> = self.read_cfg().get("keys").and_then(|k| k.as_array()).cloned().unwrap_or_default();
+        let Some(e) = list.iter_mut().find(|k| k.get("scope").and_then(|x| x.as_str()) == Some("device") && k.get("hash").and_then(|x| x.as_str()) == Some(h.as_str())) else { return false };
+        let at = crate::util::now_ms() as i64; let wh = ip.trim_start_matches("::ffff:");
+        let seen = e.get("lastSeen").and_then(|x| x.as_i64()).unwrap_or(0);
+        if at - seen > 60_000 || (!wh.is_empty() && e.get("lastIp").and_then(|x| x.as_str()) != Some(wh)) {
+            e["lastSeen"] = serde_json::json!(at); if !wh.is_empty() { e["lastIp"] = serde_json::json!(wh); }
+            self.write_cfg(serde_json::json!({"keys": list}));
+        }
+        true
+    }
+    /// A new device key for a device that just paired: handed out instead of the owner token, in the same field. Returns (id, key, name).
+    pub fn new_device_key(&self, name: &str) -> (String, String, String) {
+        let mut list: Vec<Value> = self.read_cfg().get("keys").and_then(|k| k.as_array()).cloned().unwrap_or_default();
+        let is_dev = |k: &Value| k.get("scope").and_then(|x| x.as_str()) == Some("device");
+        let when = |k: &Value| k.get("lastSeen").and_then(|x| x.as_i64()).or_else(|| k.get("created").and_then(|x| x.as_i64())).unwrap_or(0);
+        if list.iter().filter(|k| is_dev(k)).count() >= 100 {   // the device not seen for the longest goes
+            if let Some(old) = list.iter().filter(|k| is_dev(k)).min_by_key(|k| when(k)).and_then(|k| k.get("id").cloned()) { list.retain(|k| k.get("id") != Some(&old)); }
+        }
+        let key = format!("dk_{}", crate::util::rand_hex(24)); let kid = crate::util::rand_hex(4);
+        let nm: String = { let t: String = name.chars().filter(|c| c.is_alphanumeric() || " ._()-".contains(*c)).collect(); let t = t.trim(); if t.is_empty() { "Phone".to_string() } else { t.chars().take(60).collect() } };
+        list.push(serde_json::json!({"id": kid, "name": nm, "scope": "device", "hash": crate::util::sha256_hex(key.as_bytes()), "created": crate::util::now_ms() as i64}));
+        self.write_cfg(serde_json::json!({"keys": list}));
+        (kid, key, nm)
     }
     /// GET lists the limited keys, POST {name} makes one (shown once), DELETE ?id= removes one. Owner only.
-    pub fn keys_http(&self, method: &str, id: &str, name: &str) -> (u16, Value) {
+    pub fn keys_http(&self, method: &str, id: &str, name: &str, scope: &str, action: &str) -> (u16, Value) {
         let mut list: Vec<Value> = self.read_cfg().get("keys").and_then(|k| k.as_array()).cloned().unwrap_or_default();
-        let public = |l: &Vec<Value>| Value::Array(l.iter().map(|k| serde_json::json!({"id": k.get("id"), "name": k.get("name"), "created": k.get("created")})).collect());
+        let is_dev = |k: &Value| k.get("scope").and_then(|x| x.as_str()) == Some("device");
+        let public = |l: &Vec<Value>| Value::Array(l.iter().map(|k| serde_json::json!({"id": k.get("id"), "name": k.get("name"), "scope": if is_dev(k) { "device" } else { "limited" }, "created": k.get("created"), "lastSeen": k.get("lastSeen"), "lastIp": k.get("lastIp")})).collect());
+        if action == "revoke-all-devices" {   // "I lost my phone": every paired device must pair again, the owner token and limited keys stay
+            if method != "POST" { return (405, serde_json::json!({"error": "method"})); }
+            let before = list.len(); list.retain(|k| !is_dev(k)); self.write_cfg(serde_json::json!({"keys": list}));
+            return (200, serde_json::json!({"ok": true, "removed": before - list.len()}));
+        }
+        if !action.is_empty() { return (404, serde_json::json!({"error": "not found"})); }
         match method {
             "GET" => (200, serde_json::json!({"keys": public(&list)})),
             "POST" => {
-                if list.len() >= 50 { return (400, serde_json::json!({"error": "There are already 50 limited keys. Remove one first."})); }
+                if !matches!(scope, "" | "limited" | "device") { return (400, serde_json::json!({"error": "scope is \"limited\" or \"device\""})); }
+                if scope == "device" { let (kid, key, nm) = self.new_device_key(if name.trim().is_empty() { "Device" } else { name }); return (200, serde_json::json!({"id": kid, "key": key, "name": nm, "scope": "device"})); }
+                if list.iter().filter(|k| !is_dev(k)).count() >= 50 { return (400, serde_json::json!({"error": "There are already 50 limited keys. Remove one first."})); }
                 let key = format!("lk_{}", crate::util::rand_hex(24)); let kid = crate::util::rand_hex(4);
                 let nm: String = { let t = name.trim(); if t.is_empty() { "Limited key".to_string() } else { t.chars().take(60).collect() } };
                 list.push(serde_json::json!({"id": kid, "name": nm, "hash": crate::util::sha256_hex(key.as_bytes()), "created": crate::util::now_ms() as i64}));
                 self.write_cfg(serde_json::json!({"keys": list}));
-                (200, serde_json::json!({"id": kid, "key": key, "name": nm}))
+                (200, serde_json::json!({"id": kid, "key": key, "name": nm, "scope": "limited"}))
             }
             "DELETE" => { let before = list.len(); list.retain(|k| k.get("id").and_then(|x| x.as_str()) != Some(id)); if list.len() == before { return (404, serde_json::json!({"error": "no such key"})); } self.write_cfg(serde_json::json!({"keys": list})); (200, serde_json::json!({"ok": true})) }
             _ => (405, serde_json::json!({"error": "method"})),

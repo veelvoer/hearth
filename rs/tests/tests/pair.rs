@@ -18,7 +18,7 @@ fn pair() {
     c.ok("5 pending until answered", a.t("GET", &format!("/pair/request/{id}"), "", None).j["status"] == "pending");
     a.t("POST", "/pair/decision", &tok, Some(json!({"id": id, "accept": true})));
     let got = a.t("GET", &format!("/pair/request/{id}"), "", None);
-    c.ok_x("6 accepted: the phone gets the key", got.j["status"] == "accepted" && got.j["token"] == json!(tok), jstr(&got.j["status"]));
+    c.ok_x("6 accepted: the phone gets the key", got.j["status"] == "accepted" && got.j["token"].as_str().map_or(false, |t| t.starts_with("dk_") && t.len() == 51), jstr(&got.j["status"]));
     c.ok("7 the key is handed out only once", a.t("GET", &format!("/pair/request/{id}"), "", None).j["token"].is_null());
     sleep(3200);
     let b = a.t("POST", "/pair/request", "", Some(json!({"name":"Other"})));

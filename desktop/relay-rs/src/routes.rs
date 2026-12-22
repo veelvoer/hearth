@@ -56,6 +56,7 @@ impl Relay {
         if !self.o.public_mode && !self.reach(&q.ip) { return Some(json_resp(403, &json!({"error": "local network only"}), false)); }
         let got = q.h("authorization"); let want = format!("Bearer {}", self.token);
         if got.len() == want.len() && got.bytes().zip(want.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0 { self.failures.lock().unwrap().remove(&q.ip); return None; }   // the right token always gets in
+        if self.device_key(got.trim_start_matches("Bearer "), &q.ip) { self.failures.lock().unwrap().remove(&q.ip); return None; }   // a paired device's own key: the owner's rights, until it is removed
         if let Some(f) = self.fail_count(&q.ip) { if f.1 > now_ms() { return Some(json_resp(429, &json!({"error": "too many failed attempts, try again later"}), false)); } }
         let n = self.note_fail(&q.ip);
         if n >= 8 { self.log(&format!("blocked {} after {} bad tokens", q.ip, n)); }
@@ -178,7 +179,7 @@ impl Relay {
             if let Some(r) = self.authed(&q) { return r; }
             let b = if m == "GET" { obj() } else { q.json().await };
             let id = q.q.iter().find(|(k, _)| k == "id").map(|(_, v)| v.clone()).unwrap_or_default();
-            let (code, d) = self.keys_http(&m, &id, b.get("name").and_then(|x| x.as_str()).unwrap_or(""));
+            let (code, d) = self.keys_http(&m, &id, b.get("name").and_then(|x| x.as_str()).unwrap_or(""), b.get("scope").and_then(|x| x.as_str()).unwrap_or(""), &p1);
             return j(code, d);
         }
         if p0 == "rooms-sync" || p0 == "shares" || (p0 == "sessions" && p2 == "share") { return self.shares_http(q).await; }
@@ -205,7 +206,7 @@ impl Relay {
             if p0 == "pair" && p1.is_empty() && self.o.public_mode {   // a phone pairs with the server using the code your desktop app showed
                 if now_ms() < self.hub_pair.lock().unwrap().locked_until { return j(429, json!({"error": "too many tries, wait a minute"})); }
                 let b = q.json().await; let mut hp = self.hub_pair.lock().unwrap();
-                if !hp.code.is_empty() && now_ms() < hp.expires && same_secret(&b.s("code"), &hp.code) { hp.code.clear(); hp.strikes = 0; return j(200, json!({"token": self.token, "name": self.name()})); }
+                if !hp.code.is_empty() && now_ms() < hp.expires && same_secret(&b.s("code"), &hp.code) { hp.code.clear(); hp.strikes = 0; drop(hp); return j(200, json!({"token": self.new_device_key(&b.s("name")).1, "name": self.name()})); }
                 hp.fails += 1; if hp.fails >= 5 { hp.fails = 0; hp.locked_until = now_ms() + lock_ms(hp.strikes); hp.strikes += 1; }
                 return j(403, json!({"error": "wrong or expired code"}));
             }
@@ -224,7 +225,7 @@ impl Relay {
                 if self.o.public_mode || !self.reach(&q.ip) { return j(403, json!({"error": "not available here"})); }
                 if now_ms() < self.pair.lock().unwrap().locked_until { return j(429, json!({"error": "too many tries, wait a minute"})); }
                 let b = q.json().await;
-                if { let p = self.pair.lock().unwrap(); !p.code.is_empty() && same_secret(&b.s("code"), &p.code) } { self.new_pair_code(); self.pair.lock().unwrap().strikes = 0; return j(200, json!({"token": self.token, "name": hostname()})); }
+                if { let p = self.pair.lock().unwrap(); !p.code.is_empty() && same_secret(&b.s("code"), &p.code) } { self.new_pair_code(); self.pair.lock().unwrap().strikes = 0; return j(200, json!({"token": self.new_device_key(&b.s("name")).1, "name": hostname()})); }
                 let lock = { let mut p = self.pair.lock().unwrap(); p.fails += 1; p.fails >= 5 };
                 if lock { self.new_pair_code(); let mut p = self.pair.lock().unwrap(); p.locked_until = now_ms() + lock_ms(p.strikes); p.strikes += 1; p.fails = 0; }
                 return j(403, json!({"error": "wrong code"}));
@@ -257,7 +258,8 @@ impl Relay {
         if r.status == "accepted" && !r.delivered {
             r.delivered = true;
             let server = crate::agent::link(self).map(|l| json!({"url": l.url, "token": l.token, "name": if l.name.is_empty() { "Server".into() } else { l.name }})).unwrap_or(Value::Null);
-            return json!({"status": "accepted", "token": self.token, "name": hostname(), "server": server});
+            let nm = r.name.clone(); drop(g);
+            return json!({"status": "accepted", "token": self.new_device_key(&nm).1, "name": hostname(), "server": server});
         }
         json!({"status": if r.status == "accepted" { "done".to_string() } else { r.status.clone() }})
     }
