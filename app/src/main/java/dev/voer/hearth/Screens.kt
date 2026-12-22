@@ -100,6 +100,7 @@ object Ui {
     var pendingOpen by mutableStateOf<PendingOpen?>(null)
     var shareRev by mutableIntStateOf(0)
     var sharedToast by mutableStateOf<String?>(null)
+    var pendingPair by mutableStateOf<Machine?>(null)   // a pairing link was opened: asks before anything is saved
     var pendingJoin by mutableStateOf<String?>(null)   // an invite link that was opened: the shared chats screen shows it
 
     fun load(c: Context) {

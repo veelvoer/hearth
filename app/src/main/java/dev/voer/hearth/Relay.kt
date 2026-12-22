@@ -18,10 +18,19 @@ data class Msg(val role: String, val text: String, val name: String = "", val de
 data class Project(val name: String, val path: String)
 data class Computer(val id: String, val name: String, val online: Boolean, val kind: String)
 
+/** True for addresses that stay inside your home or your own VPN: private ranges, link-local, Tailscale (100.64/10), loopback and .local names. Anything else on plain http is readable by others on the way. */
+fun isLocalHost(host: String): Boolean {
+    val h = host.lowercase().trim('[', ']')
+    if (h == "localhost" || h == "::1" || h.endsWith(".local") || h.endsWith(".ts.net") || (!h.contains('.') && !h.contains(':'))) return true
+    val p = h.split('.').mapNotNull { it.toIntOrNull() }
+    if (p.size != 4) return h.startsWith("fe80:") || h.startsWith("fd") || h.startsWith("fc")
+    return p[0] == 10 || p[0] == 127 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && p[1] in 16..31) || (p[0] == 169 && p[1] == 254) || (p[0] == 100 && p[1] in 64..127)
+}
+
 /** Turns a pairing link (hearth://pair?url=…&token=…) or a typed address into a computer to connect to. */
 fun parseMachine(input: String, name: String, token: String): Machine? {
     val s = input.trim()
-    if (s.startsWith("hearth://") || s.startsWith("hearth://")) {
+    if (s.startsWith("hearth://")) {
         val u = android.net.Uri.parse(s)
         val url = u.getQueryParameter("url") ?: return null
         val t = u.getQueryParameter("token") ?: return null
@@ -477,7 +486,10 @@ fun friendlyError(e: Throwable, name: String? = null): String {
     val who = name?.takeIf { it.isNotBlank() } ?: "the computer"
     val msg = e.message.orEmpty()
     val code = (e as? ApiException)?.code ?: 0
+    val cert = generateSequence(e) { it.cause }.take(6).any { it is javax.net.ssl.SSLException || it is java.security.cert.CertificateException }
     return when {
+        cert -> "The secure connection to $who failed. Its certificate is not valid, or this phone's date and time is wrong. Check the date and time first."
+        generateSequence(e) { it.cause }.take(6).any { it is java.net.UnknownHostException } -> "$who cannot be found. Check the address and your internet connection."
         code in 502..504 -> "$who is not answering right now (it may be restarting). Your message is back in the box: try again in a moment."
         code == 500 && msg.isNotBlank() && !msg.startsWith("Relay error") -> "$who: $msg Your message is back in the box."
         code == 500 -> "$who had a problem with that (error 500). Your message is back in the box: try again."

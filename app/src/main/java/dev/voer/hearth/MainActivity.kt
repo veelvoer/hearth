@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,14 +60,8 @@ class MainActivity : ComponentActivity() {
     private fun handle(i: android.content.Intent?) {
         val link = i?.data
         if (link != null && link.scheme == "hearth" && link.host == "share") { Ui.pendingJoin = link.toString(); Ui.tab = 0; Ui.shareRev++; return }
-        if (link != null && (link.scheme == "hearth" || link.scheme == "hearth")) {   // pairing link: connect to the server it describes
-            parseMachine(link.toString(), "", "")?.let { m ->
-                val had = Store.machines(this)
-                Store.saveMachines(this, had.filter { it.host != m.host } + m)
-                if (had.isEmpty()) Store.setCallMe(this, true)
-                CallService.sync(this); Ui.machinesRev++; Ui.tab = 0
-                android.widget.Toast.makeText(this, "Connected to ${m.name}", android.widget.Toast.LENGTH_LONG).show()
-            }
+        if (link != null && link.scheme == "hearth") {   // pairing link: only asks, the server is added after the person confirms (see PairConfirm)
+            parseMachine(link.toString(), "", "")?.let { Ui.pendingPair = it; Ui.tab = 0 }
             return
         }
         if (i?.action == android.content.Intent.ACTION_SEND) {   // "Share" from another app: the text or the pictures start a new chat
@@ -153,6 +148,7 @@ private fun Main() {
     var tab = Ui.tab
     val tabs = listOf("Chats", "Home", "History", "Settings")
     Confetti(Ui.burst)
+    Ui.pendingPair?.let { PairConfirm(it) { Ui.pendingPair = null } }
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Updates.release?.let { r -> androidx.compose.animation.AnimatedVisibility(!Ui.chatOpen && tab != 3, enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()) { Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary).clickable { Ui.tab = 3 }.padding(horizontal = 20.dp, vertical = 10.dp)) {
             Txt("Hearth ${r.version} is ready", T.small, color = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.weight(1f))
@@ -220,4 +216,35 @@ private fun Main() {
             }
         }
     }
+}
+
+/** A pairing link only fills this in. Nothing is saved until the person taps Add, and the server must answer with that key first. */
+@Composable
+private fun PairConfirm(m: Machine, close: () -> Unit) {
+    val c = androidx.compose.ui.platform.LocalContext.current; val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var err by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }; var busy by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val clear = !m.secure && !isLocalHost(m.host)
+    val exists = Store.machines(c).any { it.host == m.host && it.port == m.port }
+    androidx.compose.material3.AlertDialog(onDismissRequest = { if (!busy) close() }, containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        title = { Txt("Add this computer?", T.h2) },
+        text = { Column { Txt("${m.name} (${m.host}:${m.port})", T.body)
+            Txt("A link or a QR code asked Hearth to connect to this server. Only add it if you set it up yourself. It will be able to read the chats you open with it.", T.small, muted = true)
+            if (exists) Txt("A computer at this address is already added. Its key will be replaced.", T.small, color = MaterialTheme.colorScheme.primary)
+            if (clear) Txt("This address is not encrypted and not on your own network. Anyone on the way could read your messages. Ask for an https:// address instead.", T.small, color = MaterialTheme.colorScheme.error)
+            if (err.isNotBlank()) Txt(err, T.small, color = MaterialTheme.colorScheme.error) } },
+        confirmButton = { if (!clear) TextAction(if (busy) "Checking…" else "Add") {
+            if (busy) return@TextAction; busy = true; err = ""
+            scope.launch {
+                runCatching { withContext(kotlinx.coroutines.Dispatchers.IO) { Relay.sessions(m) } }
+                    .onSuccess {
+                        val had = Store.machines(c)
+                        Store.saveMachines(c, had.filter { !(it.host == m.host && it.port == m.port) } + m)
+                        if (had.isEmpty()) Store.setCallMe(c, true)
+                        CallService.sync(c); Ui.machinesRev++; close()
+                        android.widget.Toast.makeText(c, "Connected to ${m.name}", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                    .onFailure { busy = false; err = friendlyError(it, m.name) }
+            }
+        } },
+        dismissButton = { TextAction("Cancel") { if (!busy) close() } })
 }

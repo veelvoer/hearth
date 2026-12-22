@@ -85,7 +85,7 @@ fun Welcome(finish: (Boolean) -> Unit) {
                         AddComputer(null) { m ->
                             if (m != null) {
                                 val had = Store.machines(c)
-                                Store.saveMachines(c, had.filter { it.host != m.host } + m)
+                                Store.saveMachines(c, had.filter { !(it.host == m.host && it.port == m.port) } + m)
                                 if (had.isEmpty()) Store.setCallMe(c, true)
                                 CallService.sync(c); Ui.machinesRev++; connected = true
                                 Toast.makeText(c, "Connected to ${m.name}", Toast.LENGTH_SHORT).show()

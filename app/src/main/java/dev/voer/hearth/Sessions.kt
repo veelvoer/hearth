@@ -401,7 +401,7 @@ internal fun AddComputer(suggest: Machine?, flat: Boolean = false, done: (Machin
                         else { Relay.sessions(m); m }   // proves the address and token work before saving
                     }
                 }
-                r.onSuccess { done(it) }.onFailure { err = if (it is ApiException && it.code == 401) "That token isn't right." else it.message ?: "Couldn't reach it" }
+                r.onSuccess { done(it) }.onFailure { err = if (it is ApiException && it.code == 401) "That token isn't right." else friendlyError(it) }
                 busy = false
             }
         }
@@ -412,7 +412,7 @@ internal fun AddComputer(suggest: Machine?, flat: Boolean = false, done: (Machin
 @Composable
 private fun AddComputerInline(machines: List<Machine>, onSaved: (List<Machine>) -> Unit) {
     val c = LocalContext.current
-    AddComputer(null, flat = true) { r -> if (r != null) { onSaved(machines.filter { it.host != r.host } + r); Toast.makeText(c, "Connected to ${r.name}", Toast.LENGTH_SHORT).show() } }
+    AddComputer(null, flat = true) { r -> if (r != null) { onSaved(machines.filter { !(it.host == r.host && it.port == r.port) } + r); Toast.makeText(c, "Connected to ${r.name}", Toast.LENGTH_SHORT).show() } }
 }
 
 /** Everything about which computers and servers this phone talks to lives here, not on the sessions screen. */
@@ -444,7 +444,7 @@ fun ComputersCard() {
             }
             Spacer(Modifier.height(8.dp))
             if (manual) AddComputer(null, flat = true) { r ->
-                if (r != null) { if (machines.isEmpty()) Store.setCallMe(c, true); commit(machines.filter { it.host != r.host } + r); Toast.makeText(c, "Connected to ${r.name}", Toast.LENGTH_SHORT).show(); adding = false }
+                if (r != null) { if (machines.isEmpty()) Store.setCallMe(c, true); commit(machines.filter { !(it.host == r.host && it.port == r.port) } + r); Toast.makeText(c, "Connected to ${r.name}", Toast.LENGTH_SHORT).show(); adding = false }
                 manual = false
             } else Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) { TextAction("Enter the address myself") { manual = true }; TextAction("Cancel") { adding = false } }
         } else androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterStart) { TextAction("Add") { adding = true } }
