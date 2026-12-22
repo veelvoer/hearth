@@ -465,3 +465,17 @@ fun Pick(label: String, options: List<Pair<String, String>>, value: String, onPi
         }
     }
 }
+
+/** "Loading…" with a small spinner; after a while it says what to check instead of leaving you waiting. */
+@Composable
+fun Loading(text: String = "Loading…") {
+    var slow by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(10_000); slow = true }
+    Column(Modifier.heightIn(min = 24.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp)); Txt(text, T.small, muted = true)
+        }
+        if (slow) Txt("This is taking long. Check that your server is on and that this phone has internet; it keeps trying.", T.small, muted = true)
+    }
+}

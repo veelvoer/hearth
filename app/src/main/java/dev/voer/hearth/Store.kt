@@ -43,6 +43,9 @@ data class Tokens(val access: String, val refresh: String, val expiresAt: Long)
 data class Sample(val t: Long, val s: Double, val w: Double)
 
 object Store {
+    /** What you were writing in a chat, kept when the app is closed or killed (encrypted like the rest). */
+    fun draft(c: Context, key: String): String = sp(c).getString("draft_" + key, null)?.let { runCatching { Crypto.dec(it) }.getOrNull() } ?: ""
+    fun setDraft(c: Context, key: String, text: String) { if (text.isBlank()) sp(c).edit().remove("draft_" + key).apply() else sp(c).edit().putString("draft_" + key, Crypto.enc(text.take(20_000))).apply() }
     private fun sp(c: Context): SharedPreferences = c.applicationContext.getSharedPreferences("cm", 0)
 
     /** "Set up" now means: at least one computer or server is connected. */

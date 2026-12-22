@@ -573,7 +573,7 @@ fun HistoryScreen() {
                 }
             }
         }
-        if (chats.isEmpty()) Txt("No chats yet.", T.small, muted = true)
+        if (chats.isEmpty()) Txt("No chats yet. Start one from the Chats tab: pick a project and write what you want done.", T.small, muted = true)
         Spacer(Modifier.height(6.dp))
         Txt("Limits over time", T.h2)
         Txt("Sampled every time the app or a widget refreshes", T.small, muted = true)
@@ -850,7 +850,7 @@ private fun ApiKeysCard() {
             Spacer(Modifier.height(8.dp))
         }
         val keys = d.optJSONArray("keys")
-        if (keys == null || keys.length() == 0) Txt("No keys yet.", T.small, muted = true)
+        if (keys == null || keys.length() == 0) Txt("No keys yet. Make one to let an app of yours use Claude through this server.", T.small, muted = true)
         else for (i in 0 until keys.length()) {
             val k = keys.getJSONObject(i); val id = k.getString("id")
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {

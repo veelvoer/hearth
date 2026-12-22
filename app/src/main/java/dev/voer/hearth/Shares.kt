@@ -193,7 +193,7 @@ fun ShareDialog(m: Machine, sid: String, title: String, onClose: () -> Unit) {
                 Txt("Friends open this chat like any other. What they send waits for your OK, unless you give someone full permission.", T.small, muted = true)
                 err?.let { Txt(it, T.small, color = MaterialTheme.colorScheme.error) }
                 val i = info
-                if (i == null) { if (err == null) Txt("Loading…", T.small, muted = true); return@Column }
+                if (i == null) { if (err == null) Loading(); return@Column }
                 Label("People")
                 if (i.members.isEmpty()) Txt("Nobody yet. Make an invite link and send it.", T.small, muted = true)
                 i.members.forEach { p ->
@@ -262,7 +262,7 @@ fun UsageDialog(info: GuestInfo?, guest: Boolean, shareKey: String, choice: Stri
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Txt("This is for this chat only. Pick whose Claude runs what you send.", T.small, muted = true)
-                if (info == null) Txt("Loading…", T.small, muted = true)
+                if (info == null) Loading()
                 rows.forEach { (id, name, sub) ->
                     Row(Modifier.fillMaxWidth().clickable { Shares.setChoice(c, shareKey, id); onChanged() }, verticalAlignment = Alignment.Top) {
                         androidx.compose.material3.RadioButton(choice == id, { Shares.setChoice(c, shareKey, id); onChanged() })

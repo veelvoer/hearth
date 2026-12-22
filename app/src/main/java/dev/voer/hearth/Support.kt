@@ -194,7 +194,7 @@ private fun SupportHome(email: String, newRequest: () -> Unit, openTicket: (Stri
                 Switch(on, { v -> autoFix = v; scope.launch { runCatching { withContext(Dispatchers.IO) { SupportApi.call(c, "POST", "/settings", JSONObject().put("autoFix", v)) } }.onFailure { autoFix = !v; err = it.message ?: "" } } }) } }
         }
         when {
-            tickets == null && err.isBlank() -> Txt("Loading…", T.small, muted = true)
+            tickets == null && err.isBlank() -> Loading()
             tickets.isNullOrEmpty() -> Card { Txt("No requests yet", T.h2); Spacer(Modifier.height(4.dp)); Txt("Press “New request” and tell us what is going on. We answer by email, and you can read the answer here too.", T.small, muted = true) }
             else -> {
                 val order = listOf("open", "listed", "answered", "fixed")
@@ -329,7 +329,7 @@ private fun OwnerChecklist(items: List<CheckItem>?, checkErr: String, fallback: 
         Card { Txt(checkErr, T.small, color = cs.primary) }
         fallback.forEach { t -> Card(Modifier.pressable { open(t.id) }) { Txt(t.title, T.h2); Txt(t.email + " · " + t.id + " · " + ago(t.updatedAt), T.small, muted = true); SupportActions(t.id, t.title, t.category, t.email, t.thread.ifEmpty { t.last }, hub) } }
     }
-    else if (items == null) Txt("Loading…", T.small, muted = true)
+    else if (items == null) Loading()
     else if (todo.isEmpty()) Card { Txt("Nothing left to do", T.h2); Txt("Every report is done. New ones show up here by themselves.", T.small, muted = true) }
     else Card {
         todo.forEachIndexed { i, x ->

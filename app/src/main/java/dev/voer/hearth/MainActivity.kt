@@ -32,6 +32,8 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // phones stay upright; tablets and unfolded foldables may turn (the content is capped to a readable width there)
+        requestedOrientation = if (resources.configuration.smallestScreenWidthDp >= 600) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         val app = applicationContext
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->   // the stack of a crash is kept, so the next start can offer to send it
@@ -149,7 +151,7 @@ private fun Main() {
     val tabs = listOf("Chats", "Home", "History", "Settings")
     Confetti(Ui.burst)
     Ui.pendingPair?.let { PairConfirm(it) { Ui.pendingPair = null } }
-    Column(Modifier.fillMaxSize().systemBarsPadding()) {
+    Column(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 840.dp).fillMaxWidth().systemBarsPadding()) {   // wide screens: one readable column in the middle
         if (Ui.unreachable.isNotEmpty() && !Ui.chatOpen) Txt("Can't reach ${Ui.unreachable.values.joinToString(", ")} right now. Trying again by itself.", T.small, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp, vertical = 6.dp))
         Updates.release?.let { r -> androidx.compose.animation.AnimatedVisibility(!Ui.chatOpen && tab != 3, enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()) { Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary).clickable { Ui.tab = 3 }.padding(horizontal = 20.dp, vertical = 10.dp)) {
             Txt("Hearth ${r.version} is ready", T.small, color = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.weight(1f))

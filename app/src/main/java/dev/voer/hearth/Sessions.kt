@@ -483,7 +483,7 @@ private fun FolderBrowser(m: Machine, start: String, onPick: (String) -> Unit, o
             if (l.parent != null) Card(Modifier.clickable { load(l.parent) }) { Txt("↑ ..", T.body, muted = true) }
             l.dirs.forEach { d -> Card(Modifier.clickable { load(d.path) }) { Row(verticalAlignment = Alignment.CenterVertically) { Txt(d.name, T.body, modifier = Modifier.weight(1f)); if (d.git) Txt("git", T.small, muted = true) } } }
             if (l.dirs.isEmpty()) Txt("No folders in here.", T.small, muted = true)
-        } else if (err == null) Txt("Loading…", T.small, muted = true)
+        } else if (err == null) Loading()
     }
 }
 
@@ -577,7 +577,7 @@ private fun NewSession(machines: List<Machine>, back: () -> Unit, start: (Machin
             }
         }
         val ps = projects
-        if (ps == null && err == null) Txt("Loading…", T.small, muted = true)
+        if (ps == null && err == null) Loading()
         if (delMsg.isNotEmpty()) Txt(delMsg, T.small, muted = true)
         if (ps != null && ps.isNotEmpty()) { Label(if (root != null) "Or continue a project" else "Recent projects"); ps.forEach { p ->
             Card(Modifier.pressable({ if (root != null) delProj = p }) { go(p.path) }) { androidx.compose.foundation.text.selection.DisableSelection { Txt(p.name, T.h2); Txt(short(p.path), T.small, muted = true) } }
@@ -621,7 +621,9 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
     val parts = remember { mutableStateListOf<Part>() }
     var sending by remember { mutableStateOf(false) }
     var serverBusy by remember { mutableStateOf(false) }
-    var input by remember { mutableStateOf(if (s0.id.isEmpty()) Ui.prefill.also { Ui.prefill = "" } else "") }
+    val draftKey = remember { m.host + ":" + m.port + ":" + s0.id.ifEmpty { "new:" + s0.cwd } }
+    var input by remember { mutableStateOf(if (s0.id.isEmpty()) Ui.prefill.also { Ui.prefill = "" }.ifEmpty { Store.draft(c, draftKey) } else Store.draft(c, draftKey)) }
+    LaunchedEffect(input) { kotlinx.coroutines.delay(400); Store.setDraft(c, draftKey, input) }   // what you are writing survives the app being closed
     var err by remember { mutableStateOf<String?>(null) }
     val appCtx = LocalContext.current
     var mode by remember { mutableStateOf(Store.chatMode(appCtx, sess.id).ifEmpty { if (m.secure) "auto" else "acceptEdits" }) }
@@ -756,7 +758,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
     fun doSend(text: String) {
         sending = true; parts.clear(); err = null
         if (!guest) { msgs.add(Msg("user", text)); unsent.add(text to System.currentTimeMillis()) }   // a friend's prompt only shows once the host runs it
-        val isNew = sess.id.isEmpty()
+        val isNew = sess.id.isEmpty(); val sentAt = System.currentTimeMillis()
         scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
@@ -782,7 +784,16 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
                     queued.add(0, text); unsent.removeAll { u -> u.first == text }
                     val ix = msgs.indexOfLast { x -> x.role == "user" && x.text == text }; if (ix >= 0) msgs.removeAt(ix)
                     serverBusy = true
-                } else { err = friendlyError(it, m.name); if (input.isBlank()) input = text }   // whatever went wrong, what you wrote is back in the box
+                } else {
+                    // a new chat whose connection dropped before its id came back: the server may well have started it. Look before saying it failed, so a resend does not run it twice
+                    val found = if (isNew && sess.id.isEmpty() && it !is ApiException) withContext(Dispatchers.IO) {
+                        var hit: Sess? = null
+                        for (i in 0 until 5) { hit = runCatching { Relay.sessions(m) }.getOrNull()?.firstOrNull { x -> x.cwd == sess.cwd && x.mtime > sentAt - 10_000 && (x.title.startsWith(text.take(30).trim()) || text.startsWith(x.title.take(30).trim())) }; if (hit != null) break; Thread.sleep(2000) }
+                        hit
+                    } else null
+                    if (found != null) { sess = sess.copy(id = found.id, title = found.title); err = "The connection dropped, but your message arrived. Here is the chat." }
+                    else { err = friendlyError(it, m.name); if (input.isBlank()) input = text }   // whatever went wrong, what you wrote is back in the box
+                }
             }
             parts.clear(); sending = false; reload()
         }
