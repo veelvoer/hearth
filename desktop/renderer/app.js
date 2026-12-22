@@ -12,6 +12,8 @@ function h(tag, props, ...kids) {
     else if (v !== false && v != null) e.setAttribute(k, v === true ? '' : v);
   }
   for (const k of kids.flat(Infinity)) { if (k == null || k === false) continue; e.append(k.nodeType ? k : document.createTextNode(k)); }
+  // icon-only buttons: screen readers get the hover label as their name
+  if (tag === 'button' && e.title && !e.hasAttribute('aria-label') && !e.textContent.trim()) e.setAttribute('aria-label', e.title);
   return e;
 }
 /** Popup cards (updates, new projects, phones asking to connect) stack in one corner instead of covering each other. */
