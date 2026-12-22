@@ -179,7 +179,6 @@
 /* ── motion: Material's emphasized easing, and none when animations are off ── */
 :root[data-style="m3"] .item, :root[data-style="m3"] .chip, :root[data-style="m3"] .card { transition-timing-function: var(--m3-ease); }
 :root[data-style="m3"].noanim *, :root[data-style="m3"].noanim *::before, :root[data-style="m3"].noanim *::after { transition-duration: 0s !important; animation-duration: 0s !important; }
-@media (prefers-reduced-motion: reduce) { :root[data-style="m3"] * { transition-duration: 0s !important; animation-duration: 0s !important; } }
 
 /* ── Expressive motion (m3motion.js drives the springs; these are the pieces it moves) ── */
 :root[data-style="m3"] .m3light { position: fixed; z-index: 2147483000; pointer-events: none; overflow: hidden; }

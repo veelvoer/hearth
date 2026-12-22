@@ -303,7 +303,7 @@ input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 3px color-mix(in s
 .toast { animation: slideup .3s var(--ease) both; }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .001ms !important; animation-delay: 0s !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
 #cardhost { position: fixed; right: 18px; bottom: 18px; z-index: 130; display: flex; flex-direction: column; gap: 12px; align-items: flex-end; max-height: calc(100vh - 36px); overflow-y: auto; pointer-events: none; }
 #cardhost > * { pointer-events: auto; }
@@ -885,7 +885,7 @@ details.rcard.fold > summary::after { transition: transform .25s cubic-bezier(.2
 .pstep.now .pmark { border-color: color-mix(in oklab, var(--clay) 25%, transparent); border-top-color: var(--clay); animation: spin .9s linear infinite; }
 @keyframes pop { from { transform: scale(.6); } to { transform: scale(1); } }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-@media (prefers-reduced-motion: reduce) { .pstep.now .pmark { animation-duration: 2.4s; } .plancard, .pstep.done .pmark { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .plancard, .pstep.done .pmark { animation: none; } }
 
 /* Mods: the mod maker's little conversation */
 .modmsg { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 92%; }
