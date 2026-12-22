@@ -236,7 +236,7 @@ fun plain(md: String): String = md.replace("**", "").replace("`", "").lines().jo
 internal fun localHost(host: String): Boolean {
     val h = host.trim().trim('[', ']').lowercase().trimEnd('.')
     if (h.isEmpty()) return false
-    if (h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local")) return true
+    if (h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".ts.net")) return true   // .ts.net: Tailscale names, already encrypted by WireGuard
     if (h.contains(':')) {   // an IPv6 literal: parsed without DNS
         val a = runCatching { java.net.InetAddress.getByName(h) }.getOrNull() ?: return false
         val b0 = a.address.firstOrNull()?.toInt()?.and(0xff) ?: return false
