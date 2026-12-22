@@ -157,7 +157,8 @@ private fun Label(text: String, size: Int = 13, color: Color = Ink, weight: Font
 @Composable
 private fun Pill(modifier: Modifier = Modifier, primary: Boolean = false, enabled: Boolean = true, desc: String? = null, onClick: () -> Unit, content: @Composable () -> Unit) {
     var down by remember { mutableStateOf(false) }
-    val p = animateFloatAsState(if (down) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 520f), label = "press")
+    val motion = motionOn()
+    val p = animateFloatAsState(if (down) 1f else 0f, if (motion) spring(dampingRatio = 0.5f, stiffness = 520f) else androidx.compose.animation.core.snap<Float>(), label = "press")
     Box(modifier.heightMin().graphicsLayer { val v = p.value; scaleX = 1f - 0.07f * v; scaleY = 1f - 0.07f * v; alpha = if (enabled) 1f else 0.5f; shape = RoundedCornerShape((24f - 10f * v).dp); clip = true }
         .background(if (primary) Clay else Card)
         .semantics { role = Role.Button; if (desc != null) contentDescription = desc }
@@ -172,11 +173,19 @@ private fun Modifier.arrive(index: Int = 0): Modifier {
     LaunchedEffect(Unit) { delay((index.coerceAtMost(8) * 40).toLong()); a.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 260f)) }
     return this.graphicsLayer { val v = a.value; alpha = v.coerceIn(0f, 1f); translationY = (1f - v) * 28.dp.toPx(); scaleX = 0.88f + 0.12f * v; scaleY = 0.88f + 0.12f * v }
 }
+/** False when animations are turned off on the watch (Accessibility > Remove animations): read once per composition. */
+@Composable
+private fun motionOn(): Boolean {
+    val c = LocalContext.current
+    return remember { android.provider.Settings.Global.getFloat(c.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f }
+}
+
 private fun Modifier.heightMin() = this.then(Modifier.heightIn(min = 44.dp))
 
 /** A dot that breathes while Claude works (opacity and size on the GPU only). */
 @Composable
 private fun Pulse(color: Color, size: Int = 8) {
+    if (!motionOn()) { Box(Modifier.size(size.dp).clip(CircleShape).background(color)); return }   // animations off: a still dot
     val tr = rememberInfiniteTransition(label = "pulse")
     val v by tr.animateFloat(0.35f, 1f, infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "v")
     Box(Modifier.size(size.dp).graphicsLayer { alpha = v; scaleX = 0.75f + 0.25f * v; scaleY = 0.75f + 0.25f * v }.clip(CircleShape).background(color))
@@ -568,9 +577,9 @@ private fun StepRow(st: Step, busy: Boolean) {
 /** A turning ring: one arc rotated on the GPU, nothing laid out again. */
 @Composable
 private fun Spinner(color: Color) {
-    val tr = rememberInfiniteTransition(label = "spin")
-    val a by tr.animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = androidx.compose.animation.core.LinearEasing)), label = "a")
-    Canvas(Modifier.size(20.dp).graphicsLayer { rotationZ = a }) {
+    val a: androidx.compose.runtime.State<Float>? = if (motionOn()) rememberInfiniteTransition(label = "spin")
+        .animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = androidx.compose.animation.core.LinearEasing)), label = "a") else null   // animations off: a still arc
+    Canvas(Modifier.size(20.dp).graphicsLayer { rotationZ = a?.value ?: 0f }) {
         val w = 2.4.dp.toPx()
         drawCircle(color.copy(alpha = 0.25f), radius = size.minDimension / 2 - w / 2, style = Stroke(w))
         drawArc(color, 0f, 100f, false, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), style = Stroke(w, cap = StrokeCap.Round))
