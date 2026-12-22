@@ -73,6 +73,7 @@ main.flush { padding: 0; overflow: hidden; }
 input[type=range] { padding: 0; accent-color: var(--clay); border: 0; background: none; }
 .toggle { width: 42px; height: 24px; border-radius: 12px; background: var(--line); position: relative; padding: 0; border: 0; flex: none; }
 .toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--card); transition: transform .12s; }
+.toggle::before { content: ""; position: absolute; inset: -4px; } /* 32 px hit area, nothing drawn */
 .toggle.on { background: var(--clay); } .toggle.on::after { transform: translateX(18px); }
 .err { color: var(--clay); }
 .previews { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
@@ -125,7 +126,7 @@ button.chip.sm { border-radius: 999px; padding: 4px 11px; font-size: 12px; }
 .side { gap: 6px; }
 .side .gl { margin: 10px 4px 2px; }
 .ghead { display: flex; align-items: center; gap: 6px; padding: 8px 6px 4px; margin-top: 8px; font-weight: 600; font-size: 13px; cursor: pointer; color: var(--ink); }
-.ghead .chev { width: 12px; color: var(--muted); }
+.ghead { min-height: 32px; } .ghead .chev { width: 12px; color: var(--muted); }
 .item .ititle { display: flex; align-items: center; min-width: 0; }
 .chat-head { padding: 14px 26px; }
 .msgs { padding: 0; }
@@ -198,6 +199,7 @@ html[data-palette="system"] .chip.on, html[data-palette="system"] button.primary
 #nav .brand-row { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 14px 10px; }
 #nav .brand-row .brand { padding: 0; display: flex; align-items: center; gap: 10px; }
 .navtoggle { background: none !important; border: 1px solid var(--line) !important; color: var(--muted) !important; width: 26px; height: 26px; padding: 0 !important; border-radius: 8px !important; line-height: 1; text-align: center !important; justify-content: center; }
+.navtoggle { position: relative; } .navtoggle::before { content: ""; position: absolute; inset: -4px; } /* 32 px+ hit area, nothing drawn */
 .navtoggle:hover { color: var(--clay) !important; border-color: var(--clay) !important; }
 #nav.collapsed { width: 66px; padding: 22px 9px; }
 #nav.collapsed .lbl { display: none; }
