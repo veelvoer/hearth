@@ -177,6 +177,13 @@ jobs:
           cd out
           for f in web-*; do [ -e "$f" ] || continue; m="${f#web-}"; if [ -e "$m" ]; then rm "$f"; else mv "$f" "$m"; echo "native build missing, using the web-based file: $m"; fi; done
           ls -la
+      - name: Sign the checksum files (ed25519; the apps check them with the public key they carry)
+        env: { UPDATE_SIGNING_KEY: "${{ secrets.UPDATE_SIGNING_KEY }}" }
+        run: |
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then echo "UPDATE_SIGNING_KEY is not set: this release is not signed"; exit 0; fi
+          umask 077; printf '%s\n' "$UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/sign.pem"
+          for f in out/*.sha256; do openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/sign.pem" -in "$f" -out "$f.sig"; done
+          rm -f "$RUNNER_TEMP/sign.pem"; ls out/*.sig
       - name: The notes of this version become the text of the release
         run: cp "release-notes/${GITHUB_REF_NAME#v}.md" NOTES.md
       - uses: softprops/action-gh-release@v2

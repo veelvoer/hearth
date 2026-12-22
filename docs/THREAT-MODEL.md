@@ -33,7 +33,7 @@ What Hearth protects, from whom, and what it does not. It covers the two ways to
 - **Pairing links and QR codes** only fill in a confirmation screen on the phone: nothing is saved until you tap Add and the server has answered with that key. Do not add a server you did not set up yourself.
 - **LAN traffic is plain HTTP.** On a shared network someone can read the key as it travels. Use public mode (HTTPS) or a private network such as Tailscale when the network is not yours. The Android app allows cleartext traffic for this reason; Android cannot limit it to local addresses only.
 - **The pairing link** (`--show-link`) contains the permanent key. Use it only on a screen nobody else sees; prefer the 6-digit code.
-- **Releases are not signed.** The checksum comes from the same GitHub release as the files, so a compromised release account defeats it. Signing with a key kept off GitHub is the next step.
+- **Release signing.** From 1.51.47 the release workflow signs each checksum file with an ed25519 key (`*.sha256.sig`); the relays and the installer check it with the public key they carry and refuse a signature that does not match. Two limits: the private key is a GitHub Actions secret, so someone with full control of the repository could still sign; and an older release without a signature is still accepted (checksum only), so an attacker who can delete the `.sig` file falls back to checksum-only. The desktop app's own updater relies on GitHub's sha256 digest of each file.
 - **A compromised machine** (malware, an attacker with a shell) has the key and the projects by definition.
 - **Claude Code itself.** What Claude is allowed to do is decided by the permission mode of each chat. Hearth does not sandbox it.
 

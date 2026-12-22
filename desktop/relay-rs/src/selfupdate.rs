@@ -17,6 +17,16 @@ pub async fn latest() -> Result<Value, String> {
 pub fn asset_name() -> &'static str {
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) { "hearth-relay-linux-x64" } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) { "hearth-relay-linux-arm64" } else { "" }
 }
+/// The public half of the release signing key (ed25519); the private half is not in this repository.
+const UPDATE_KEY: &str = "dZTMd5saqTDjzPFdEvqco6AWIk70VZmD+BG5Q7WJzQQ=";
+pub fn signed_by_hearth(data: &[u8], sig: &[u8]) -> bool {
+    use base64::Engine;
+    let Ok(k) = base64::engine::general_purpose::STANDARD.decode(UPDATE_KEY) else { return false };
+    let Ok(k): Result<[u8; 32], _> = k.try_into() else { return false };
+    let Ok(vk) = ed25519_dalek::VerifyingKey::from_bytes(&k) else { return false };
+    let Ok(s): Result<[u8; 64], _> = sig.try_into() else { return false };
+    vk.verify_strict(data, &ed25519_dalek::Signature::from_bytes(&s)).is_ok()
+}
 /// Downloads the program of release `tag`, checks it, and puts it in place of the running one. The caller restarts.
 pub async fn apply(tag: &str) -> Result<String, String> {
     if !regex::Regex::new(r"^v\d+\.\d+\.\d+$").unwrap().is_match(tag) { return Err("bad version".into()); }
@@ -25,6 +35,11 @@ pub async fn apply(tag: &str) -> Result<String, String> {
     let base = format!("https://github.com/{REPO}/releases/download/{tag}/");
     let c = client();
     let sums = c.get(format!("{base}hearth-relay.sha256")).timeout(std::time::Duration::from_secs(60)).send().await.map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
+    let sig = c.get(format!("{base}hearth-relay.sha256.sig")).timeout(std::time::Duration::from_secs(60)).send().await.map_err(|e| e.to_string())?;
+    if sig.status().is_success() {   // a release that carries a signature must match it; an older one without is still taken (checksum only)
+        let sig = sig.bytes().await.map_err(|e| e.to_string())?;
+        if !signed_by_hearth(sums.as_bytes(), &sig) { return Err("the update is not signed by Hearth, so it was not installed".into()); }
+    } else if sig.status().as_u16() != 404 { return Err(format!("could not fetch the signature ({})", sig.status())); }
     let line = sums.lines().find(|l| l.trim().ends_with(&format!(" {name}")) || l.trim().ends_with(&format!("*{name}"))).ok_or(format!("this release has no {name}"))?;
     let bin = c.get(format!("{base}{name}")).timeout(std::time::Duration::from_secs(300)).send().await.map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string())?;
     if sha256_hex(&bin) != line.split_whitespace().next().unwrap_or("") { return Err("the download did not match its checksum".into()); }
@@ -42,6 +57,14 @@ pub async fn apply(tag: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn signature_checks() {
+        use base64::Engine;
+        let sig = base64::engine::general_purpose::STANDARD.decode("nfmFuMMJu4splh3Ep4j2HPr+qBbsrL1c8/RSXazLtC/ASj5vTizkEasL7AlbL50h2gaqmeG/q7B1s8KpH8UVDw==").unwrap();
+        assert!(super::signed_by_hearth(b"hearth signature test\n", &sig));
+        assert!(!super::signed_by_hearth(b"hearth signature test!\n", &sig));
+        assert!(!super::signed_by_hearth(b"hearth signature test\n", &sig[..63]));
+    }
     // The JS selfupdate module had no test file of its own (updater-flow.test.js covered it through Electron); these cover its version rule.
     use super::*;
     #[test] fn a_higher_version_is_newer() { assert!(newer("1.40.1", "1.40.0") && newer("1.41.0", "1.40.9") && newer("2.0.0", "1.99.99")); }

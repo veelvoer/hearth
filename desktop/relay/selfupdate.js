@@ -37,6 +37,16 @@ async function latest() {
 const run = (cmd, args, o = {}) => new Promise((resolve) => { const p = spawn(cmd, args, o); let out = ''; p.stdout && p.stdout.on('data', (d) => { out += d; }); p.stderr && p.stderr.on('data', (d) => { out += d; }); p.on('error', (e) => resolve({ ok: false, out: e.message })); p.on('close', (c) => resolve({ ok: c === 0, out })); });
 
 /** Replaces the program files in relayDir with the ones of release `tag`. Returns the new version. The caller restarts the program. */
+// The public half of the release signing key (ed25519). Releases sign their checksum files with the private half, which is not in this repository.
+const UPDATE_KEY = 'dZTMd5saqTDjzPFdEvqco6AWIk70VZmD+BG5Q7WJzQQ=';
+/** A release that carries a signature must match it; an older release without one is still taken (checksum only). */
+async function checkSignature(data, sigUrl) {
+  let sig; try { sig = await readAll(await get(sigUrl)); } catch (e) { if (/GitHub said 404/.test(String(e.message))) return false; throw e; }
+  const key = crypto.createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(UPDATE_KEY, 'base64')]), format: 'der', type: 'spki' });
+  if (!crypto.verify(null, data, key, sig)) throw new Error('the update is not signed by Hearth, so it was not installed');
+  return true;
+}
+
 async function apply(tag, relayDir) {
   if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error('bad version');
   try { fs.accessSync(relayDir, fs.constants.W_OK); } catch { throw new Error('This installation cannot update itself. On the server run: hearth-server update'); }
@@ -46,7 +56,9 @@ async function apply(tag, relayDir) {
     const rel = `https://github.com/${REPO}/releases/download/${tag}`;
     let bundle = null;
     try {
-      const sum = (await readAll(await get(rel + '/hearth-relay-js.sha256'))).toString().trim().split(/\s+/)[0];
+      const sumFile = await readAll(await get(rel + '/hearth-relay-js.sha256'));
+      await checkSignature(sumFile, rel + '/hearth-relay-js.sha256.sig');
+      const sum = sumFile.toString().trim().split(/\s+/)[0];
       if (!/^[0-9a-f]{64}$/.test(sum)) throw new Error('the checksum of the update is not readable');
       const data = await readAll(await get(rel + '/hearth-relay-js.tar.gz', { ms: 60000 }));
       if (crypto.createHash('sha256').update(data).digest('hex') !== sum) throw new Error('the update does not match its checksum, so it was not installed');

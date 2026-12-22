@@ -57,6 +57,14 @@ else
   case "$REF" in v[0-9]*)
     base="${HEARTH_RELEASE_BASE:-https://github.com/$REPO/releases/download/$REF}"
     if curl -fsSL "$base/hearth-relay-js.sha256" -o "$DEST/.sum" 2>/dev/null && curl -fsSL "$base/hearth-relay-js.tar.gz" -o "$tgz" 2>/dev/null; then
+      if curl -fsSL "$base/hearth-relay-js.sha256.sig" -o "$DEST/.sig" 2>/dev/null; then   # a signed release: the checksum file must carry Hearth's signature (needs openssl 3)
+        if command -v openssl >/dev/null 2>&1; then
+          printf '%s\n' '-----BEGIN PUBLIC KEY-----' 'MCowBQYDK2VwAyEAdZTMd5saqTDjzPFdEvqco6AWIk70VZmD+BG5Q7WJzQQ=' '-----END PUBLIC KEY-----' > "$DEST/.pub"
+          openssl pkeyutl -verify -rawin -pubin -inkey "$DEST/.pub" -in "$DEST/.sum" -sigfile "$DEST/.sig" >/dev/null 2>&1 || die "The checksum of this Hearth release is not signed by Hearth, so I did not use it."
+          printf '  Signature checked.\n'
+        fi
+        rm -f "$DEST/.sig" "$DEST/.pub"
+      fi
       want="$(cut -d' ' -f1 "$DEST/.sum")"; sum="$(sha256sum "$tgz" | cut -d' ' -f1)"
       [ -n "$want" ] && [ "$sum" = "$want" ] || die "The download of Hearth does not match its published checksum, so I did not use it."
       tar -xz -C "$DEST" -f "$tgz" || die "The download of Hearth is damaged."
