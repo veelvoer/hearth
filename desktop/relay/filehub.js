@@ -68,8 +68,10 @@ function createHub({ root, onLog = () => {} }) {
   const manifest = () => { if (!cache || Date.now() - cacheAt > 1000) { cache = scan(root); cacheAt = Date.now(); } return cache; };
   const touch = () => { cache = null; };
   /** base: what the sending computer believes the server's copy looked like ([size, mtime] or null when it thinks there is none). If the real file is different, somebody changed it in between: that copy is kept as a conflict file, never overwritten silently. */
+  /** True when any part of the path that exists is a link: a link inside the synced folder could lead out of it. */
+  const throughLink = (rel) => { let p = root; for (const part of rel.split('/')) { p = path.join(p, part); try { if (fs.lstatSync(p).isSymbolicLink()) return true; } catch { return false; } } return false; };
   function put(rel, buf, mtime, mode, keepOld, who, base) {
-    if (!safeRel(rel)) return { error: 'bad path' };
+    if (!safeRel(rel) || throughLink(rel)) return { error: 'bad path' };
     const f = abs(root, rel);
     let changedMeanwhile = false;
     try { const st = fs.statSync(f); changedMeanwhile = base === undefined ? false : (!base || st.size !== base[0] || Math.abs(Math.floor(st.mtimeMs) - base[1]) > SLACK) && !(st.size === buf.length && Math.abs(Math.floor(st.mtimeMs) - mtime) <= SLACK); } catch { /* nothing there yet */ }
@@ -78,10 +80,10 @@ function createHub({ root, onLog = () => {} }) {
     return { ok: true };
   }
   function get(rel) {
-    if (!safeRel(rel)) return null;
+    if (!safeRel(rel) || throughLink(rel)) return null;
     const f = abs(root, rel); try { const s = fs.statSync(f); if (!s.isFile()) return null; return { body: fs.readFileSync(f), mtime: Math.floor(s.mtimeMs), mode: s.mode & 0o777 }; } catch { return null; }
   }
-  function remove(rel) { if (!safeRel(rel)) return { error: 'bad path' }; toTrash(root, rel); touch(); return { ok: true }; }
+  function remove(rel) { if (!safeRel(rel) || throughLink(rel)) return { error: 'bad path' }; toTrash(root, rel); touch(); return { ok: true }; }
   return { manifest, put, get, remove, count: () => Object.keys(manifest()).length };
 }
 

@@ -680,14 +680,15 @@ function start(opts) {
   }
 
   function emit(job, o) {
-    o.n = job.events.length;
-    if (job.events.length < 20000) job.events.push(o);
+    o.n = (job.dropped || 0) + job.events.length;
+    if (job.events.length >= 20000) { job.events.splice(0, 1000); job.dropped = (job.dropped || 0) + 1000; }   // keep the newest: the end of a run (its answer) matters most; numbers keep counting
+    job.events.push(o);
     for (const r of job.listeners) { try { r.write(JSON.stringify(o) + '\n'); } catch { /* client left */ } }
   }
   function attach(res, job, from) {
     res.on('error', () => {});   // a phone that left in the middle of a run is not a problem
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
-    for (let i = from; i < job.events.length; i++) res.write(JSON.stringify(job.events[i]) + '\n');
+    for (let i = Math.max(0, from - (job.dropped || 0)); i < job.events.length; i++) res.write(JSON.stringify(job.events[i]) + '\n');
     if (job.done) return res.end();
     job.listeners.add(res);
     const beat = setInterval(() => { try { res.write('\n'); } catch { /* gone */ } }, 15000);   // a quiet stretch (a long command) must not look like a dead connection to a proxy

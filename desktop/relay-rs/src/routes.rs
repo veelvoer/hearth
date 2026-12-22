@@ -66,7 +66,7 @@ impl Relay {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Bytes>();
         {
             let mut g = job.st.lock().unwrap();
-            for e in g.events.iter().skip(from) { let _ = tx.send(Bytes::from(format!("{e}\n"))); }
+            let skip = from.saturating_sub(g.dropped); for e in g.events.iter().skip(skip) { let _ = tx.send(Bytes::from(format!("{e}\n"))); }
             if !g.done {
                 let weak = tx.downgrade();
                 g.listeners.push(tx);   // the stream ends when the run ends (its sender goes away)

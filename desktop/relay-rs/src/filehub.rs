@@ -83,8 +83,10 @@ impl HubFiles {
     fn touch(&self) { self.cache.lock().unwrap().1 = None; }
     pub fn count(&self) -> usize { self.manifest().len() }
     /// base: what the sending computer believes the server's copy looked like (None = it thinks there is none, Some(None) = not given).
+    /// True when any part of the path that exists is a link: a link inside the synced folder could lead out of it.
+    fn through_link(&self, rel: &str) -> bool { let mut p = std::path::PathBuf::from(&self.root); for part in rel.split('/') { p.push(part); match std::fs::symlink_metadata(&p) { Ok(m) => if m.file_type().is_symlink() { return true; }, Err(_) => return false } } false }
     pub fn put(&self, rel: &str, buf: &[u8], mtime: f64, mode: u32, keep_old: bool, who: &str, base: Option<Option<(f64, f64)>>) -> Value {
-        if !safe_rel(rel) { return json!({"error": "bad path"}); }
+        if !safe_rel(rel) || self.through_link(rel) { return json!({"error": "bad path"}); }
         let f = abs(&self.root, rel);
         let mut changed_meanwhile = false;
         if let Ok(st) = std::fs::metadata(&f) {
@@ -98,11 +100,11 @@ impl HubFiles {
         match write_atomic(&f, buf, mtime, mode) { Ok(()) => { self.touch(); json!({"ok": true}) } Err(e) => json!({"error": e.to_string()}) }
     }
     pub fn get(&self, rel: &str) -> Option<(Vec<u8>, f64, u32)> {
-        if !safe_rel(rel) { return None; }
+        if !safe_rel(rel) || self.through_link(rel) { return None; }
         let f = abs(&self.root, rel); let m = std::fs::metadata(&f).ok()?; if !m.is_file() { return None; }
         Some((std::fs::read(&f).ok()?, mtime_ms(&m).floor(), mode_of(&m)))
     }
-    pub fn remove(&self, rel: &str) -> Value { if !safe_rel(rel) { return json!({"error": "bad path"}); } let _ = to_trash(&self.root, rel); self.touch(); json!({"ok": true}) }
+    pub fn remove(&self, rel: &str) -> Value { if !safe_rel(rel) || self.through_link(rel) { return json!({"error": "bad path"}); } let _ = to_trash(&self.root, rel); self.touch(); json!({"ok": true}) }
 }
 
 // ───────── computer side ─────────

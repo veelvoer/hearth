@@ -17,6 +17,7 @@ pub struct JobView { pub sid: String, pub key: String, pub error: bool, pub resu
 pub struct JobState {
     pub sid: String,
     pub events: Vec<Value>,
+    pub dropped: usize,   // events cut from the front of a very long run: numbers keep counting, so a phone that rejoins with from=n still lines up
     pub listeners: Vec<UnboundedSender<Bytes>>,
     pub done: bool,
     pub text: String,
@@ -54,9 +55,10 @@ impl Job {
     pub fn on_done(&self, f: OnDone) { self.st.lock().unwrap().on_done.push(f); }
     pub fn emit(&self, mut o: Value) {
         let mut g = self.st.lock().unwrap();
-        set(&mut o, "n", json!(g.events.len()));
+        set(&mut o, "n", json!(g.dropped + g.events.len()));
         let line = Bytes::from(format!("{}\n", o));
-        if g.events.len() < 20000 { g.events.push(o); }
+        if g.events.len() >= 20000 { g.events.drain(..1000); g.dropped += 1000; }   // keep the newest: the end of a run (its answer) matters most
+        g.events.push(o);
         g.listeners.retain(|l| l.send(line.clone()).is_ok());
     }
 }
