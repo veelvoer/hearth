@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         Store.purgeOldLogin(this)
         Ui.load(this)
+        AppLock.onCreate(this)
         handle(intent)
         setContent { ClaudeTheme { Root() } }
     }
@@ -83,6 +84,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private var liveJob: kotlinx.coroutines.Job? = null
+
+    override fun onStart() { super.onStart(); AppLock.onStart(this) }   // before the first frame: away over a minute shows the lock, not the chats
+    override fun onStop() { AppLock.onStop(); super.onStop() }
 
     override fun onPause() { Visible.now = false; liveJob?.cancel(); super.onPause() }
 
@@ -129,7 +133,7 @@ private fun Root() {
     var news by remember { mutableStateOf<List<Pair<String, List<String>>>>(emptyList()) }
     val wasOnboarded = remember { Store.onboarded(c) }   // read before the tutorial marks it
     LaunchedEffect(Unit) { news = Updates.whatsNew(c, wasOnboarded) }
-    if (news.isNotEmpty()) {
+    if (news.isNotEmpty() && !AppLock.locked) {
         androidx.compose.material3.AlertDialog(
         containerColor = MaterialTheme.colorScheme.surfaceVariant,
             onDismissRequest = { news = emptyList() },
@@ -144,9 +148,12 @@ private fun Root() {
         )
     }
     Box(Modifier.fillMaxSize().glow()) {
+        if (!AppLock.locked) Box(Modifier.fillMaxSize()) {   // locked: the app is not drawn at all (no dialog of it can show over the lock either); it starts fresh after unlocking
         if (tour) Welcome { Store.setOnboarded(c, true); tour = false; (c as? MainActivity)?.askNotifications(); if (it) Tour.start() } else Main()
         TourOverlay()
         Ui.pendingPair?.let { PairConfirm(it, Ui.pendingPairCode) { Ui.pendingPair = null; Ui.pendingPairCode = null } }   // also over the first-run setup, where a QR can be scanned
+        }
+        if (AppLock.locked) LockScreen()
     }
 }
 
@@ -166,6 +173,7 @@ private fun Main() {
             Txt("Call with Claude · tap to return", T.small, color = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.weight(1f))
             Txt("End", T.small.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.clickable { CallSession.end() })
         }
+        if (!Ui.chatOpen) LockOfferCard()
         val backdrop = remember { Backdrop() }
         Box(Modifier.weight(1f)) { androidx.compose.runtime.CompositionLocalProvider(LocalBackdrop provides backdrop) {
             androidx.compose.animation.AnimatedContent(targetState = tab, modifier = if (Fx.m3 && Fx.glass) Modifier.fillMaxSize().backdropSource(backdrop) else Modifier, label = "tab", transitionSpec = {   // the page slides the way the tab bar moves

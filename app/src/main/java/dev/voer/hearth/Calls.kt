@@ -117,7 +117,8 @@ object Calls {
         if (e.kind == "permission" && e.req.isNotEmpty()) {
             fun act(behavior: String, label: String, code: Int) = NotificationCompat.Action.Builder(0, label, PendingIntent.getBroadcast(c, nid + code,
                 Intent(c, CallReceiver::class.java).setAction("decide").putExtra("host", m.host).putExtra("req", e.req).putExtra("behavior", behavior).putExtra("nid", nid), fl)).build()
-            b.addAction(act("allow", "Allow", 1)).addAction(act("deny", "Deny", 2))
+            // with the app lock on, Allow opens Hearth (the lock first) instead of allowing from the notification; Deny is safe in one tap
+            b.addAction(if (Store.appLock(c)) NotificationCompat.Action.Builder(0, "Allow…", open).build() else act("allow", "Allow", 1)).addAction(act("deny", "Deny", 2))
         }
         if (e.kind == "support" && e.req.isNotEmpty()) {   // a support mail: give it to Claude, put it on your list (Google Tasks), or ignore it
             fun act(behavior: String, label: String, code: Int) = NotificationCompat.Action.Builder(0, label, PendingIntent.getBroadcast(c, nid + code,
@@ -132,7 +133,7 @@ object Calls {
         if (e.kind == "request" && e.req.isNotEmpty() && e.forMember.isEmpty()) {   // a friend asks to use your Claude: run it as it is (plan only) or say no, right from the notification
             fun act(behavior: String, label: String, code: Int) = NotificationCompat.Action.Builder(0, label, PendingIntent.getBroadcast(c, nid + code,
                 Intent(c, CallReceiver::class.java).setAction("decide").putExtra("host", m.host).putExtra("req", e.req).putExtra("behavior", behavior).putExtra("nid", nid), fl)).build()
-            b.addAction(act("allow", "Run it (plan only)", 1)).addAction(act("deny", "Deny", 2))
+            b.addAction(if (Store.appLock(c)) NotificationCompat.Action.Builder(0, "Open to decide", open).build() else act("allow", "Run it (plan only)", 1)).addAction(act("deny", "Deny", 2))
         }
         runCatching { c.getSystemService(NotificationManager::class.java).notify(nid, b.build()) }
     }
@@ -259,6 +260,16 @@ class CallReceiver : BroadcastReceiver() {
             i.getStringExtra("kind") == "permission" -> "deny"   // declining a permission call denies it
             else -> return
         }
+        if (behavior == "allow" && Store.appLock(c)) {   // an Allow from a notification posted before the lock was on: it must go through the lock too
+            runCatching {
+                Calls.channels(c)
+                val open = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+                c.getSystemService(NotificationManager::class.java).notify(i.getIntExtra("nid", 0), NotificationCompat.Builder(c, Calls.MSG).setSmallIcon(R.drawable.ic_stat)
+                    .setContentTitle("Hearth is locked").setContentText("Open Hearth to allow it. Nothing was decided yet.")
+                    .setContentIntent(open).setAutoCancel(true).build())
+            }
+            return
+        }
         val pr = goAsync()
         Thread {
             runCatching { CallApi.decide(m, req, behavior) }.onFailure {   // a tap that did not arrive must not look like it did: Claude would keep waiting
@@ -311,7 +322,8 @@ class CallActivity : ComponentActivity() {
                     Txt(x.getStringExtra("text").orEmpty(), T.body, muted = true)
                     Spacer(Modifier.height(36.dp))
                     if (kind == "permission" && req.isNotEmpty()) {
-                        Button("Allow", Modifier.fillMaxWidth()) { decide("allow") }
+                        if (Store.appLock(this@CallActivity)) Button("Open to allow", Modifier.fillMaxWidth()) { openChat() }   // app lock on: allowing goes through the lock
+                        else Button("Allow", Modifier.fillMaxWidth()) { decide("allow") }
                         Spacer(Modifier.height(10.dp))
                         TextAction("Deny") { decide("deny") }
                         Spacer(Modifier.height(10.dp))
