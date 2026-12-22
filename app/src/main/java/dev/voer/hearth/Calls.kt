@@ -62,7 +62,7 @@ object CallApi {
 object Calls {
     private const val CALL = "call"
     private const val LISTEN = "listen"
-    private const val MSG = "claude_messages"   // a new channel: the old ones were silent (Android keeps a channel's importance once made)
+    internal const val MSG = "claude_messages"   // a new channel: the old ones were silent (Android keeps a channel's importance once made)
     private const val REQ = "requests"
 
     fun channels(c: Context) {
@@ -112,7 +112,7 @@ object Calls {
         }
         val isReq = e.kind == "request" || ((e.kind == "support" || e.kind == "limit") && e.req.isNotEmpty())   // things that wait for your decision pop up, whatever the status bar setting is
         val b = NotificationCompat.Builder(c, if (isReq) REQ else MSG).setSmallIcon(R.drawable.ic_stat).setContentTitle(title)
-            .setContentText(e.text.ifEmpty { e.title }).setStyle(NotificationCompat.BigTextStyle().bigText(e.text.ifEmpty { e.title }))
+            .setContentText(e.text.ifEmpty { e.tool.ifEmpty { e.title } }).setStyle(NotificationCompat.BigTextStyle().bigText(e.text.ifEmpty { e.tool.ifEmpty { e.title } }))   // a permission reads "Bash: rm -rf build"
             .setContentIntent(open).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH).setDefaults(NotificationCompat.DEFAULT_ALL)
         if (e.kind == "permission" && e.req.isNotEmpty()) {
             fun act(behavior: String, label: String, code: Int) = NotificationCompat.Action.Builder(0, label, PendingIntent.getBroadcast(c, nid + code,
@@ -260,7 +260,18 @@ class CallReceiver : BroadcastReceiver() {
             else -> return
         }
         val pr = goAsync()
-        Thread { runCatching { CallApi.decide(m, req, behavior) }; pr.finish() }.start()
+        Thread {
+            runCatching { CallApi.decide(m, req, behavior) }.onFailure {   // a tap that did not arrive must not look like it did: Claude would keep waiting
+                runCatching {
+                    Calls.channels(c)
+                    val open = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+                    c.getSystemService(NotificationManager::class.java).notify(i.getIntExtra("nid", 0), NotificationCompat.Builder(c, Calls.MSG).setSmallIcon(R.drawable.ic_stat)
+                        .setContentTitle("Your answer did not reach ${m.name}").setContentText("Open Hearth and answer there. Nothing was decided yet.")
+                        .setContentIntent(open).setAutoCancel(true).build())
+                }
+            }
+            pr.finish()
+        }.start()
     }
 }
 
