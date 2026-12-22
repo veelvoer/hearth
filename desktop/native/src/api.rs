@@ -293,6 +293,25 @@ impl Api {
         });
     }
     /// Downloads the new app, puts it in place of this one and starts it.
+    /// Checks a downloaded app file against the release's checksum list and, when the release is signed, Hearth's signature on that list.
+    /// Releases from before these files existed are taken as they are (only their size is checked, as before).
+    fn verify_download(ver: &str, name: &str, file: &std::path::Path) -> Result<(), String> {
+        let base = format!("https://github.com/veelvoer/hearth/releases/download/v{ver}/");
+        let sums = match ureq::get(&format!("{base}hearth-desktop.sha256")).timeout(Duration::from_secs(60)).call() {
+            Ok(r) => r.into_string().map_err(|e| e.to_string())?,
+            Err(ureq::Error::Status(404, _)) => return Ok(()),
+            Err(e) => return Err(format!("Could not check the download: {e}")),
+        };
+        match ureq::get(&format!("{base}hearth-desktop.sha256.sig")).timeout(Duration::from_secs(60)).call() {
+            Ok(r) => { let mut sig = Vec::new(); std::io::Read::read_to_end(&mut r.into_reader(), &mut sig).map_err(|e| e.to_string())?; if !hearth_relay::selfupdate::signed_by_hearth(sums.as_bytes(), &sig) { return Err("The update is not signed by Hearth, so it was not installed.".into()); } }
+            Err(ureq::Error::Status(404, _)) => {}
+            Err(e) => return Err(format!("Could not check the download: {e}")),
+        }
+        let want = sums.lines().find(|l| l.trim_end().ends_with(&format!(" {name}")) || l.trim_end().ends_with(&format!("*{name}"))).and_then(|l| l.split_whitespace().next()).ok_or("This release has no checksum for this file, so it was not installed.")?;
+        let got = hearth_relay::util::sha256_hex(&std::fs::read(file).map_err(|e| e.to_string())?);
+        if got != want { return Err("The download does not match its checksum, so it was not installed.".into()); }
+        Ok(())
+    }
     pub fn install_update(self: &Arc<Self>, ver: String) {
         let me = self.clone();
         std::thread::spawn(move || {
@@ -305,6 +324,7 @@ impl Api {
                     let r = ureq::get(&url).timeout(Duration::from_secs(600)).call().map_err(|e| format!("Download failed: {e}"))?;
                     let tmp = exe.with_extension("new");
                     { let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?; let n = std::io::copy(&mut r.into_reader(), &mut f).map_err(|e| e.to_string())?; if n < 5_000_000 { let _ = std::fs::remove_file(&tmp); return Err("The download is too small. Try again later.".into()); } }
+                    if let Err(e) = Self::verify_download(&ver, &format!("Hearth-{ver}-linux-x86_64.AppImage"), &tmp) { let _ = std::fs::remove_file(&tmp); return Err(e); }
                     use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
                     std::fs::rename(&tmp, &exe).map_err(|e| e.to_string())?;
                     std::process::Command::new(&exe).spawn().map_err(|e| e.to_string())?; Ok(())
@@ -324,6 +344,7 @@ impl Api {
                     let r = ureq::get(&format!("https://github.com/veelvoer/hearth/releases/download/v{ver}/{name}")).timeout(Duration::from_secs(900)).call().map_err(|e| format!("Download failed: {e}"))?;
                     let file = tmp.join(&name);
                     { let mut f = std::fs::File::create(&file).map_err(|e| e.to_string())?; let n = std::io::copy(&mut r.into_reader(), &mut f).map_err(|e| e.to_string())?; if n < 3_000_000 { return Err("The download is too small. Try again later.".into()); } }
+                    if let Err(e) = Self::verify_download(&ver, &name, &file) { let _ = std::fs::remove_file(&file); return Err(e); }
                     if installed {
                         // the installer runs quietly, then the app starts again
                         std::process::Command::new("cmd").raw_arg(format!("/c start /wait \"\" \"{}\" /S && start \"\" \"{}\"", file.display(), exe.display())).creation_flags(0x0800_0000).spawn().map_err(|e| e.to_string())?;

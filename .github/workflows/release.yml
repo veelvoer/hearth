@@ -177,6 +177,8 @@ jobs:
           cd out
           for f in web-*; do [ -e "$f" ] || continue; m="${f#web-}"; if [ -e "$m" ]; then rm "$f"; else mv "$f" "$m"; echo "native build missing, using the web-based file: $m"; fi; done
           ls -la
+      - name: Checksums of the desktop apps (the desktop updater checks them)
+        run: cd out && sha256sum Hearth-*.AppImage Hearth-*.exe > hearth-desktop.sha256 && cat hearth-desktop.sha256
       - name: Sign the checksum files (ed25519; the apps check them with the public key they carry)
         env: { UPDATE_SIGNING_KEY: "${{ secrets.UPDATE_SIGNING_KEY }}" }
         run: |
