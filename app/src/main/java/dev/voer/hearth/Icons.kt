@@ -29,8 +29,8 @@ private val GLYPH_PATHS = HashMap<String, Path>()   // parsed once, drawn many t
 
 /** Line icons from Lucide (lucide.dev, ISC license), drawn from their path data so the app needs no icon library. */
 @Composable
-fun Glyph(name: String, size: Dp = 20.dp, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
-    Canvas(Modifier.size(size)) {
+fun Glyph(name: String, size: Dp = 20.dp, color: Color = MaterialTheme.colorScheme.onSurfaceVariant, desc: String? = null) {
+    Canvas(Modifier.size(size).let { m -> if (desc != null) m.semantics { contentDescription = desc } else m }) {
         val u = this.size.width / 24f
         fun svg(d: String) = withTransform({ scale(u, u, Offset.Zero) }) {
             drawPath(GLYPH_PATHS.getOrPut(d) { PathParser().parsePathString(d).toPath() }, color, style = Stroke(2f, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))

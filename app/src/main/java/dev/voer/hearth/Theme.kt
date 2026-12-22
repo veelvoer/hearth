@@ -229,7 +229,7 @@ fun Modifier.pressable(onLong: (() -> Unit)? = null, shape: androidx.compose.ui.
     val m3 = Fx.m3
     val ind = if (m3) androidx.compose.material3.ripple() else null   // Material 3 answers a touch with a ripple, not with a shrinking card
     val s by animateFloatAsState(if (pressed && Fx.motion && !calm && !m3) 0.96f else 1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium), label = "press")
-    graphicsLayer { scaleX = s; scaleY = s }.let { m -> if (onLong == null) m.clickable(interactionSource = src, indication = ind, onClick = { hap.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); onClick() }) else m.combinedClickable(interactionSource = src, indication = ind, onClick = { hap.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); onClick() }, onLongClick = { hap.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onLong() }) }
+    graphicsLayer { scaleX = s; scaleY = s }.minimumInteractiveComponentSize().let { m -> if (onLong == null) m.clickable(interactionSource = src, indication = ind, role = androidx.compose.ui.semantics.Role.Button, onClick = { hap.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); onClick() }) else m.combinedClickable(interactionSource = src, indication = ind, role = androidx.compose.ui.semantics.Role.Button, onClick = { hap.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); onClick() }, onLongClick = { hap.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onLong() }) }
 }
 
 @Composable
