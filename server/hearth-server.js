@@ -3,6 +3,9 @@
 /* Hearth server installer. A friendly text screen (TUI) that sets up everything on a server.
      node hearth-server.js            install (asks simple questions)
      hearth-server code               show a fresh code to connect a phone or computer
+     hearth-server devices            list paired devices and limited keys
+     hearth-server forget <id|all>    cut off one device (or all paired devices), e.g. a lost phone
+     hearth-server new-key            replace the owner key (devices paired with it must pair again)
      hearth-server status | update | uninstall
    Options for scripts: --yes --mode direct|docker --address auto|none|<domain> --name <text> --prefix <dir> --dry-run
    No packages needed: this file only uses what comes with Node.js. */
@@ -423,6 +426,29 @@ async function showCode(meta, first) {
   if (first) say('Have fun! 🔥');
 }
 
+/** The relay's settings file (relay.json): read and written as the service user's file, so the service can still read it. */
+const relayCfgFile = (meta) => path.join(meta.cfgDir, 'relay.json');
+function readRelayCfg(meta) {
+  const f = relayCfgFile(meta);
+  const r = PREFIX || isRoot ? { stdout: (() => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } })() } : spawnSync('sh', ['-c', `${sudoPrefix().join(' ')} cat '${f}'`], { encoding: 'utf8' });
+  try { return JSON.parse(r.stdout); } catch { return null; }
+}
+async function writeRelayCfg(meta, c) {
+  const f = relayCfgFile(meta), text = JSON.stringify(c);
+  if (DRY) { console.log('  ' + dim(`[dry run] write ${f}`)); return; }
+  if (PREFIX) { fs.writeFileSync(f, text, { mode: 0o600 }); return; }
+  const tmp = path.join(os.tmpdir(), 'hearth-' + process.pid + '-' + require('crypto').randomBytes(8).toString('hex')); fs.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' });
+  const r = await run('Save the settings', 'sh', ['-c', `install -m 600 -o "$(stat -c %u '${f}')" -g "$(stat -c %g '${f}')" '${tmp}' '${f}'`], { sudo: !isRoot }); fs.rmSync(tmp, { force: true });
+  if (!r.ok) throw new Error('could not write ' + f + ': ' + r.out);
+}
+const ago = (ms) => { if (!ms) return 'never'; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
+async function restartHearth(meta) {
+  if (PREFIX) { ok('Test folder: nothing restarted.'); return; }
+  if (meta.mode === 'docker') await must('Restart Hearth', 'docker', ['compose', 'restart'], { sudo: true, cwd: INSTALL_DIR });
+  else await must('Restart Hearth', 'systemctl', ['restart', INSTANCE], { sudo: true });
+  for (let i = 0; i < 20 && !(await tcpUp()); i++) await new Promise((r) => setTimeout(r, 1000));
+}
+
 async function main() {
   if (cmd !== 'install') {   // which Hearth on this server? the one named by --instance, else the one of this user, else the only one
     const all = findInstances(), me = process.env.SUDO_USER || os.userInfo().username;
@@ -433,6 +459,30 @@ async function main() {
   if (cmd === 'install') return install();
   if (!meta) { bad('Hearth is not installed here yet. Run the installer first.'); process.exit(1); }
   if (cmd === 'code' || cmd === 'link') { banner(); return showCode(meta, false); }
+  if (cmd === 'devices' || cmd === 'forget' || cmd === 'new-key') {   // who can reach this server, cutting off a lost device, and a new owner key: works without any device at hand
+    banner();
+    const c = readRelayCfg(meta);
+    if (!c) { bad('I could not read the settings in ' + relayCfgFile(meta) + '.'); process.exit(1); }
+    const keys = Array.isArray(c.keys) ? c.keys : [];
+    if (cmd === 'devices') {
+      if (!keys.length) say('No paired devices or limited keys yet. Devices paired before device keys existed use the owner key (see  ' + binOf(INSTANCE) + ' new-key).');
+      for (const k of keys) console.log('  ' + bold(String(k.id).padEnd(10)) + String(k.name || '').padEnd(24) + (k.scope === 'device' ? 'device ' : 'limited') + '  last seen ' + ago(k.lastSeen) + (k.lastIp ? ' from ' + k.lastIp : ''));
+      gap(); say(dim('Remove one with  ' + binOf(INSTANCE) + ' forget <id>, all paired devices with  ' + binOf(INSTANCE) + ' forget all.')); return undefined;
+    }
+    if (cmd === 'forget') {
+      const what = (argv.slice(argv.indexOf(cmd) + 1).find((a, i, l) => !a.startsWith('--') && !(i > 0 && l[i - 1].startsWith('--') && VALUED.includes(l[i - 1].slice(2))))) || '';
+      if (!what) { bad('Say which:  ' + binOf(INSTANCE) + ' forget <id>  or  ' + binOf(INSTANCE) + ' forget all  (see  ' + binOf(INSTANCE) + ' devices)'); process.exit(1); }
+      const rest = what === 'all' ? keys.filter((k) => k.scope !== 'device') : keys.filter((k) => k.id !== what);
+      if (rest.length === keys.length) { bad(what === 'all' ? 'There are no paired devices to remove.' : 'No device or key with id ' + what + '.'); process.exit(1); }
+      await writeRelayCfg(meta, { ...c, keys: rest });
+      ok(what === 'all' ? 'Removed ' + (keys.length - rest.length) + ' paired device(s). They must pair again.' : 'Removed. That device or key no longer gets in.');
+      say(dim('Devices paired before device keys existed use the owner key: to cut those off too, run  ' + binOf(INSTANCE) + ' new-key.')); return undefined;
+    }
+    await writeRelayCfg(meta, { ...c, token: require('crypto').randomBytes(32).toString('base64url') });   // never printed
+    ok('The owner key was replaced. Every device that used the old key must pair again (devices with their own device key keep working).');
+    await restartHearth(meta);
+    say(dim('Connect a device again with  ' + binOf(INSTANCE) + ' code.')); return undefined;
+  }
   if (cmd === 'status') {
     banner(); const up = await tcpUp(); (up ? ok : bad)(up ? 'Hearth is running at ' + meta.url : 'Hearth is not answering.');
     say(dim(meta.mode === 'docker' ? `Docker folder: ${INSTALL_DIR}` : `Logs: sudo journalctl -u ${INSTANCE} -n 30`)); return undefined;
@@ -497,6 +547,6 @@ async function main() {
     await run('Remove the program files', 'sh', ['-c', `rm -rf '${INSTALL_DIR}/relay' '${INSTALL_DIR}/installer' '${INSTALL_DIR}/install.json' /usr/local/bin/${binOf(INSTANCE)} /etc/caddy/${INSTANCE}.d`], { sudo: true });
     ok('Hearth is removed.'); return undefined;
   }
-  say('Commands:  code (address, code and link for a new device) · status · restart · stop · start · logs · update · uninstall'); return undefined;
+  say('Commands:  code (address, code and link for a new device) · devices · forget <id|all> · new-key · status · restart · stop · start · logs · update · uninstall'); return undefined;
 }
 main().then(() => process.exit(0), (e) => { bad(e.message); process.exit(1); });
