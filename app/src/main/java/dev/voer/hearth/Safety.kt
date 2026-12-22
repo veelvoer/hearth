@@ -329,7 +329,7 @@ fun DevicesCard() {
         title = { Txt("Remove every device?", T.h2) },
         text = { Txt("Every paired phone and computer loses access to your server right away, this phone too if it was paired. Each one has to pair again before it can be used.\n\nThis phone keeps working only if it uses the server's main key. If you are not sure, keep a way to pair again ready (the desktop app or the server's pairing code).", T.body) },
         confirmButton = { TextAction("Remove all") { all = false; val h = hub ?: return@TextAction; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.revokeAllDevices(h) } }.onSuccess { n -> done = "Removed $n device" + (if (n == 1) "" else "s") + "."; load() }.onFailure { err = friendlyError(it, h.name) } } } },
-        dismissButton = { TextAction("Cancel") { all = false } }) }
+        dismissButton = { TextAction("Cancel") { all = false } })
 }
 
 @Composable
