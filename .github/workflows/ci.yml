@@ -69,6 +69,8 @@ jobs:
         run: node desktop/test/extras.test.js
       - name: Events replay test
         run: node desktop/test/events-replay.test.js
+      - name: Chat branches test (git worktrees)
+        run: node desktop/test/worktrees.test.js
       - name: Limited keys test
         run: node desktop/test/limited-keys.test.js
       - name: Git diff path test
