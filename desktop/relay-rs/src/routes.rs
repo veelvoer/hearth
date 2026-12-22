@@ -299,6 +299,8 @@ impl Relay {
             ("stats", _) => { let d = qn("days").filter(|x| *x != 0.0).unwrap_or(30.0).clamp(1.0, 3650.0) as i64; return j(200, tokio::task::spawn_blocking(move || crate::core::stats(d)).await.unwrap_or_default()); }
             ("commands", _) => { let cwd = q.qs("cwd"); let c = if !cwd.is_empty() && (self.root.is_none() || self.ok_dir(&cwd)) { cwd } else { String::new() }; return j(200, crate::tools::commands(&c, find_claude().as_deref()).await); }
             ("projects", "") if n == 1 => return j(200, self.list_projects()),
+            ("branches", _) => { let c = q.qs("cwd"); if !self.ok_repo(&c) { return j(403, json!({"error": "that project is outside the projects folder"})); } return j(200, tokio::task::spawn_blocking(move || crate::worktrees::branches(&c)).await.unwrap_or_default()); }
+            ("worktrees", "") if n == 1 => { let c = q.qs("cwd"); if !self.ok_repo(&c) { return j(403, json!({"error": "that project is outside the projects folder"})); } return j(200, tokio::task::spawn_blocking(move || crate::worktrees::list(&c, &chats_in)).await.unwrap_or_default()); }
             ("usage", _) => return j(200, self.usage.lock().unwrap().clone()),
             ("weekplan", _) => { self.roll_week(); return j(200, self.week_plan(qn("tz").unwrap_or(0.0))); }
             ("projects", "exists") => { let c = q.qs("cwd"); return j(200, json!({"exists": is_dir(Path::new(&c)) && (self.root.is_none() || self.ok_dir(&c))})); }
@@ -496,4 +498,14 @@ pub fn free_bytes(p: &str) -> Option<f64> {
         None
     }
     #[cfg(not(unix))] { let _ = p; None }
+}
+
+/// The newest chat in each of these folders (for the chat branches list).
+fn chats_in(paths: &[String]) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    if paths.is_empty() { return out; }
+    let want: std::collections::HashSet<String> = paths.iter().cloned().collect();
+    let keep = move |_f: &crate::core::FileInfo, sm: &crate::core::Summary| want.contains(&sm.cwd);
+    for x in crate::core::sessions(&Default::default(), Some(&keep), 300, &Default::default()) { out.entry(x.s("cwd")).or_insert_with(|| x.s("id")); }
+    out
 }

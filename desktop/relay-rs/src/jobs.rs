@@ -116,12 +116,20 @@ impl Relay {
         else if ["opus", "sonnet", "haiku", "fable"].contains(&model.as_str()) { args.extend(["--model".into(), if model == "fable" { "claude-fable-5-1".into() } else { model.clone() }]); }
         let effort = body.s("effort");
         if kind != "talk" && ["low", "medium", "high", "xhigh", "max"].contains(&effort.as_str()) { args.extend(["--effort".into(), effort]); }
-        let (cwd, key);
+        let (mut cwd, key);
         if sid_param == "new" {
             cwd = if is_mod { let w = crate::mods::work_dir(&self.dir); let _ = std::fs::create_dir_all(&w); let _ = std::fs::create_dir_all(crate::mods::dir(&self.dir)); w.to_string_lossy().to_string() } else if kind == "talk" { std::path::Path::new(self.root.as_deref().or(self.move_root.as_deref()).map(String::from).unwrap_or_else(|| home().to_string_lossy().to_string()).as_str()).join("Talks").to_string_lossy().to_string() } else { body.s("cwd") };
             if kind == "talk" { let _ = std::fs::create_dir_all(&cwd); }
             if !is_dir(std::path::Path::new(&cwd)) { return Err((400, "that folder doesn't exist on this computer".into())); }
             if !self.ok_dir(&cwd) { return Err((403, if self.outside_ok() { "that folder doesn't exist on this server".into() } else { "new chats must be inside the projects folder (you can allow other folders in Settings)".into() })); }
+            if kind != "talk" && !is_mod && body.g("worktree").is_object() {   // its own branch in its own folder, so other chats on this project are not in the way
+                if !self.ok_repo(&cwd) { return Err((403, "that repository is outside the projects folder".into())); }
+                let w = body.g("worktree");
+                match crate::worktrees::create(&cwd, &w.s("branch"), &w.s("base"), &body.s("text")) {
+                    Ok(r) => { self.log(&format!("chat branch {} from {}", r.s("branch"), r.s("base"))); cwd = r.s("path"); }
+                    Err((c, m)) => return Err((c, m)),
+                }
+            }
             key = format!("new-{}", rand_hex(4));
         } else {
             let Some(f) = crate::core::find_session(sid_param) else { return Err((404, "no such session".into())) };

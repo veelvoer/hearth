@@ -22,6 +22,7 @@ pub mod shares;
 pub mod tools;
 pub mod util;
 pub mod weekplan;
+pub mod worktrees;
 pub mod mcpask;
 pub mod mcpservers;
 

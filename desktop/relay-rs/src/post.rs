@@ -32,6 +32,17 @@ impl Relay {
         let gz = q.gz; let j = |code: u16, v: Value| json_resp(code, &v, gz);
         let (p0, p1, p2) = (q.p(0).to_string(), q.p(1).to_string(), q.p(2).to_string()); let n = q.n();
         if p0 == "voice" { return self.proxy_voice_pub(q).await; }
+        if p0 == "worktrees" && (n == 1 || p1 == "merge" || p1 == "remove") {   // a chat's own branch: make, merge back, remove (limited keys too: it is part of chatting)
+            let b = q.json().await; let c = b.s("cwd");
+            if !self.ok_repo(&c) { return j(403, json!({"error": "that project is outside the projects folder"})); }
+            let p1c = p1.clone();
+            let r = tokio::task::spawn_blocking(move || match p1c.as_str() {
+                "merge" => crate::worktrees::merge(&c, &b.s("path")),
+                "remove" => crate::worktrees::remove(&c, &b.s("path"), b.get("deleteBranch") == Some(&Value::Bool(true)), b.get("force") == Some(&Value::Bool(true))),
+                _ => crate::worktrees::create(&c, &b.s("branch"), &b.s("base"), &b.s("text")),
+            }).await.unwrap_or_else(|_| Err((500, "failed".into())));
+            return match r { Ok(v) => j(200, v), Err((code, m)) => j(code, json!({"error": m})) };
+        }
         if p0 == "agent" && p1 == "files" && p2 == "put" {
             let Some(h) = &self.hub_files else { return j(404, json!({"error": "this is not the server"})) };
             let Ok(data) = q.bytes(260_000_000).await else { return j(413, json!({"error": "too large"})) };

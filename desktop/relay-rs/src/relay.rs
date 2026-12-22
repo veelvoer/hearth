@@ -222,6 +222,8 @@ impl Relay {
     pub fn is_mod_dir(&self, p: &str) -> bool { !p.is_empty() && Path::new(p) == crate::mods::work_dir(&self.dir) }
     pub fn mods_off(&self) -> Vec<String> { arr(&self.read_cfg().g("modsOff")).iter().map(vstr).collect() }
     pub fn ok_dir(&self, p: &str) -> bool { self.is_mod_dir(p) || self.in_root(p) || (self.outside_ok() && is_dir(Path::new(p))) }
+    /// A project folder whose git repository (the main checkout, when it is a worktree) is allowed too.
+    pub fn ok_repo(&self, p: &str) -> bool { if p.is_empty() || !self.ok_dir(p) { return false; } let r = crate::worktrees::repo_of(p); r.is_empty() || self.ok_dir(&r) }
     pub fn encode_cwd(p: &str) -> String { p.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect() }
     pub fn claude_dir(cwd: &str) -> PathBuf { crate::core::projects_dir().join(Self::encode_cwd(cwd)) }
     /// Shown in the list: inside the projects folder, and the folder is there (or is still arriving through the file sync).
