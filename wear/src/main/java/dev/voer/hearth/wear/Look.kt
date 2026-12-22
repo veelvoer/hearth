@@ -18,6 +18,8 @@ object Pal {
         Set("Mono", Color(0xFFE6E6E6), Color.Black, Color(0xFF1F1F1F), Color(0xFFFFFFFF), Color(0xFF8C8C8C)),
     )
     private val WATCH = PRESETS[0]
+    /** The one error/warning colour (usage nearly gone), the same in every preset. The app has no Material theme, so it lives here. */
+    val error = Color(0xFFE5484D)
 
     var choice by mutableStateOf("watch")      // "watch", "pc" or a preset name
     var cur by mutableStateOf(WATCH)

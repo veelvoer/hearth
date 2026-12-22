@@ -397,7 +397,7 @@ private fun Home(servers: List<Server>, onChats: () -> Unit, onSettings: () -> U
         Canvas(Modifier.fillMaxSize().padding(5.dp)) {
             val w = 6.dp.toPx(); val r = Size(size.width - w, size.height - w); val tl = Offset(w / 2, w / 2)
             drawArc(Card, 135f, 270f, false, tl, r, style = Stroke(w, cap = StrokeCap.Round))
-            if (shown > 0.005f) drawArc(if (hot) Color(0xFFE5484D) else Clay, 135f, 270f * shown, false, tl, r, style = Stroke(w, cap = StrokeCap.Round))
+            if (shown > 0.005f) drawArc(if (hot) Pal.error else Clay, 135f, 270f * shown, false, tl, r, style = Stroke(w, cap = StrokeCap.Round))
         }
         val ask = asks.firstOrNull()
         if (ask != null) AskCard(ask, scope) { asks = asks.filter { it.req != ask.req } }

@@ -43,7 +43,7 @@ abstract class HearthComplication : SuspendingComplicationDataSourceService() {
         return build(request.complicationType, shape(h), colors(h))
     }
 
-    protected fun accent(h: Home?): Int = if ((h?.usage?.session ?: 0.0) >= 90) 0xFFE5484D.toInt() else Pal.cur.clay.toArgb()
+    protected fun accent(h: Home?): Int = if ((h?.usage?.session ?: 0.0) >= 90) Pal.error.toArgb() else Pal.cur.clay.toArgb()
 
     private fun build(type: ComplicationType, s: Shown, ramp: IntArray): ComplicationData? {
         val txt = PlainComplicationText.Builder(s.text).build()
