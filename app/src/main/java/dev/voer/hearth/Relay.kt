@@ -175,6 +175,11 @@ object Relay {
     fun mcpTest(m: Machine, url: String, key: String): JSONObject = postJson(m, "/mcp-servers", JSONObject().put("test", JSONObject().put("url", url).put("token", key)))
     fun mcpUpdate(m: Machine, id: String, default: Boolean): JSONObject = postJson(m, "/mcp-servers", JSONObject().put("update", JSONObject().put("id", id).put("default", default)))
     fun limitedKeys(m: Machine): List<JSONObject> { val a = JSONObject(getJson(m, "/keys")).optJSONArray("keys") ?: return emptyList(); return (0 until a.length()).map { a.getJSONObject(it) } }
+    /** A key's scope ("device" = a paired phone or computer; anything else a limited key) and when it was last used (0 = never / not known). */
+    fun keyScope(k: JSONObject): String = k.optString("scope", "")
+    fun keyLastSeen(k: JSONObject): Long = k.optLong("lastSeen", 0L)
+    /** Removes every paired device's key at once (lost phone). Returns how many. */
+    fun revokeAllDevices(m: Machine): Int = postJson(m, "/keys/revoke-all-devices", JSONObject()).optInt("removed", 0)
     fun limitedKeyMake(m: Machine, name: String): JSONObject = postJson(m, "/keys", JSONObject().put("name", name))
     fun limitedKeyRemove(m: Machine, id: String) { val c = open(m, "/keys?id=" + java.net.URLEncoder.encode(id, "UTF-8")); try { c.requestMethod = "DELETE"; if (c.responseCode != 200) throw ApiException(c.responseCode, "Could not remove it") } finally { c.disconnect() } }
     fun mcpRemove(m: Machine, id: String): JSONObject = postJson(m, "/mcp-servers", JSONObject().put("remove", id))

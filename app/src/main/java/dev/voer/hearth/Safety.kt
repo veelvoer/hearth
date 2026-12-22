@@ -253,13 +253,13 @@ fun LimitedKeysCard() {
         if (hub == null) Txt("Connect a server first.", T.small, muted = true)
         if (err.isNotBlank()) Txt(err, T.small, color = cs.error)
         if (list == null && err.isBlank() && hub != null) Skeleton(48.dp, radius = 14.dp)
-        list?.forEach { k ->
+        list?.filter { Relay.keyScope(it) != "device" }?.forEach { k ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(vertical = 6.dp)) { Txt(k.optString("name"), T.body.copy(fontWeight = FontWeight.SemiBold)); Txt("Made " + java.text.DateFormat.getDateInstance().format(java.util.Date(k.optLong("created"))), T.small, muted = true) }
                 TextAction("Remove") { val h = hub ?: return@TextAction; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.limitedKeyRemove(h, k.optString("id")) } }.onSuccess { load() }.onFailure { err = friendlyError(it, h.name) } } }
             }
         }
-        if (list?.isEmpty() == true) Txt("No limited keys yet.", T.small, muted = true)
+        if (list?.none { Relay.keyScope(it) != "device" } == true) Txt("No limited keys yet.", T.small, muted = true)
         if (shown.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
             Txt("Open this link on the other device. It is shown only once: copy it now.", T.small, color = cs.primary)
@@ -281,6 +281,55 @@ fun LimitedKeysCard() {
             }
         }
     }
+}
+
+/** Every paired phone or computer has its own key: see them, remove one, or remove all when a phone is lost. */
+@Composable
+fun DevicesCard() {
+    val c = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val hub = remember { hubOf(c) }
+    var list by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var err by remember { mutableStateOf("") }
+    var removing by remember { mutableStateOf<JSONObject?>(null) }
+    var all by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf("") }
+    fun load() { if (hub == null) return; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.limitedKeys(hub).filter { Relay.keyScope(it) == "device" } } }.onSuccess { list = it; err = "" }.onFailure { err = if (it is ApiException && it.code == 404) "Your server does not list devices yet. Update it in Settings, Updates." else friendlyError(it, hub.name) } } }
+    LaunchedEffect(Unit) { load() }
+    val cs = MaterialTheme.colorScheme
+    Fold("lock", "Devices with access", "Every phone or computer you paired with this server has its own key. Remove one you no longer use. Lost a phone? Remove it here so it can no longer reach your server.") {
+        Spacer(Modifier.height(8.dp))
+        if (hub == null) Txt("Connect a server first.", T.small, muted = true)
+        if (err.isNotBlank()) Txt(err, T.small, color = cs.error)
+        if (done.isNotBlank()) Txt(done, T.small, color = cs.primary)
+        if (list == null && err.isBlank() && hub != null) Skeleton(48.dp, radius = 14.dp)
+        val now = System.currentTimeMillis()
+        list?.forEach { k ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                    Txt(k.optString("name").ifBlank { "Unnamed device" }, T.body.copy(fontWeight = FontWeight.SemiBold))
+                    val seen = Relay.keyLastSeen(k)
+                    Txt(if (seen <= 0) "Not used yet" else if (now - seen < 60_000) "Last seen just now" else "Last seen " + dur(now - seen) + " ago", T.small, muted = true)
+                }
+                TextAction("Remove") { removing = k }
+            }
+        }
+        if (list?.isEmpty() == true) Txt("No paired devices.", T.small, muted = true)
+        if (hub != null && list?.isNotEmpty() == true) {
+            Spacer(Modifier.height(6.dp))
+            TextAction("Lost a phone? Remove all devices") { all = true }
+        }
+    }
+    removing?.let { k -> androidx.compose.material3.AlertDialog(onDismissRequest = { removing = null }, containerColor = cs.surfaceVariant,
+        title = { Txt("Remove ${k.optString("name").ifBlank { "this device" }}?", T.h2) },
+        text = { Txt("It can no longer reach your server. To use it again, pair it again.", T.body) },
+        confirmButton = { TextAction("Remove") { removing = null; val h = hub ?: return@TextAction; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.limitedKeyRemove(h, k.optString("id")) } }.onSuccess { load() }.onFailure { err = friendlyError(it, h.name) } } } },
+        dismissButton = { TextAction("Cancel") { removing = null } }) }
+    if (all) androidx.compose.material3.AlertDialog(onDismissRequest = { all = false }, containerColor = cs.surfaceVariant,
+        title = { Txt("Remove every device?", T.h2) },
+        text = { Txt("Every paired phone and computer loses access to your server right away, this phone too if it was paired. Each one has to pair again before it can be used.\n\nThis phone keeps working only if it uses the server's main key. If you are not sure, keep a way to pair again ready (the desktop app or the server's pairing code).", T.body) },
+        confirmButton = { TextAction("Remove all") { all = false; val h = hub ?: return@TextAction; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.revokeAllDevices(h) } }.onSuccess { n -> done = "Removed $n device" + (if (n == 1) "" else "s") + "."; load() }.onFailure { err = friendlyError(it, h.name) } } } },
+        dismissButton = { TextAction("Cancel") { all = false } }) }
 }
 
 @Composable
