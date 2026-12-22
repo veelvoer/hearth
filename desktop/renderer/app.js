@@ -895,7 +895,7 @@ function pairCard() {
         i.platform === 'win32' ? h('div', {}, 'If Windows asks, allow Hearth through the firewall on private networks.') : null,
         h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', {}, 'Allow connections from the internet'), h('div', {}, 'Advanced. Only if you opened a port on your router. It is not encrypted, so Tailscale is the safer way.')),
           toggle(!!i.allowRemote, async () => { S.settings = await cm.setSettings({ allowRemote: !i.allowRemote }); toast('Restart Hearth to apply this', () => cm.relaunch()); render(); })))));
-  }).catch(() => { card.append(h('div', { class: 'small err' }, 'Could not read the connection status.')); });
+  }).catch(() => { card.append(h('div', { class: 'row' }, h('div', { class: 'small err grow' }, 'Could not read the connection status.'), h('button', { class: 'ghost sm', onclick: () => card.replaceWith(pairCard()) }, 'Try again'))); });
   return card;
 }
 
