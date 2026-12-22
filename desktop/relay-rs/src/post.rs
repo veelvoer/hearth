@@ -59,6 +59,8 @@ impl Relay {
                 let list = crate::util::cmd("tar").args(["-tzf", &tmp.to_string_lossy()]).output().map_err(|_| (400, "invalid archive"))?;
                 let t = String::from_utf8_lossy(&list.stdout).to_string();
                 if !list.status.success() || t.lines().any(|e| e.starts_with('/') || e.split('/').any(|x| x == "..")) { return Err((400, "invalid archive")); }
+                let vl = crate::util::cmd("tar").args(["-tvzf", &tmp.to_string_lossy()]).output().map_err(|_| (400, "invalid archive"))?;   // links could point out of the folder: a chat export has none
+                if !vl.status.success() || String::from_utf8_lossy(&vl.stdout).lines().any(|e| e.starts_with('l') || e.starts_with('h')) { return Err((400, "invalid archive")); }
                 let dest = Self::claude_dir(&cwd); let _ = std::fs::create_dir_all(&dest);
                 let st = crate::util::cmd("tar").args(["-xzf", &tmp.to_string_lossy(), "-C", &dest.to_string_lossy(), "--no-same-owner"]).status().map_err(|_| (500, "could not unpack"))?;
                 if !st.success() { return Err((500, "could not unpack")); }

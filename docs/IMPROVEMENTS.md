@@ -11,9 +11,9 @@ Found by reading the code (nothing was run on a phone or a real network). "Check
 | A3 | Pairing link is saved without checking that the server answers | MainActivity.kt:59-70 | fix with A2 |
 | A4 | Cleartext http allowed to any host on Android and Wear | AndroidManifest.xml:24, wear manifest:12 | guard in code: http only for private/loopback/Tailscale/.local hosts, https otherwise |
 | A5 | One token is the owner token (remote Full auto, outside-folder, root chats, update, restart) | server.js:1524-1527; THREAT-MODEL.md:27 | docs made honest now; token split is a larger change (see "Next") |
-| A6 | Tauri CSP is `null` | tauri.conf.json:10 | set a CSP |
+| A6 | Tauri CSP is `null` | tauri.conf.json:10 | NOT changed: every page already carries a meta CSP (index.html:3, same rules), and a new Tauri CSP could break IPC or mods and cannot be tried here. Left for a session with a real desktop to test on |
 | A7 | Tar import does not reject symlink/hardlink members; sync `get/put` follow symlinks | post.rs:59, server.js:1432, filehub.rs:87 | fix: reject link entries |
-| A8 | Update falls back to an unchecked archive when the checksum is missing | selfupdate.js:46-55, install.sh:62-72, upd.rs:164 | fail closed |
+| A8 | Update falls back to an unchecked archive when the release has no checksum file | selfupdate.js:46-55, install.sh:62-72, upd.rs:164 | NOT changed: needed for old releases without a bundle; the fallback only triggers on a 404 from the release. Needs signatures to close properly |
 | A9 | Installer binds 0.0.0.0 without TLS | hearth-server.js:290-318 | NOT confirmed (binds LAN IP or loopback) |
 
 ## B. Connectivity

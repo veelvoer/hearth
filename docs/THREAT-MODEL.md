@@ -24,11 +24,13 @@ What Hearth protects, from whom, and what it does not. It covers the two ways to
 2. **Pairing codes** are 6 digits, valid for 10 minutes and single use. After 5 wrong guesses the door closes for 1, 2, 4 … up to 64 minutes, so guessing a code stays hopeless. The code is compared in constant time.
 3. **Addresses behind a proxy.** Only the last `X-Forwarded-For` entry (the one our own proxy added) is used, so the lock cannot be dodged with a made-up header.
 4. **HTTPS in public mode.** The installer sets up Caddy and a certificate when you give a domain (or take the free `sslip.io` one). Without a domain it listens only on your home network, or only on the server itself.
-5. **Files.** The key file is mode 0600; API keys are stored hashed; "full auto" (no permission prompts) needs an explicit switch on the machine.
+5. **Files.** The key file is mode 0600; API keys are stored hashed; "full auto" (no permission prompts) is off until it is switched on, but note that the owner key can switch it on over the network (see the first known gap below).
 6. **Updates.** The installer and the updater check a published SHA-256 of the program files before unpacking. This protects against a damaged or swapped download, not against someone who controls the GitHub release itself (see below).
 
 ## What is not covered (known gaps)
 
+- **The owner key is one key with every right.** Whoever holds it can start chats, read any folder the server can reach, change the server options (Full auto, work outside the projects folder, chats as root), install tools, update and restart the server. Treat it like a login with shell access to that machine, because in effect it is one. Shares (`share.` keys) and API keys (`hk_`) are the narrower credentials; use them for other people. Splitting the owner key into scopes is planned.
+- **Pairing links and QR codes** only fill in a confirmation screen on the phone: nothing is saved until you tap Add and the server has answered with that key. Do not add a server you did not set up yourself.
 - **LAN traffic is plain HTTP.** On a shared network someone can read the key as it travels. Use public mode (HTTPS) or a private network such as Tailscale when the network is not yours. The Android app allows cleartext traffic for this reason; Android cannot limit it to local addresses only.
 - **The pairing link** (`--show-link`) contains the permanent key. Use it only on a screen nobody else sees; prefer the 6-digit code.
 - **Releases are not signed.** The checksum comes from the same GitHub release as the files, so a compromised release account defeats it. Signing with a key kept off GitHub is the next step.

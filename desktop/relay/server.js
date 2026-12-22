@@ -1431,6 +1431,8 @@ function start(opts) {
           try {
             const list = spawnSync('tar', ['-tzf', tmp], { encoding: 'utf8', maxBuffer: 64e6 });
             if (list.status !== 0 || list.stdout.split('\n').some((e) => e.startsWith('/') || e.split('/').includes('..'))) return json(res, 400, { error: 'invalid archive' });
+            const verbose = spawnSync('tar', ['-tvzf', tmp], { encoding: 'utf8', maxBuffer: 64e6 });   // links could point out of the folder: a chat export has none
+            if (verbose.status !== 0 || verbose.stdout.split('\n').some((e) => /^[lh]/.test(e))) return json(res, 400, { error: 'invalid archive' });
             const dest = claudeDir(cwd);
             fs.mkdirSync(dest, { recursive: true });
             if (spawnSync('tar', ['-xzf', tmp, '-C', dest, '--no-same-owner'], { stdio: 'ignore' }).status !== 0) return json(res, 500, { error: 'could not unpack' });
