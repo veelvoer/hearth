@@ -669,7 +669,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
     LaunchedEffect(m.host) { if (!m.guest) improveOn = withContext(Dispatchers.IO) { Relay.improveMode(m) } == "button" }
     fun pushRun() { if (sess.id.isNotEmpty() && !m.guest) scope.launch(Dispatchers.IO) { runCatching { Relay.setRunSettings(m, sess.id, mode, model, effort) } } }
     var asks by remember { mutableStateOf<List<CallEvent>>(emptyList()) }
-    if (changesOpen) ChangesDialog(m, sess.id, onUndo = { changesOpen = false; undoAsk = true }, onClose = { changesOpen = false })
+    if (changesOpen) ChangesDialog(m, sess.id, sess.cwd, onUndo = { changesOpen = false; undoAsk = true }, onClose = { changesOpen = false })
     if (undoAsk) androidx.compose.material3.AlertDialog(onDismissRequest = { undoAsk = false }, containerColor = MaterialTheme.colorScheme.surfaceVariant,
         title = { Txt("Undo the last run?", T.h2) },
         text = { androidx.compose.foundation.text.selection.DisableSelection { Txt("Every file of this project goes back to how it was before Claude's last run: changed files come back, new files are removed. A copy of how it is now is kept, so you can undo the undo.", T.body) } },

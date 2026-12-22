@@ -4,7 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -339,41 +339,131 @@ fun McpServersCard() {
         dismissButton = { TextAction("Cancel") { if (!busy) adding = false } })
 }
 
-/** What is different in the project right now (git): the files, and the lines that changed. */
+/** One file in a diff: its path, the lines of its patch (without the header) and its +/− counts. */
+internal data class FileDiff(val path: String, val status: String, val lines: List<String>, val added: Int, val removed: Int)
+
+/** Splits `git diff -p` output (with or without a --stat block in front) into files; files only in the status list (new, not yet tracked) get an empty patch. */
+internal fun splitDiff(diff: String, files: org.json.JSONArray?): List<FileDiff> {
+    val out = mutableListOf<FileDiff>()
+    var path: String? = null; var body = mutableListOf<String>()
+    fun flush() {
+        val p = path ?: return
+        val hunk = body.dropWhile { !it.startsWith("@@") && !it.startsWith("Binary") }
+        val add = hunk.count { it.startsWith("+") && !it.startsWith("+++") }; val del = hunk.count { it.startsWith("-") && !it.startsWith("---") }
+        val st = when { body.any { it.startsWith("new file") } -> "new"; body.any { it.startsWith("deleted file") } -> "deleted"; else -> "changed" }
+        out += FileDiff(p, st, hunk, add, del)
+    }
+    for (l in diff.lines()) {
+        if (l.startsWith("diff --git ")) { flush(); path = l.substringAfter(" b/", l.removePrefix("diff --git ")); body = mutableListOf() }
+        else if (path != null) body.add(l)
+    }
+    flush()
+    for (i in 0 until (files?.length() ?: 0)) {
+        val f = files!!.getJSONObject(i); val p = f.optString("path").substringAfter(" -> ")
+        if (p.isNotBlank() && out.none { it.path == p || it.path.endsWith("/$p") || p.endsWith("/${it.path}") }) out += FileDiff(p, f.optString("status", "changed"), emptyList(), 0, 0)
+    }
+    return out
+}
+
+/** What is different in the project right now (git), sized for a phone: a summary, one card per file (tap to fold), coloured lines that scroll sideways, and a commit box. */
 @Composable
-fun ChangesDialog(m: Machine, sid: String, onUndo: () -> Unit, onClose: () -> Unit) {
+fun ChangesDialog(m: Machine, sid: String, cwd: String = "", onUndo: () -> Unit, onClose: () -> Unit) {
+    val c = LocalContext.current
+    val scope = rememberCoroutineScope()
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var err by remember { mutableStateOf("") }
-    LaunchedEffect(sid) {
+    var rev by remember { mutableIntStateOf(0) }
+    var msg by remember { mutableStateOf("") }
+    var committing by remember { mutableStateOf(false) }
+    var commitErr by remember { mutableStateOf("") }
+    var askCommit by remember { mutableStateOf(false) }
+    LaunchedEffect(sid, rev) {
         runCatching { withContext(Dispatchers.IO) { JSONObject(Relay.get(m, "/sessions/$sid/changes")) } }
-            .onSuccess { data = it }.onFailure { err = if ((it.message ?: "").contains("404")) "This server is too old for this. Update it first." else "Could not read the changes." }
+            .onSuccess { data = it; err = "" }.onFailure { err = if ((it.message ?: "").contains("404")) "This server is too old for this. Update it first." else "Could not read the changes." }
     }
     val cs = MaterialTheme.colorScheme
-    androidx.compose.material3.AlertDialog(onDismissRequest = onClose, containerColor = cs.surfaceVariant,
-        title = { Txt("What changed", T.h2) },
-        text = {
-            androidx.compose.foundation.text.selection.DisableSelection {
-                Column(Modifier.heightIn(max = 420.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                    val d = data
-                    if (err.isNotBlank()) Txt(err, T.small, color = cs.primary)
-                    else if (d == null) Skeleton(60.dp)
-                    else if (!d.optBoolean("git")) Txt("This project does not use git, so there is nothing to compare with. You can still undo the last run.", T.small)
-                    else {
-                        val files = d.optJSONArray("files") ?: org.json.JSONArray()
-                        if (files.length() == 0) Txt("Nothing is different from the last commit.", T.small)
-                        for (i in 0 until files.length()) { val f = files.getJSONObject(i); Txt((when (f.optString("status")) { "new" -> "+ "; "deleted" -> "− "; else -> "~ " }) + f.optString("path"), T.small) }
-                        val diff = d.optString("diff")
-                        if (diff.isNotBlank()) {
-                            Spacer(Modifier.height(10.dp))
-                            diff.lines().take(400).forEach { l ->
-                                val col = if (l.startsWith("+") && !l.startsWith("+++")) androidx.compose.ui.graphics.Color(0xFF4CAF7D) else if (l.startsWith("-") && !l.startsWith("---")) cs.primary else if (l.startsWith("@@")) cs.outline else cs.onSurface
-                                androidx.compose.material3.Text(l, color = col, style = T.small.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp))
+    val d = data
+    val files = remember(d) { if (d == null || !d.optBoolean("git")) emptyList() else splitDiff(d.optString("diff"), d.optJSONArray("files")) }
+    val open = remember(d) { mutableStateMapOf<String, Boolean>() }
+    val mono = T.small.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp)
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        androidx.compose.material3.Surface(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 24.dp), shape = RoundedCornerShape(24.dp), color = cs.surfaceVariant) {
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Txt("What changed", T.h2)
+                        if (files.isNotEmpty()) Txt("${files.size} file${if (files.size == 1) "" else "s"}, +${files.sumOf { it.added }} −${files.sumOf { it.removed }}" + (if (d?.optBoolean("cut") == true) " (long diff, cut)" else ""), T.small, muted = true)
+                    }
+                    if (files.size > 1) TextAction(if (open.values.count { it } == files.size) "Fold all" else "Open all") { val all = open.values.count { it } != files.size; files.forEach { open[it.path] = all } }
+                    IconAction("x", "Close", Alignment.Center, 40.dp) { onClose() }
+                }
+                Spacer(Modifier.height(10.dp))
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when {
+                        err.isNotBlank() -> item { Txt(err, T.small, color = cs.error) }
+                        d == null -> item { Skeleton(60.dp) }
+                        !d.optBoolean("git") -> item { Txt("This project does not use git, so there is nothing to compare with. You can still undo the last run.", T.small) }
+                        files.isEmpty() -> item { Txt("Nothing is different from the last commit.", T.small) }
+                        else -> files.forEach { f -> item(f.path) {
+                            val isOpen = open[f.path] ?: (files.size <= 3)
+                            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cs.surface)) {
+                                Row(Modifier.fillMaxWidth().clickable { open[f.path] = !isOpen }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Txt(if (isOpen) "▾" else "▸", T.small, muted = true); Spacer(Modifier.width(8.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Txt(f.path.substringAfterLast('/'), T.body.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
+                                        if (f.path.contains('/')) Txt(f.path.substringBeforeLast('/'), T.small.copy(fontSize = 12.sp), muted = true, maxLines = 1)
+                                    }
+                                    if (f.status != "changed") { Txt(f.status, T.small, muted = true); Spacer(Modifier.width(8.dp)) }
+                                    if (f.added > 0) Txt("+${f.added}", T.small.copy(fontWeight = FontWeight.SemiBold), color = cs.tertiary)
+                                    if (f.removed > 0) { Spacer(Modifier.width(6.dp)); Txt("−${f.removed}", T.small.copy(fontWeight = FontWeight.SemiBold), color = cs.error) }
+                                }
+                                if (isOpen) {
+                                    if (f.lines.isEmpty()) Txt(if (f.status == "new") "New file, not tracked by git yet. Its lines show after the first commit." else "No line changes to show (binary, or only renamed).", T.small, muted = true, modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp))
+                                    else Box(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(bottom = 8.dp)) {
+                                        Column(Modifier.width(IntrinsicSize.Max)) {   // every line as wide as the longest, so the colours run edge to edge
+                                            f.lines.take(600).forEach { l ->
+                                                val (fg, bg) = when {
+                                                    l.startsWith("+") -> cs.onTertiaryContainer to cs.tertiaryContainer
+                                                    l.startsWith("-") -> cs.onErrorContainer to cs.errorContainer
+                                                    l.startsWith("@@") -> cs.onSurfaceVariant to cs.surfaceVariant
+                                                    else -> cs.onSurface to androidx.compose.ui.graphics.Color.Transparent
+                                                }
+                                                androidx.compose.material3.Text(l.ifEmpty { " " }, color = fg, style = mono, softWrap = false, maxLines = 1,
+                                                    modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 12.dp))
+                                            }
+                                            if (f.lines.size > 600) Txt("… ${f.lines.size - 600} more lines", T.small, muted = true, modifier = Modifier.padding(horizontal = 12.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        } }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                if (askCommit) {
+                    Field(msg, { msg = it }, "What did you change? (commit message)", singleLine = false)
+                    if (commitErr.isNotBlank()) Txt(commitErr, T.small, color = cs.error)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextAction("Cancel") { askCommit = false; commitErr = "" }
+                        Spacer(Modifier.weight(1f))
+                        Button(if (committing) "Committing…" else "Commit all", Modifier) {
+                            if (committing) return@Button
+                            if (msg.isBlank()) { commitErr = "Write a short description first."; return@Button }
+                            committing = true; commitErr = ""
+                            scope.launch {
+                                runCatching { withContext(Dispatchers.IO) { Shares.postJson(m, "/tools/git/commit", JSONObject().put("cwd", cwd).put("message", msg.trim())) } }
+                                    .onSuccess { Toast.makeText(c, "Committed", Toast.LENGTH_SHORT).show(); msg = ""; askCommit = false; rev++ }
+                                    .onFailure { commitErr = if (it is ApiException && it.code == 404) "This server is too old to commit from the phone. Update it first." else it.message ?: "Could not commit." }
+                                committing = false
                             }
                         }
                     }
+                } else Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextAction("Undo the last run") { onUndo() }
+                    Spacer(Modifier.weight(1f))
+                    if (files.isNotEmpty() && cwd.isNotBlank()) Button("Commit…", Modifier) { askCommit = true }
                 }
             }
-        },
-        confirmButton = { TextAction("Close") { onClose() } },
-        dismissButton = { TextAction("Undo the last run") { onUndo() } })
+        }
+    }
 }
