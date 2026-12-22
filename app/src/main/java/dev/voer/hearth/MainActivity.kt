@@ -162,7 +162,9 @@ private fun Main() {
     val tabs = listOf("Chats", "Home", "History", "Settings")
     Confetti(Ui.burst)
     Column(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 840.dp).fillMaxWidth().systemBarsPadding()) {   // wide screens: one readable column in the middle
-        if (Ui.unreachable.isNotEmpty() && !Ui.chatOpen) Txt("Can't reach ${Ui.unreachable.values.joinToString(", ")} right now. Trying again by itself.", T.small, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp, vertical = 6.dp))
+        val ctx = androidx.compose.ui.platform.LocalContext.current; val own = androidx.compose.runtime.remember(Ui.machinesRev) { Store.machines(ctx).filter { !it.guest }.map { it.host + "|" + it.token.take(8) } }
+        // computers that are off are normal (a laptop asleep): only warn when none of yours can be reached at all
+        if (own.isNotEmpty() && own.all { Ui.unreachable.containsKey(it) } && !Ui.chatOpen) Txt(if (own.size == 1) "Can't reach ${Ui.unreachable.values.first()} right now. Trying again by itself." else "Can't reach any of your computers right now. Trying again by itself.", T.small, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp, vertical = 6.dp))
         Updates.release?.let { r -> androidx.compose.animation.AnimatedVisibility(!Ui.chatOpen && tab != 3, enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()) { Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary).clickable { Ui.tab = 3 }.padding(horizontal = 20.dp, vertical = 10.dp)) {
             Txt("Hearth ${r.version} is ready", T.small, color = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.weight(1f))
             Txt("Update", T.small.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = MaterialTheme.colorScheme.onPrimary)

@@ -203,7 +203,7 @@ class CallService : Service() {
         while (g == gen) {
             runCatching {
                 if (!m.guest) CallApi.setAway(m, true)
-                wait = 3_000L; Ui.unreachable.remove(m.host)
+                wait = 3_000L; Ui.unreachable.remove(m.host + "|" + m.token.take(8))
                 CallApi.listen(m, { g == gen }, lastSeen[m.host] ?: 0, boot[m.host] ?: "") { e ->
                     if (e.kind == "resync") { Calls.deliver(this, m, e); return@listen }
                     if (e.boot != boot[m.host]) { boot[m.host] = e.boot; lastSeen[m.host] = 0 }
@@ -211,7 +211,7 @@ class CallService : Service() {
                 }
             }
             if (g != gen) break
-            Ui.unreachable[m.host] = m.name
+            if (!m.guest) Ui.unreachable[m.host + "|" + m.token.take(8)] = m.name   // a chat someone shared with you going away is not "your computer is down"
             Thread.sleep(wait); wait = (wait * 2).coerceAtMost(60_000)
         }
     }

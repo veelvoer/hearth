@@ -334,7 +334,10 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
         ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Chip("All", !onlyWorking && !onlyShared) { onlyWorking = false; onlyShared = false }; Chip("Working", onlyWorking) { onlyWorking = true; onlyShared = false }; Chip("Shared", onlyShared) { onlyShared = true; onlyWorking = false } }
         fun key(mm: Machine) = mm.host + "|" + mm.token.take(8)
         val offline = machines.filter { lists.containsKey(key(it)) && lists[key(it)] == null }
-        if (offline.isNotEmpty()) Txt(offline.joinToString { it.name } + " can't load chats right now" + (offline.mapNotNull { errs[key(it)] }.firstOrNull()?.let { " ($it)" } ?: "") + ". It tries again on its own, and a stuck server restarts itself within a couple of minutes.", T.small, muted = true)
+        // a computer that is off is normal: one quiet line; only the server (which holds every chat) gets the full explanation and a restart button
+        val offPcs = offline.filter { !it.secure }; val offSrv = offline.filter { it.secure }
+        if (offPcs.isNotEmpty()) Txt("Offline: " + offPcs.joinToString { it.name }, T.small, muted = true)
+        if (offSrv.isNotEmpty()) Txt(offSrv.joinToString { it.name } + " can't load chats right now" + (offSrv.mapNotNull { errs[key(it)] }.firstOrNull()?.let { " ($it)" } ?: "") + ". It tries again on its own, and a stuck server restarts itself within a couple of minutes.", T.small, muted = true)
         if (offline.isNotEmpty()) { val srv = offline.firstOrNull { it.secure }; if (srv != null) { TextAction("Restart ${srv.name}") { scope.launch { delErr = (Updates.restartServer(srv, false) ?: "Restarting… it is back in a few seconds.") } } } }
         // the server holds every chat, so its list is the list (same as on the desktop app); other computers only fill in what it lacks
         val hub = machines.firstOrNull { it.secure && lists[key(it)] != null }
