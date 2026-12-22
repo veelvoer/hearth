@@ -327,8 +327,16 @@ fun WatchApp() {
 
 @Composable
 private fun NotPaired() {
-    Box(Modifier.fillMaxSize().padding(horizontal = 34.dp), contentAlignment = Alignment.Center) {
+    val c = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 34.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Label("Open Hearth on your phone once. Your servers come over by themselves.", 14, Ink)
+        Spacer(Modifier.height(10.dp))
+        // asks the phone's data layer again; when servers arrive, Servers.rev changes and the app moves on by itself
+        Pill(Modifier.width(96.dp), primary = true, enabled = !checking, desc = "Retry", onClick = { scope.launch { checking = true; Servers.fetchFromPhone(c); checking = false } }) {
+            Label(if (checking) "Checking…" else "Retry", 13, Pal.cur.onClay, FontWeight.SemiBold)
+        }
     }
 }
 
