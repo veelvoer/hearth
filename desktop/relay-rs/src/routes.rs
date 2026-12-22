@@ -80,7 +80,7 @@ impl Relay {
         let _ = tx.send(Bytes::from_static(b": hello\n\n"));
         {
             let g = self.ev.lock().unwrap();
-            if let Some(s) = since { if resync && s > 0 && g.list.first().map(|e| e.n("id") as i64 > s + 1).unwrap_or(false) { let _ = tx.send(Bytes::from(format!("data: {}\n\n", json!({"id": 0, "kind": "resync", "boot": self.boot, "text": "Some updates were missed while this device was offline."})))); } }   // only clients that ask for it know this kind
+            if let Some(s) = since { if resync && s > 0 && g.list.front().map(|e| e.n("id") as i64 > s + 1).unwrap_or(false) { let _ = tx.send(Bytes::from(format!("data: {}\n\n", json!({"id": 0, "kind": "resync", "boot": self.boot, "text": "Some updates were missed while this device was offline."})))); } }   // only clients that ask for it know this kind
             if let Some(s) = since { if s >= 0 { for e in g.list.iter() { if e.n("id") as i64 > s { let _ = tx.send(Bytes::from(format!("id: {}\ndata: {}\n\n", e.n("id") as i64, e))); } } } }
         }
         for e in self.pending_events() { if !(since.map(|s| s >= 0 && e.n("id") as i64 <= s).unwrap_or(false)) { let _ = tx.send(Bytes::from(format!("id: {}\ndata: {}\n\n", crate::jsu::js_string(e.g("id")), e))); } }
