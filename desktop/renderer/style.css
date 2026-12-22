@@ -1,6 +1,7 @@
 :root {
   --bg: #F1EEE7; --card: #FBFAF6; --ink: #2F2B20; --muted: #6B665A; --line: #E2DCCD; --line-ctl: #8F8A7B; --clay: #B04D2A; --clay-soft: #F0643C; --onclay: #FBFAF6; --side: #EEEAE0; --active: #E6DDCB; --bubble: #E9E2D2;
   --ok: #2A7148; --err: #A63A25; --code-bg: #2A2823;
+  --focus-ring: 2px solid var(--clay);
   --serif: "Tiempos Headline", Georgia, "DejaVu Serif", serif;
 }
 @media (prefers-color-scheme: dark) {
@@ -16,7 +17,7 @@ button { font: inherit; cursor: pointer; border-radius: 12px; border: 1px solid 
 button.primary { background: var(--clay); color: var(--onclay); font-weight: 600; }
 button.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
 button.link { background: none; color: var(--clay); padding: 4px 0; font-weight: 600; font-size: 14px; min-height: 28px; border: 0; border-radius: 4px; }
-button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; }
+:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 input, textarea, select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; width: 100%; }
 textarea { resize: none; }
 .chip { background: transparent; border: 1px solid var(--line-ctl); border-radius: 999px; padding: 6px 14px; font-size: 14px; min-height: 32px; color: var(--ink); }
@@ -133,7 +134,7 @@ button.chip.sm { border-radius: 999px; padding: 4px 11px; font-size: 12px; }
 .empty { margin: auto; } .intro { padding: 8vh 0 0; }
 .composer { padding: 6px 26px 16px; border-top: 0; max-width: 852px; width: 100%; margin: 0 auto; }
 .cbox { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 10px 12px 8px; transition: border-color .15s; }
-.cbox:focus-within { border-color: var(--clay); }
+.cbox:focus-within { border-color: var(--clay); outline: var(--focus-ring); outline-offset: 1px; }
 .cbox textarea { border: 0; background: transparent; padding: 6px 4px; max-height: 220px; outline: none; }
 .cfoot { gap: 8px; }
 .sel { width: auto; padding: 5px 10px; font-size: 13px; border-radius: 10px; background: var(--bg); }
@@ -639,7 +640,7 @@ body { background:
 
 /* approval prompt, like a terminal agent */
 .perm.pc { flex-direction: column; align-items: stretch; gap: 10px; outline: none; }
-.perm.pc:focus-visible { box-shadow: 0 0 0 2px var(--clay); }
+.perm.pc:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 .pcode { margin: 0; background: var(--code-bg); color: #F1EEE6; border-radius: 12px; padding: 10px 14px; font: 12.5px/1.55 ui-monospace, "DejaVu Sans Mono", monospace; max-height: 240px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
 .pcode .dl { white-space: pre-wrap; } .pcode .dl.file { color: #9A968C; margin-bottom: 4px; } .pcode .dl.add { color: #8FD3A5; } .pcode .dl.del { color: #F09A8C; }
 .popts { display: flex; flex-direction: column; gap: 6px; }
@@ -816,7 +817,7 @@ button.sm { min-height: 32px; }
 .split > .side .item:hover { transform: translateX(2px); }
 button, .item, .card { transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease, transform .12s ease; }
 button:active:not(:disabled) { transform: scale(.97); }
-:focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; border-radius: 10px; }
+:focus-visible { border-radius: 10px; }
 html { scroll-behavior: smooth; }
 .msg.fresh, .md.fresh { animation: msgin .28s cubic-bezier(.2, .8, .3, 1) both; }
 @keyframes msgin { from { opacity: 0; transform: translateY(8px); } }
@@ -849,7 +850,7 @@ details.rcard.fold > summary::after { transition: transform .25s cubic-bezier(.2
 .attached { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .popmenu { position: fixed; z-index: 60; min-width: 220px; padding: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .18); display: flex; flex-direction: column; animation: popin .16s cubic-bezier(.33, 1, .68, 1); transform-origin: top right; }
 .popitem { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: 9px; background: none; color: var(--ink); font-size: 13px; text-align: left; cursor: pointer; }
-.popitem:hover, .popitem:focus-visible { background: var(--bg); outline: none; }
+.popitem:hover, .popitem:focus-visible { background: var(--bg); } .popitem:hover { outline: none; } .popitem:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .popitem .ic { color: var(--muted); display: inline-flex; }
 @keyframes popin { from { opacity: 0; transform: scale(.96) translateY(-4px); } to { opacity: 1; transform: none; } }
 .snav { width: 100%; padding: 0; border: 0; }
@@ -869,7 +870,7 @@ details.rcard.fold > summary::after { transition: transform .25s cubic-bezier(.2
 .plancard { background: var(--card); border: 1px solid var(--line); border-radius: 14px; margin: 6px 0 4px; overflow: hidden; animation: rise .24s cubic-bezier(.33, 1, .68, 1); }
 .planhead { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer; position: relative; }
 .planhead:hover { background: color-mix(in oklab, var(--ink) 4%, transparent); }
-.planhead:focus-visible { outline: 2px solid var(--clay); outline-offset: -2px; border-radius: 14px; }
+.planhead:focus-visible { outline: var(--focus-ring); outline-offset: -2px; border-radius: 14px; }
 .planhead .label { margin: 0; }
 .planhead .chev { color: var(--muted); transition: transform .18s cubic-bezier(.33, 1, .68, 1); }
 .planhead .chev.up { transform: rotate(180deg); }

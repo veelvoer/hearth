@@ -17,6 +17,7 @@
   --m3-outline: color-mix(in oklab, var(--m3-on-surface) 52%, var(--m3-surface));
   --m3-outline-variant: color-mix(in oklab, var(--m3-on-surface) 16%, var(--m3-surface));
   --m3-primary: var(--clay);
+  --focus-ring: 3px solid color-mix(in oklab, var(--m3-primary) 70%, transparent);
   --m3-on-primary: var(--onclay);
   --m3-primary-container: color-mix(in oklab, var(--clay) 20%, #ffffff);
   --m3-on-primary-container: color-mix(in oklab, var(--clay) 50%, #000000);
@@ -128,7 +129,7 @@
 :root[data-style="m3"] button.ib.sm, :root[data-style="m3"] .ghost.sm.ib { width: 36px; height: 36px; }
 :root[data-style="m3"] button.ib.primary, :root[data-style="m3"] .cbox button.primary { background: var(--m3-primary); color: var(--m3-on-primary); padding: 0; }
 :root[data-style="m3"] button:disabled { opacity: .38; }
-:root[data-style="m3"] button:focus-visible, :root[data-style="m3"] .chip:focus-visible { outline: 3px solid color-mix(in oklab, var(--m3-primary) 70%, transparent); outline-offset: 2px; }
+:root[data-style="m3"] button:focus-visible, :root[data-style="m3"] .chip:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 
 /* ── chips, segmented buttons, switches ── */
 :root[data-style="m3"] .chip { background: transparent; border: 1px solid var(--m3-outline); border-radius: var(--m3-r-s); padding: 0 12px; min-height: 32px; font-size: 14px; font-weight: 500; color: var(--m3-on-surface-variant); }
