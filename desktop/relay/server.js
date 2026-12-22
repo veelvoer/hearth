@@ -60,6 +60,8 @@ const MCP_CATALOG = [
 const LOG_RING = [];
 const noteLog = (m) => { try { LOG_RING.push(new Date().toISOString().slice(11, 19) + ' ' + String(m).slice(0, 300)); if (LOG_RING.length > 300) LOG_RING.splice(0, LOG_RING.length - 300); } catch { /* never */ } };
 const PERMISSION_WAIT_MS = 25000;  // terminal sessions: wait this long for the phone, then fall back to the terminal prompt
+const NO_ANSWER_MESSAGE = 'Nobody answered this request in time (the owner is away from their devices). Do not retry it. Carry on with work that does not need it, then stop and list what still needs approval.';
+const NO_ANSWER_QUESTION = '(no answer in time: the owner is away. Pick the safest reasonable option and say which one you picked, or stop and leave the question for later.)';
 const JOB_PERMISSION_WAIT_MS = 15 * 60000; // relay-run chats: Claude waits this long for you to approve
 
 const rank = (f) => ({ off: 0, done: 1, attention: 2 }[f] || 0);
@@ -448,7 +450,7 @@ function start(opts) {
       if (!shared) {
         const req = crypto.randomBytes(4).toString('hex');
         const promise = new Promise((resolve) => {
-          const t = setTimeout(() => { pending.delete(req); resolve(null); }, mine ? JOB_PERMISSION_WAIT_MS : PERMISSION_WAIT_MS);
+          const t = setTimeout(() => { pending.delete(req); resolve(null); publish({ kind: 'resolved', req, session: base.session }); }, mine ? JOB_PERMISSION_WAIT_MS : PERMISSION_WAIT_MS);
           const ev = { ...base, kind: 'permission', call: mine ? prefs.call === 'attention' : true, req, tool, text: describe(tool, h.tool_input), input: core.toolInput(tool, h.tool_input), suggest: (() => { const r = perms.suggest(tool, h.tool_input); return r ? { label: r.label } : null; })() };
           pending.set(req, { event: ev, resolve: (b) => { clearTimeout(t); pending.delete(req); resolve(b); } });
           publish(ev);
@@ -467,6 +469,8 @@ function start(opts) {
         if (decision === 'allow_always' && tool && tool !== 'Bash') d.updatedPermissions = [{ type: 'addRules', rules: [{ toolName: tool }], behavior: 'allow', destination: 'session' }];
         return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: d } };
       }
+      // a chat this relay runs has no terminal to fall back to: nobody answered (phone away), so say no plainly and let it carry on safely
+      if (mine) return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: NO_ANSWER_MESSAGE } } };
     }
     return {};
   }
@@ -1435,7 +1439,7 @@ function start(opts) {
           const options = (Array.isArray(q.options) ? q.options : []).slice(0, 6).map((o) => ({ label: String(o.label || '').slice(0, 120), description: String(o.description || '').slice(0, 240) })).filter((o) => o.label);
           const req2 = crypto.randomBytes(4).toString('hex');
           const answer = await new Promise((resolve) => {
-            const t = setTimeout(() => { pending.delete(req2); resolve('(no answer in time)'); }, JOB_PERMISSION_WAIT_MS);
+            const t = setTimeout(() => { pending.delete(req2); resolve(NO_ANSWER_QUESTION); }, JOB_PERMISSION_WAIT_MS);
             const ev = { ...base, kind: 'question', call: prefs.call === 'attention', req: req2, question: String(q.question || '').slice(0, 400), options, multi: !!q.multiSelect, text: String(q.question || 'Claude has a question').slice(0, 200) };
             pending.set(req2, { event: ev, resolve: (a) => { clearTimeout(t); pending.delete(req2); resolve(a); } });
             publish(ev);

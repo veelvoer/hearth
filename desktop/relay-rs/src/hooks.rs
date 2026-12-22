@@ -65,8 +65,8 @@ impl Relay {
                         let me = self.clone(); let k2 = key.clone(); let tx2 = tx.clone();
                         self.add_pending(&req, ev.clone(), Box::new(move |b: Value| { me.pending_by_key.lock().unwrap().remove(&k2); let _ = tx2.send(b); }));
                         let me = self.clone(); let k3 = key.clone(); let wait = if mine { JOB_PERMISSION_WAIT_MS } else { PERMISSION_WAIT_MS };
-                        let req2 = req.clone();
-                        tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(wait)).await; if me.pending.lock().unwrap().remove(&req2).is_some() { me.pending_by_key.lock().unwrap().remove(&k3); let _ = tx.send(Value::Null); } });
+                        let req2 = req.clone(); let sess = base.get("session").cloned().unwrap_or(Value::Null);
+                        tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(wait)).await; if me.pending.lock().unwrap().remove(&req2).is_some() { me.pending_by_key.lock().unwrap().remove(&k3); let _ = tx.send(Value::Null); me.publish(json!({"kind": "resolved", "req": req2, "session": sess})); } });
                         self.publish(ev);
                         rx
                     }
@@ -83,6 +83,8 @@ impl Relay {
                 if ds == "allow_always" && !tool.is_empty() && tool != "Bash" { set(&mut extra, "updatedPermissions", json!([{"type": "addRules", "rules": [{"toolName": tool}], "behavior": "allow", "destination": "session"}])); }
                 return decision(if ds == "deny" { "deny" } else { "allow" }, Some(extra));
             }
+            // a chat this relay runs has no terminal to fall back to: nobody answered (phone away), so say no plainly and let it carry on safely
+            if mine { let mut extra = obj(); set(&mut extra, "message", json!(NO_ANSWER_MESSAGE)); return decision("deny", Some(extra)); }
         }
         json!({})
     }
@@ -102,8 +104,8 @@ impl Relay {
         self.add_pending(&req, ev.clone(), Box::new(move |a: Value| { let _ = tx.send(a); }));
         self.publish(ev);
         let answer = match tokio::time::timeout(std::time::Duration::from_millis(JOB_PERMISSION_WAIT_MS), rx).await {
-            Ok(Ok(a)) => if a.is_null() { "(no answer in time)".to_string() } else { vstr(&a) },
-            _ => { self.pending.lock().unwrap().remove(&req); "(no answer in time)".into() }
+            Ok(Ok(a)) => if a.is_null() { NO_ANSWER_QUESTION.to_string() } else { vstr(&a) },
+            _ => { self.pending.lock().unwrap().remove(&req); NO_ANSWER_QUESTION.into() }
         };
         json!({"answer": answer})
     }
