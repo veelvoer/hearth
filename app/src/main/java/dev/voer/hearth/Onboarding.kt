@@ -23,7 +23,7 @@ fun Welcome(finish: (Boolean) -> Unit) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     var step by remember { mutableIntStateOf(0) }
-    var connected by remember { mutableStateOf(Store.machines(c).isNotEmpty()) }
+    var connected by remember(Ui.machinesRev) { mutableStateOf(Store.machines(c).isNotEmpty()) }   // a scanned QR is saved by PairConfirm, which bumps machinesRev
     val last = 4
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(20.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
@@ -60,6 +60,9 @@ fun Welcome(finish: (Boolean) -> Unit) {
                     if (connected) {
                         Card { Txt("✓ Connected: ${Store.machines(c).joinToString { it.name }}", T.body) }
                     } else {
+                        ScanQrButton()
+                        Txt("On the computer, open Hearth and find “Connect your phone”. It shows the code to scan.", T.small, muted = true)
+                        Spacer(Modifier.height(12.dp))
                         FindComputers { list ->
                             val had = Store.machines(c)
                             Store.saveMachines(c, had.filter { h -> list.none { it.host == h.host } } + list)
@@ -82,7 +85,7 @@ fun Welcome(finish: (Boolean) -> Unit) {
                             }
                         }
                         Spacer(Modifier.height(10.dp))
-                        AddComputer(null) { m ->
+                        AddComputer(null, scan = false) { m ->
                             if (m != null) {
                                 val had = Store.machines(c)
                                 Store.saveMachines(c, had.filter { !(it.host == m.host && it.port == m.port) } + m)

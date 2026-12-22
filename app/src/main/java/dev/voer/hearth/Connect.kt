@@ -81,3 +81,38 @@ fun FindComputers(flat: Boolean = false, onConnected: (List<Machine>) -> Unit) {
         if (waiting == null) { Spacer(Modifier.height(4.dp)); TextAction(if (scanning) "Looking…" else "Look again") { if (!scanning) scan() } }
     }
 }
+
+/** A hearth://pair link, opened or scanned. Nothing is saved yet: PairConfirm asks first. A link with a 6-digit `code` (the QR the desktop app shows) instead of a `token` is traded for the token when the person presses Add. */
+fun offerPair(s: String): Boolean {
+    val t = s.trim()
+    if (!t.startsWith("hearth://pair")) return false
+    val u = android.net.Uri.parse(t)
+    val code = u.getQueryParameter("code")?.filter { it.isDigit() }?.takeIf { it.length == 6 && u.getQueryParameter("token").isNullOrBlank() }
+    val m = if (code != null) parseMachine(u.getQueryParameter("url") ?: return false, u.getQueryParameter("name") ?: "", "") else parseMachine(t, "", "")
+    if (m == null) return false
+    Ui.pendingPairCode = code; Ui.pendingPair = m; Ui.tab = 0
+    return true
+}
+
+/** "Scan QR code": Google's code scanner (Play services) shows the camera itself, so Hearth needs no camera permission. */
+@Composable
+fun ScanQrButton(modifier: Modifier = Modifier) {
+    val c = androidx.compose.ui.platform.LocalContext.current
+    var msg by remember { mutableStateOf("") }
+    Column(modifier) {
+        Button("Scan QR code", Modifier.fillMaxWidth()) {
+            msg = ""
+            val gms = com.google.android.gms.common.GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(c)
+            if (gms != com.google.android.gms.common.ConnectionResult.SUCCESS) {
+                msg = "Scanning needs Google Play services, which this phone does not have (or has turned off). Tap Connect next to your computer, or enter the address and code instead."
+                return@Button
+            }
+            val opts = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
+                .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
+            com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(c, opts).startScan()
+                .addOnSuccessListener { b -> if (!offerPair(b.rawValue.orEmpty())) msg = "That QR code is not a Hearth pairing code. Open “Connect your phone” in Hearth on the computer and scan the code there." }
+                .addOnFailureListener { e -> msg = "The scanner could not start${e.message?.let { ": $it" } ?: ""}. If Play services is still downloading it, try again in a minute." }
+        }
+        if (msg.isNotBlank()) { Spacer(Modifier.height(6.dp)); Txt(msg, T.small, color = MaterialTheme.colorScheme.error) }
+    }
+}

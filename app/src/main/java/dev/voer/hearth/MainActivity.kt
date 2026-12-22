@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
         val link = i?.data
         if (link != null && link.scheme == "hearth" && link.host == "share") { Ui.pendingJoin = link.toString(); Ui.tab = 0; Ui.shareRev++; return }
         if (link != null && link.scheme == "hearth") {   // pairing link: only asks, the server is added after the person confirms (see PairConfirm)
-            parseMachine(link.toString(), "", "")?.let { Ui.pendingPair = it; Ui.tab = 0 }
+            offerPair(link.toString())
             return
         }
         if (i?.action == android.content.Intent.ACTION_SEND) {   // "Share" from another app: the text or the pictures start a new chat
@@ -146,6 +146,7 @@ private fun Root() {
     Box(Modifier.fillMaxSize().glow()) {
         if (tour) Welcome { Store.setOnboarded(c, true); tour = false; (c as? MainActivity)?.askNotifications(); if (it) Tour.start() } else Main()
         TourOverlay()
+        Ui.pendingPair?.let { PairConfirm(it, Ui.pendingPairCode) { Ui.pendingPair = null; Ui.pendingPairCode = null } }   // also over the first-run setup, where a QR can be scanned
     }
 }
 
@@ -154,7 +155,6 @@ private fun Main() {
     var tab = Ui.tab
     val tabs = listOf("Chats", "Home", "History", "Settings")
     Confetti(Ui.burst)
-    Ui.pendingPair?.let { PairConfirm(it) { Ui.pendingPair = null } }
     Column(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 840.dp).fillMaxWidth().systemBarsPadding()) {   // wide screens: one readable column in the middle
         if (Ui.unreachable.isNotEmpty() && !Ui.chatOpen) Txt("Can't reach ${Ui.unreachable.values.joinToString(", ")} right now. Trying again by itself.", T.small, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp, vertical = 6.dp))
         Updates.release?.let { r -> androidx.compose.animation.AnimatedVisibility(!Ui.chatOpen && tab != 3, enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()) { Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary).clickable { Ui.tab = 3 }.padding(horizontal = 20.dp, vertical = 10.dp)) {
@@ -227,7 +227,7 @@ private fun Main() {
 
 /** A pairing link only fills this in. Nothing is saved until the person taps Add, and the server must answer with that key first. */
 @Composable
-private fun PairConfirm(m: Machine, close: () -> Unit) {
+private fun PairConfirm(m: Machine, code: String?, close: () -> Unit) {
     val c = androidx.compose.ui.platform.LocalContext.current; val scope = androidx.compose.runtime.rememberCoroutineScope()
     var err by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }; var busy by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val clear = !m.secure && !isLocalHost(m.host)
@@ -242,13 +242,13 @@ private fun PairConfirm(m: Machine, close: () -> Unit) {
         confirmButton = { if (!clear) TextAction(if (busy) "Checking…" else "Add") {
             if (busy) return@TextAction; busy = true; err = ""
             scope.launch {
-                runCatching { withContext(kotlinx.coroutines.Dispatchers.IO) { Relay.sessions(m) } }
-                    .onSuccess {
+                runCatching { withContext(kotlinx.coroutines.Dispatchers.IO) { if (code != null) Relay.pair(m, code) else { Relay.sessions(m); m } } }
+                    .onSuccess { got ->
                         val had = Store.machines(c)
-                        Store.saveMachines(c, had.filter { !(it.host == m.host && it.port == m.port) } + m)
+                        Store.saveMachines(c, had.filter { !(it.host == got.host && it.port == got.port) } + got)
                         if (had.isEmpty()) Store.setCallMe(c, true)
                         CallService.sync(c); Ui.machinesRev++; close()
-                        android.widget.Toast.makeText(c, "Connected to ${m.name}", android.widget.Toast.LENGTH_LONG).show()
+                        android.widget.Toast.makeText(c, "Connected to ${got.name}", android.widget.Toast.LENGTH_LONG).show()
                     }
                     .onFailure { busy = false; err = friendlyError(it, m.name) }
             }

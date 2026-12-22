@@ -374,7 +374,7 @@ private fun SessionCard(s: Sess, machine: String?, now: Long, onLong: (() -> Uni
 }
 
 @Composable
-internal fun AddComputer(suggest: Machine?, flat: Boolean = false, done: (Machine?) -> Unit) {
+internal fun AddComputer(suggest: Machine?, flat: Boolean = false, scan: Boolean = true, done: (Machine?) -> Unit) {
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
     var host by remember { mutableStateOf(suggest?.host ?: "") }
@@ -384,7 +384,8 @@ internal fun AddComputer(suggest: Machine?, flat: Boolean = false, done: (Machin
     Card(flat = flat) {
         Label("Add a computer or server")
         Spacer(Modifier.height(6.dp))
-        Txt("Paste the pairing link, or enter the address and the token or 6-digit code.", T.small, muted = true)
+        Txt("Scan the QR code from “Connect your phone” on the computer, paste the pairing link, or enter the address and the token or 6-digit code.", T.small, muted = true)
+        if (scan) { Spacer(Modifier.height(10.dp)); ScanQrButton() }
         Spacer(Modifier.height(10.dp)); Field(host, { host = it.trim() }, "Pairing link or address")
         Spacer(Modifier.height(8.dp)); Field(tok, { tok = it.trim() }, "Token or 6-digit code", mono = true)
         Spacer(Modifier.height(8.dp)); Field(name, { name = it }, "Name (optional)")
@@ -437,6 +438,7 @@ fun ComputersCard() {
         }
         Spacer(Modifier.height(8.dp))
         if (adding) {
+            if (!manual) { ScanQrButton(); Spacer(Modifier.height(8.dp)) }
             FindComputers(flat = true) { list ->
                 if (machines.isEmpty()) Store.setCallMe(c, true)
                 commit(machines.filter { h -> list.none { it.host == h.host } } + list); adding = false

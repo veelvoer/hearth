@@ -102,6 +102,7 @@ object Ui {
     var sharedToast by mutableStateOf<String?>(null)
     val unreachable = androidx.compose.runtime.mutableStateMapOf<String, String>()   // servers the background connection cannot reach right now (host to name)
     var pendingPair by mutableStateOf<Machine?>(null)   // a pairing link was opened: asks before anything is saved
+    var pendingPairCode by mutableStateOf<String?>(null)   // the link (or QR) carried a 6-digit code instead of a token: traded for the token on Add
     var pendingJoin by mutableStateOf<String?>(null)   // an invite link that was opened: the shared chats screen shows it
 
     fun load(c: Context) {
