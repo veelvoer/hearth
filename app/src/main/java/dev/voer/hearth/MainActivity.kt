@@ -148,12 +148,11 @@ private fun Root() {
         )
     }
     Box(Modifier.fillMaxSize().glow()) {
-        if (!AppLock.locked) Box(Modifier.fillMaxSize()) {   // locked: the app is not drawn at all (no dialog of it can show over the lock either); it starts fresh after unlocking
+        // the app stays alive under the lock (open chat and drafts survive); the lock is its own full-screen window, so it covers any open dialog too
         if (tour) Welcome { Store.setOnboarded(c, true); tour = false; (c as? MainActivity)?.askNotifications(); if (it) Tour.start() } else Main()
         TourOverlay()
-        Ui.pendingPair?.let { PairConfirm(it, Ui.pendingPairCode) { Ui.pendingPair = null; Ui.pendingPairCode = null } }   // also over the first-run setup, where a QR can be scanned
-        }
-        if (AppLock.locked) LockScreen()
+        if (!AppLock.locked) Ui.pendingPair?.let { PairConfirm(it, Ui.pendingPairCode) { Ui.pendingPair = null; Ui.pendingPairCode = null } }   // also over the first-run setup, where a QR can be scanned
+        if (AppLock.locked) androidx.compose.ui.window.Dialog(onDismissRequest = {}, properties = androidx.compose.ui.window.DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { LockScreen() }
     }
 }
 
