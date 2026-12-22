@@ -13,6 +13,7 @@ pub fn b(v: &Value, k: &str) -> bool { v.get(k).and_then(|x| x.as_bool()).unwrap
 pub fn clean_server_name(s: &str) -> String { s.trim().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect::<String>().trim_matches('_').chars().take(30).collect() }
 pub fn arr(v: &Value) -> Vec<Value> { v.as_array().cloned().unwrap_or_default() }
 
+static HUB_FAILS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);   // connect failures in a row: a dead server is not hammered (2, 4, 8, 15 s apart)
 static HUB_GATE: Mutex<Option<(String, Instant, String)>> = Mutex::new(None);
 
 #[derive(Clone, Default)]
@@ -106,13 +107,15 @@ impl Api {
             let req = Self::agent(20).request(method, &format!("{base}{path}")).set("Authorization", &format!("Bearer {token}"));
             let res = match &body { Some(b) => req.send_json(b.clone()), None => req.call() };
             match res {
-                Ok(r) => { *HUB_GATE.lock().unwrap_or_else(|e| e.into_inner()) = None; return r.into_json::<Value>().map_err(|e| e.to_string()); }
+                Ok(r) => { HUB_FAILS.store(0, std::sync::atomic::Ordering::Relaxed); *HUB_GATE.lock().unwrap_or_else(|e| e.into_inner()) = None; return r.into_json::<Value>().map_err(|e| e.to_string()); }
                 Err(ureq::Error::Status(401 | 403, _)) => { let m = "The server does not accept this key. Pair again in Settings → Computers and servers."; gate(600, m); return Err(m.into()); }
                 Err(ureq::Error::Status(429, r)) => { let wait = r.header("retry-after").and_then(|x| x.parse::<u64>().ok()).unwrap_or(300).clamp(30, 900); let m = "The server has paused this computer for a few minutes because too many wrong keys reached it. Hearth tries again by itself."; gate(wait, m); return Err(m.into()); }
                 Err(ureq::Error::Status(c, r)) => return Err(r.into_json::<Value>().ok().map(|j| s(&j, "error")).filter(|e| !e.is_empty()).unwrap_or(format!("The server said {c}"))),
                 Err(e) => { last = format!("Cannot reach the server: {e}"); if attempt == 0 { std::thread::sleep(Duration::from_millis(400)); } }
             }
         }
+        let n = HUB_FAILS.fetch_add(1, std::sync::atomic::Ordering::Relaxed).min(6) + 1;
+        gate((1u64 << n).min(15), &last);
         Err(last)
     }
     /// Loads a value for a card into the shared cache (the hub, not this computer, unless `local`).
