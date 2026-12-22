@@ -66,7 +66,9 @@ object Phone {
 
 /** The few calls the watch needs: through the phone over Bluetooth, or (no phone in reach) over the watch's own connection. */
 object Api {
-    private fun open(s: Server, path: String, post: Boolean = false, read: Int = 15_000) = (URL(s.base + path).openConnection() as HttpURLConnection).apply {
+    private fun open(s: Server, path: String, post: Boolean = false, read: Int = 15_000) = (URL(s.base + path).also { u ->
+        if (u.protocol.equals("http", ignoreCase = true) && !localHost(u.host ?: "")) throw Shown("${s.name} uses plain http on a public address: the watch won't send its key that way. Use https.")
+    }.openConnection() as HttpURLConnection).apply {
         connectTimeout = 8_000; readTimeout = read
         setRequestProperty("Authorization", "Bearer ${s.token}")
         if (post) { requestMethod = "POST"; doOutput = true; setRequestProperty("Content-Type", "application/json") }
@@ -226,6 +228,28 @@ object Api {
 fun plain(md: String): String = md.replace("**", "").replace("`", "").lines().joinToString("\n") { l ->
     val t = l.trimStart(); when { t.startsWith("#") -> t.trimStart('#').trim(); t.startsWith("- ") || t.startsWith("* ") -> "• " + t.drop(2); else -> l }
 }.replace(Regex("\n{3,}"), "\n\n").trim()
+
+/**
+ * Where plain http is allowed (the manifest permits cleartext for these): loopback, private LAN ranges, link-local,
+ * 100.64.0.0/10 (Tailscale/CGNAT), *.local and single-label names. Only literal addresses are checked, nothing is looked up.
+ */
+internal fun localHost(host: String): Boolean {
+    val h = host.trim().trim('[', ']').lowercase().trimEnd('.')
+    if (h.isEmpty()) return false
+    if (h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local")) return true
+    if (h.contains(':')) {   // an IPv6 literal: parsed without DNS
+        val a = runCatching { java.net.InetAddress.getByName(h) }.getOrNull() ?: return false
+        val b0 = a.address.firstOrNull()?.toInt()?.and(0xff) ?: return false
+        return a.isLoopbackAddress || a.isLinkLocalAddress || a.isSiteLocalAddress || (b0 and 0xfe) == 0xfc   // fc00::/7 unique local
+    }
+    val parts = h.split('.')
+    val ip = parts.map { it.toIntOrNull() }
+    if (parts.size == 4 && ip.all { it != null && it in 0..255 }) {
+        val a = ip[0]!!; val b = ip[1]!!
+        return a == 10 || a == 127 || (a == 172 && b in 16..31) || (a == 192 && b == 168) || (a == 169 && b == 254) || (a == 100 && b in 64..127)
+    }
+    return !h.contains('.')   // a bare name such as "desktop" only resolves on the local network
+}
 
 /** Claude's task list tools: their steps are the plan, not things it is doing. */
 private val PLAN_TOOLS = setOf("TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TodoWrite", "ToolSearch")

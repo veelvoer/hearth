@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- usesCleartextTraffic stays on: a Hearth server on the home LAN (or Tailscale) is often plain http by IP or bare name,
+         which a network-security-config cannot list. Api.open refuses http to anything but local addresses (localHost in Api.kt). -->
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
