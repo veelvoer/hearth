@@ -168,7 +168,7 @@ fun ClaudeTheme(content: @Composable () -> Unit) {
     Fx.load(c)
     PhoneMods.load(c)
     val dark = when (PhoneMods.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
-    androidx.compose.runtime.LaunchedEffect(PhoneMods.motionOff) { Fx.motion = Store.motion(c) && !PhoneMods.motionOff }
+    androidx.compose.runtime.LaunchedEffect(PhoneMods.motionOff) { Fx.motion = Store.motion(c) && !PhoneMods.motionOff && android.provider.Settings.Global.getFloat(c.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f }   // the system's "remove animations" switches ours off too
     val scheme = when {
         Fx.m3 && ThemePrefs.system == true && Build.VERSION.SDK_INT >= 31 -> (if (dark) dynamicDarkColorScheme(c) else dynamicLightColorScheme(c)).forApp()
         Fx.m3 -> (if (dark) M3Dark else M3Light).forApp()

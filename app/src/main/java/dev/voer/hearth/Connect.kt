@@ -31,10 +31,11 @@ fun FindComputers(flat: Boolean = false, onConnected: (List<Machine>) -> Unit) {
             val r = withContext(Dispatchers.IO) {
                 runCatching {
                     val id = Relay.askToConnect(m, device)
-                    var out = JSONObject().put("status", "expired")
+                    var out = JSONObject().put("status", "expired"); var fails = 0
                     for (i in 0 until 80) {
                         delay(1500)
-                        val st = Relay.askStatus(m, id)
+                        val st = try { Relay.askStatus(m, id) } catch (e: ApiException) { throw e } catch (e: java.io.IOException) { fails++; if (fails >= 5) throw e; continue }   // one Wi-Fi hiccup must not end the wait: the request is still open on the computer
+                        fails = 0
                         if (st.optString("status") != "pending") { out = st; break }
                     }
                     out
@@ -51,7 +52,7 @@ fun FindComputers(flat: Boolean = false, onConnected: (List<Machine>) -> Unit) {
                     "declined" -> msg = "${m.name} said no. You can try again."
                     else -> msg = "Nobody answered on ${m.name}. Open Hearth on the computer, then try again."
                 }
-            }.onFailure { msg = (it as? ApiException)?.message ?: "Could not reach ${m.name}." }
+            }.onFailure { msg = if (it is ApiException && it.message?.isNotBlank() == true) it.message!! else friendlyError(it, m.name) }
         }
     }
     Card(flat = flat) {
