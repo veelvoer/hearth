@@ -56,7 +56,7 @@ object Phone {
         val n = node() ?: return null
         val q = JSONObject().put("op", op).put("base", s.base).apply(extra)
         val r = runCatching { Tasks.await(Wearable.getMessageClient(app).sendRequest(n, PATH, q.toString().toByteArray()), 30, TimeUnit.SECONDS) }
-            .getOrElse { checkedAt = 0; return null }   // the phone went out of reach: look again next time
+            .getOrElse { node = null; checkedAt = 0; return null }   // the phone went out of reach: forget it and look again next time
         via = true
         val o = JSONObject(String(r))
         if (o.has("error")) throw if (o.optInt("code") == 401 || o.optInt("code") == 403) rejected(s) else IOException(if (o.has("code")) "${s.name} ${o.getString("error")}" else o.getString("error"))
