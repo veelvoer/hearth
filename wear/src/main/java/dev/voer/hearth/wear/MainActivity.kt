@@ -180,7 +180,7 @@ private fun motionOn(): Boolean {
     return remember { android.provider.Settings.Global.getFloat(c.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f }
 }
 
-private fun Modifier.heightMin() = this.then(Modifier.heightIn(min = 44.dp))
+private fun Modifier.heightMin() = this.then(Modifier.heightIn(min = 48.dp))
 
 /** A dot that breathes while Claude works (opacity and size on the GPU only). */
 @Composable
@@ -401,7 +401,7 @@ private fun Home(servers: List<Server>, onChats: () -> Unit, onSettings: () -> U
             Spacer(Modifier.height(8.dp))
             Row(Modifier.arrive(4), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Pill(Modifier.width(72.dp), primary = true, desc = "Chats", onClick = onChats) { Label("Chats", 13, Pal.cur.onClay, FontWeight.SemiBold) }
-                Pill(Modifier.width(44.dp), desc = "Settings", onClick = onSettings) { Canvas(Modifier.size(18.dp)) { val w = 2.dp.toPx(); for (i in 0..2) { val y = size.height * (0.2f + 0.3f * i); drawLine(Ink, Offset(0f, y), Offset(size.width, y), w, StrokeCap.Round) } } }
+                Pill(Modifier.width(48.dp), desc = "Settings", onClick = onSettings) { Canvas(Modifier.size(18.dp)) { val w = 2.dp.toPx(); for (i in 0..2) { val y = size.height * (0.2f + 0.3f * i); drawLine(Ink, Offset(0f, y), Offset(size.width, y), w, StrokeCap.Round) } } }
             }
         }
     }
