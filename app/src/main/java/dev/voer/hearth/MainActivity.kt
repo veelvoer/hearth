@@ -30,6 +30,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {   // a foldable that opens becomes a tablet: let it turn
+        super.onConfigurationChanged(newConfig)
+        requestedOrientation = if (newConfig.smallestScreenWidthDp >= 600) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // phones stay upright; tablets and unfolded foldables may turn (the content is capped to a readable width there)
