@@ -48,3 +48,12 @@ Split the owner token into scopes (owner / guest), with `/admin/*`, `/mcp/*`, `/
 ## Status after this pass
 Done: A1 (with test), A2, A3, A4 (confirm screen warns and refuses unencrypted public addresses from links; existing http servers keep working), A5 (docs only), A7 (tar links; sync symlinks not changed), B1, B2, B9, C1.
 Not done: A6, A8 (reasons above), token scopes, B3-B8 and B10 (B8 needs the event index scheme changed, so dropping the oldest events is not a one-line fix), C2-C7.
+
+## Status after the second pass (1.51.47)
+- A5: limited keys (`lk_`) for other devices, both relays, phone UI, test.
+- A6: the one page without a CSP (call.html) now carries the same meta CSP as the main page; the Tauri-level CSP stays null on purpose (the page CSPs apply, and a second, stricter one could not be tried on a desktop from here).
+- A7: sync refuses paths through links (both relays).
+- A8: releases sign their checksum files (ed25519) once the `UPDATE_SIGNING_KEY` secret is set; relays and installer verify.
+- B3, B5, B6, B7, B8 (run log), B10, C1-C7: done (see git log). Desktop renderer: colour tokens, focus ring, reduced motion, hit areas, aria labels, 480 px minimum width, connection dot.
+- Watch: reduced motion, 48 dp, clear errors, retry, http only to local addresses.
+Not done: the relay "resync" event (old phone apps would show it as a notification; needs a client that ignores unknown kinds first).
