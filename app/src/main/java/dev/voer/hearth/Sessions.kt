@@ -134,6 +134,19 @@ fun MarkdownText(text: String) {
     }
 }
 
+/** Under a message: its time and a small Copy button for the whole message (press and hold on the text to select part of it). */
+@Composable
+private fun MsgFoot(ts: Long, text: String, modifier: Modifier = Modifier) {
+    val c = LocalContext.current
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (ts > 0) Txt(clock(ts), T.small.copy(fontSize = 12.sp), muted = true)
+        if (text.isNotBlank()) IconAction("copy", "Copy message", Alignment.Center, 32.dp) {
+            (c.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Hearth", text))
+            Toast.makeText(c, "Copied", Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
 /** Claude's plan before it builds: read it, then approve it (Claude starts working) or just reply to change it. */
 @Composable
 private fun PlanCard(plan: String, active: Boolean, onApprove: () -> Unit) {
@@ -904,20 +917,21 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
             itemsIndexed(msgs) { idx, msg ->
               Box((if (settled.intValue in 0..idx) Modifier.appear() else Modifier).animateItem()) {
                 when (msg.role) {
-                    "user" -> if (msg.own) Column(Modifier.fillMaxWidth()) { Txt(msg.name, T.small.copy(fontSize = 12.sp), muted = true); Box(Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(18.dp)).background(softFill()).padding(horizontal = 14.dp, vertical = 11.dp)) { Txt(msg.text, T.body) }; if (msg.ts > 0) Txt(clock(msg.ts), T.small.copy(fontSize = 12.sp), muted = true) } else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    "user" -> if (msg.own) Column(Modifier.fillMaxWidth()) { Txt(msg.name, T.small.copy(fontSize = 12.sp), muted = true); Box(Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(18.dp)).background(softFill()).padding(horizontal = 14.dp, vertical = 11.dp)) { Txt(msg.text, T.body) }; MsgFoot(msg.ts, msg.text) } else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                         Column(horizontalAlignment = Alignment.End) {
                         val (said, att) = splitAttachments(msg.text)
                         Box(Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp)).background(softFill()).padding(horizontal = 14.dp, vertical = 11.dp)) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { AttachedRow(att); if (said.isNotBlank()) Txt(said, T.body) } }
-                        if (msg.ts > 0) Txt(clock(msg.ts), T.small.copy(fontSize = 12.sp), muted = true, modifier = Modifier.padding(top = 2.dp, end = 4.dp))
+                        MsgFoot(msg.ts, said.ifBlank { msg.text }, Modifier.padding(top = 2.dp, end = 4.dp))
                         }
                     }
                     "tool" -> if (msg.name == "ExitPlanMode" && msg.detail.isNotBlank()) PlanCard(msg.detail, active = msgs.drop(idx + 1).none { it.role == "user" || it.role == "assistant" } && !working && !guest) {
                         mode = "acceptEdits"; Store.setChatMode(appCtx, sess.id, "acceptEdits"); pushRun(); doSend("The plan is approved. Go ahead and build it.")
                     } else if (!Store.simpleView(c) && !planTool(msg.name, msg.detail + msg.text)) ToolCard(msg.name, msg.detail.ifEmpty { msg.text }, msg.result, msg.err, msg.ts)
                     "meta" -> if (!Regex("^[0-9.,]+k? output").containsMatchIn(msg.text)) Txt(msg.text, T.small, muted = true)   // token counts after each reply are for the computer view, not the phone
-                    else -> if (msg.own) Column { Txt(msg.name + " · own account", T.small.copy(fontSize = 12.sp), muted = true); MarkdownText(msg.text) } else Column {
-                        MarkdownText(msg.text); if (msg.ts > 0) Txt(clock(msg.ts), T.small.copy(fontSize = 12.sp), muted = true)
-                        if (idx == msgs.indexOfLast { it.role == "assistant" } && !working) androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterStart) { Row {   // the newest reply can be copied or sent on in one tap
+                    else -> if (msg.own) Column { Txt(msg.name + " · own account", T.small.copy(fontSize = 12.sp), muted = true); MarkdownText(msg.text); MsgFoot(0, msg.text) } else Column {
+                        val newest = idx == msgs.indexOfLast { it.role == "assistant" } && !working
+                        MarkdownText(msg.text); if (newest) { if (msg.ts > 0) Txt(clock(msg.ts), T.small.copy(fontSize = 12.sp), muted = true) } else MsgFoot(msg.ts, msg.text)
+                        if (newest) androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterStart) { Row {   // the newest reply can be copied or sent on in one tap
                             TextAction("Copy") { (c.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Claude", msg.text)); Toast.makeText(c, "Copied", Toast.LENGTH_SHORT).show() }
                             TextAction(if (speaker.speaking) "Stop reading" else "Read") { speaker.toggle(msg.text) }
                             TextAction("Share") { c.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, msg.text), null)) }
