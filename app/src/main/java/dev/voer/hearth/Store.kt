@@ -63,10 +63,19 @@ object Store {
     }.getOrDefault(emptyList())
 
     fun saveMachines(c: Context, l: List<Machine>) {
+        val had = machines(c).map { it.host to it.port }
+        if (l.any { (it.host to it.port) !in had } && !sp(c).getBoolean("lock_asked", false)) sp(c).edit().putBoolean("lock_offer", true).apply()   // a new pairing: offer the app lock once
         val a = JSONArray()
         l.forEach { a.put(JSONObject().put("n", it.name).put("h", it.host).put("p", it.port).put("t", it.token).put("s", it.secure)) }
         sp(c).edit().putString("machines", Crypto.enc(a.toString())).apply()
     }
+
+    /** App lock: fingerprint or screen lock before Hearth shows anything. Off unless the person turns it on. */
+    fun appLock(c: Context) = sp(c).getBoolean("app_lock", false)
+    fun setAppLock(c: Context, v: Boolean) = sp(c).edit().putBoolean("app_lock", v).putBoolean("lock_asked", true).remove("lock_offer").apply()
+    /** The one-time "Protect Hearth?" card after a pairing. */
+    fun lockOfferDue(c: Context) = sp(c).getBoolean("lock_offer", false) && !sp(c).getBoolean("lock_asked", false) && !appLock(c)
+    fun setLockAsked(c: Context) = sp(c).edit().putBoolean("lock_asked", true).remove("lock_offer").apply()
 
     fun usage(c: Context): Usage? = runCatching { Usage.from(JSONObject(sp(c).getString("usage", null)!!)) }.getOrNull()
     fun saveUsage(c: Context, u: Usage) = sp(c).edit().putString("usage", u.toJson().toString()).apply()
