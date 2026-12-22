@@ -737,7 +737,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
             if (guest) launch { runCatching { withContext(Dispatchers.IO) { Shares.guestInfo(m, sess.id) } }.onSuccess { gInfo = it } }
             else if (isShared) launch { runCatching { withContext(Dispatchers.IO) { Shares.hostInfo(m, sess.id) } }.onSuccess { gInfo = it; if (it == null) isShared = false } }
             if (!sending) reload()
-            pollDelay(3_000)
+            pollDelay(if (serverBusy || sending) 3_000 else 8_000)   // idle chat: a third of the requests
         }
     }
     // back from the background: the answer that came in meanwhile shows at once (a send that was cut off by the phone sleeping must not hold the chat on "sending")

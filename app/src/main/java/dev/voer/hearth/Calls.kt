@@ -168,9 +168,15 @@ class CallService : Service() {
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
         Calls.channels(this)
         ServiceCompat.startForeground(this, 1, Calls.listening(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        val g = ++gen
-        if (Store.callMe(this)) (Store.machines(this) + Shares.guests(this)).forEach { m -> Thread { loop(m, g) }.apply { isDaemon = true; start() } }
-        Thread { ticker(g) }.apply { isDaemon = true; start() }
+        startLoops()
+        if (net == null) runCatching {   // wifi to mobile, or back from a tunnel: the old socket is dead but would only be noticed after its read timeout, so start over at once
+            val cm = getSystemService(android.net.ConnectivityManager::class.java)
+            var first = true
+            net = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(n: android.net.Network) { if (first) { first = false; return }; val t = System.currentTimeMillis(); if (t - lastRestart > 3_000) { lastRestart = t; startLoops() } }
+            }
+            cm.registerDefaultNetworkCallback(net!!)
+        }
         if (screen == null) {
             screen = object : BroadcastReceiver() {
                 override fun onReceive(c: Context, i: Intent) { Thread { WidgetUpdater.updateAll(c); refreshIfStale(c, 2) }.start() }
@@ -180,18 +186,27 @@ class CallService : Service() {
         return START_STICKY
     }
 
+    private var net: android.net.ConnectivityManager.NetworkCallback? = null
+    @Volatile private var lastRestart = 0L
+    private fun startLoops() {
+        val g = ++gen
+        if (Store.callMe(this)) (Store.machines(this) + Shares.guests(this)).forEach { m -> Thread { loop(m, g) }.apply { isDaemon = true; start() } }
+        Thread { ticker(g) }.apply { isDaemon = true; start() }
+    }
+
     private fun loop(m: Machine, g: Int) {
         var wait = 3_000L
         while (g == gen) {
             runCatching {
                 if (!m.guest) CallApi.setAway(m, true)
-                wait = 3_000L
+                wait = 3_000L; Ui.unreachable.remove(m.host)
                 CallApi.listen(m, { g == gen }) { e ->
                     if (e.boot != boot[m.host]) { boot[m.host] = e.boot; lastSeen[m.host] = 0 }
                     if (e.id > (lastSeen[m.host] ?: 0)) { lastSeen[m.host] = e.id; Calls.deliver(this, m, e) }
                 }
             }
             if (g != gen) break
+            Ui.unreachable[m.host] = m.name
             Thread.sleep(wait); wait = (wait * 2).coerceAtMost(60_000)
         }
     }
@@ -199,6 +214,7 @@ class CallService : Service() {
     /** Every 30 s the widgets are redrawn (so countdowns are live); usage is refetched every few minutes. */
     private fun ticker(g: Int) {
         while (g == gen) {
+            if (getSystemService(android.os.PowerManager::class.java)?.isInteractive == false) { Thread.sleep(30_000); continue }   // screen off: nobody sees the widgets; the screen-on receiver refreshes them
             runCatching { WidgetUpdater.updateAll(this); refreshIfStale(this, if (getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true) 15 else 5) }   // on mobile data only every 15 minutes
             Thread.sleep(30_000)
         }
@@ -210,7 +226,7 @@ class CallService : Service() {
         if (u == null || System.currentTimeMillis() - u.at > minutes * 60_000L) runCatching { kotlinx.coroutines.runBlocking { Repo.refresh(c) } }
     }
 
-    override fun onDestroy() { gen++; screen?.let { runCatching { unregisterReceiver(it) } }; screen = null; super.onDestroy() }
+    override fun onDestroy() { gen++; net?.let { n -> runCatching { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(n) } }; net = null; screen?.let { runCatching { unregisterReceiver(it) } }; screen = null; super.onDestroy() }
 
     companion object {
         /** Needed whenever there are widgets to keep live, or servers to listen to. */
