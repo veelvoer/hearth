@@ -174,6 +174,9 @@ object Relay {
     fun mcpSave(m: Machine, name: String, url: String, key: String, default: Boolean): JSONObject = postJson(m, "/mcp-servers", JSONObject().put("add", JSONObject().put("name", name).put("url", url).put("token", key).put("default", default).put("allow", false)))
     fun mcpTest(m: Machine, url: String, key: String): JSONObject = postJson(m, "/mcp-servers", JSONObject().put("test", JSONObject().put("url", url).put("token", key)))
     fun mcpUpdate(m: Machine, id: String, default: Boolean): JSONObject = postJson(m, "/mcp-servers", JSONObject().put("update", JSONObject().put("id", id).put("default", default)))
+    fun limitedKeys(m: Machine): List<JSONObject> { val a = JSONObject(getJson(m, "/keys")).optJSONArray("keys") ?: return emptyList(); return (0 until a.length()).map { a.getJSONObject(it) } }
+    fun limitedKeyMake(m: Machine, name: String): JSONObject = postJson(m, "/keys", JSONObject().put("name", name))
+    fun limitedKeyRemove(m: Machine, id: String) { val c = open(m, "/keys?id=" + java.net.URLEncoder.encode(id, "UTF-8")); try { c.requestMethod = "DELETE"; if (c.responseCode != 200) throw ApiException(c.responseCode, "Could not remove it") } finally { c.disconnect() } }
     fun mcpRemove(m: Machine, id: String): JSONObject = postJson(m, "/mcp-servers", JSONObject().put("remove", id))
     fun chatTags(m: Machine): JSONObject = JSONObject(getJson(m, "/chat-tags")).optJSONObject("tags") ?: JSONObject()
     fun setChatTag(m: Machine, id: String, pin: Boolean?, name: String?) { val b = JSONObject().put("id", id); if (pin != null) b.put("pin", pin); if (name != null) b.put("name", name); postJson(m, "/chat-tags", b) }

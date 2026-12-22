@@ -52,6 +52,7 @@ impl Relay {
     pub fn note_fail(&self, ip: &str) -> u32 { let mut g = self.failures.lock().unwrap(); let n = g.get(ip).map(|f| f.0).unwrap_or(0) + 1; g.insert(ip.to_string(), (n, if n >= 8 { now_ms() + 15.0 * 60000.0 } else { 0.0 })); n }
     /// The owner's token. Returns the answer to send when it is not given or wrong.
     pub fn authed(&self, q: &Req) -> Option<Resp> {
+        if crate::relay::limited_now() { return None; }   // a limited key, already checked in handle()
         if !self.o.public_mode && !self.reach(&q.ip) { return Some(json_resp(403, &json!({"error": "local network only"}), false)); }
         let got = q.h("authorization"); let want = format!("Bearer {}", self.token);
         if got.len() == want.len() && got.bytes().zip(want.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0 { self.failures.lock().unwrap().remove(&q.ip); return None; }   // the right token always gets in
@@ -146,7 +147,19 @@ impl Relay {
         Value::Array(all)
     }
 
-    pub async fn handle(self: &Arc<Self>, mut q: Req) -> Resp {
+    pub async fn handle(self: &Arc<Self>, q: Req) -> Resp {
+        let bearer = q.h("authorization").trim_start_matches("Bearer ").to_string();
+        if bearer.starts_with("lk_") && q.p(0) != "v1" {   // a limited key: everything the owner key can do, except changing the server
+            if !self.o.public_mode && !self.reach(&q.ip) { return json_resp(403, &json!({"error": "local network only"}), false); }
+            if let Some(f) = self.fail_count(&q.ip) { if f.1 > now_ms() { return json_resp(429, &json!({"error": "too many failed attempts, try again later"}), false); } }
+            if self.limited_key(&bearer).is_none() { self.note_fail(&q.ip); return json_resp(401, &json!({"error": "bad token"}), false); }
+            if crate::relay::limited_denied(&q.method, &q.parts) { return json_resp(403, &json!({"error": "This key is limited: it cannot change the server. Use the owner's device for that."}), false); }
+            let me = self.clone();
+            return crate::relay::LIMITED.scope(true, async move { me.handle_inner(q).await }).await;
+        }
+        self.handle_inner(q).await
+    }
+    pub async fn handle_inner(self: &Arc<Self>, mut q: Req) -> Resp {
         let gz = q.gz;
         let j = |code: u16, v: Value| json_resp(code, &v, gz);
         let (p0, p1, p2) = (q.p(0).to_string(), q.p(1).to_string(), q.p(2).to_string());
@@ -159,6 +172,13 @@ impl Relay {
             if !self.o.public_mode && !self.reach(&q.ip) { return j(403, json!({"error": "local network only"})); }
             if let Some(f) = self.fail_count(&q.ip) { if f.1 > now_ms() { return j(429, json!({"error": "too many failed attempts, try again later"})); } }
             return match self.shares.guest_for(&bearer) { Some((s, mem)) => self.guest_http(q, s, mem).await, None => self.authed(&q).unwrap_or_else(|| j(401, json!({"error": "bad token"}))) };
+        }
+        if p0 == "keys" {   // owner only: limited keys never get here
+            if let Some(r) = self.authed(&q) { return r; }
+            let b = if m == "GET" { obj() } else { q.json().await };
+            let id = q.q.iter().find(|(k, _)| k == "id").map(|(_, v)| v.clone()).unwrap_or_default();
+            let (code, d) = self.keys_http(&m, &id, b.get("name").and_then(|x| x.as_str()).unwrap_or(""));
+            return j(code, d);
         }
         if p0 == "rooms-sync" || p0 == "shares" || (p0 == "sessions" && p2 == "share") { return self.shares_http(q).await; }
         if p0 == "tools" {

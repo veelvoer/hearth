@@ -112,9 +112,30 @@ function start(opts) {
   const getPrefs = (sid) => ({ call: 'off', run: 'auto', kind: 'code', ...((readCfg().prefs || {})[sid] || {}) });
   const perms = require('./perms');
   /** Options an owner can switch (Settings → Server): work outside the projects folder, allow Full auto, and the commands allowed for good. */
-  const outsideOk = () => !!root && readCfg().outside !== false;
-  const bypassOk = () => allowBypass || readCfg().bypass === true;
-  const rootAllowed = () => readCfg().allowRoot === true;
+  const LIMITED = new (require('async_hooks').AsyncLocalStorage)();   // set while a request made with a limited key is handled
+  const limitedNow = () => LIMITED.getStore() === true;
+  const outsideOk = () => !limitedNow() && !!root && readCfg().outside !== false;
+  const bypassOk = () => !limitedNow() && (allowBypass || readCfg().bypass === true);
+  const rootAllowed = () => !limitedNow() && readCfg().allowRoot === true;
+  /** Limited keys the owner made: only their SHA-256 is kept. */
+  const limitedKey = (k) => k.length >= 20 && (readCfg().keys || []).find((x) => x.hash === crypto.createHash('sha256').update(k).digest('hex'));
+  /** What a limited key may not do: anything that changes the server, its tools, its keys or who can reach it. */
+  const limitedDenied = (method, p) => ['admin', 'mods', 'mcp', 'pair', 'sync', 'rooms-sync', 'agent', 'keys', 'inbox', 'support'].includes(p[0])
+    || (method !== 'GET' && ['mcp-servers', 'tools', 'fs', 'shares', 'computers'].includes(p[0]))
+    || (p[0] === 'sessions' && ['import', 'share'].includes(p[2]));
+  const keysHttp = (method, id, name) => {
+    const list = Array.isArray(readCfg().keys) ? readCfg().keys : [];
+    const pub = (l) => l.map((k) => ({ id: k.id, name: k.name, created: k.created }));
+    if (method === 'GET') return [200, { keys: pub(list) }];
+    if (method === 'POST') {
+      if (list.length >= 50) return [400, { error: 'There are already 50 limited keys. Remove one first.' }];
+      const key = 'lk_' + crypto.randomBytes(24).toString('hex'), kid = crypto.randomBytes(4).toString('hex'), nm = String(name || '').trim().slice(0, 60) || 'Limited key';
+      writeCfg({ keys: [...list, { id: kid, name: nm, hash: crypto.createHash('sha256').update(key).digest('hex'), created: Date.now() }] });
+      return [200, { id: kid, key, name: nm }];
+    }
+    if (method === 'DELETE') { const rest = list.filter((k) => k.id !== id); if (rest.length === list.length) return [404, { error: 'no such key' }]; writeCfg({ keys: rest }); return [200, { ok: true }]; }
+    return [405, { error: 'method' }];
+  };
   let sudoCache = { at: 0, ok: false, out: '' };
   const sudoLine = () => `${os.userInfo().username} ALL=(ALL) NOPASSWD: ALL`;
   /** Really starts a tiny command as root the way a root chat does, and reads who it ran as. */
@@ -479,6 +500,7 @@ function start(opts) {
   const clientIp = (req) => (isLoopback(req.socket.remoteAddress) && req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',').pop().trim() : req.socket.remoteAddress);
   const failures = new Map(); // ip -> {n, until}
   const authed = (req, res) => {
+    if (limitedNow()) return true;   // a limited key, already checked before the request got here
     const ip = clientIp(req);
     if (!publicMode && !reach(ip)) { json(res, 403, { error: 'local network only' }); return false; }
     const f = failures.get(ip);
@@ -1112,7 +1134,7 @@ function start(opts) {
   };
 
   // ── routes ──
-  const server = http.createServer(async (req, res) => {
+  const handleReq = async (req, res) => {
     try {
       const u = new URL(req.url, 'http://x'), parts = u.pathname.replace(/^\/|\/$/g, '').split('/'); if (parts[0] === 'inbox') parts[0] = 'support';   // the proxy sends /support/* to the support desk, so the apps say /inbox/*
       const ip = clientIp(req);
@@ -1127,6 +1149,11 @@ function start(opts) {
         const g = shares.guestFor(bearerKey);
         if (!g) { authed(req, res); return undefined; }   // counts the failure and answers 401
         return guestHttp(req, res, u, parts, ip, g);
+      }
+      if (parts[0] === 'keys') {   // owner only: limited keys never get here
+        if (!authed(req, res)) return undefined;
+        const b = req.method === 'GET' ? {} : await bodyJson(req);
+        const [code, data] = keysHttp(req.method, String(u.searchParams.get('id') || ''), b.name); return json(res, code, data);
       }
       if (parts[0] === 'rooms-sync' || parts[0] === 'shares' || (parts[0] === 'sessions' && parts[2] === 'share')) return sharesHttp(req, res, u, parts, ip);
 
@@ -1868,6 +1895,19 @@ function start(opts) {
       }
       return json(res, 404, { error: 'not found' });
     } catch (e) { onLog('request ' + req.method + ' ' + String(req.url).split('?')[0] + ': ' + String(e && e.stack || e && e.message || e).split('\n').slice(0, 3).join(' | ')); if (!res.headersSent) json(res, 500, { error: 'The server hit a problem with that request (' + String(e && e.message || 'unknown').slice(0, 120) + ')' }); }
+  };
+  const server = http.createServer((req, res) => {
+    const bk = String(req.headers.authorization || '').replace(/^Bearer /, '');
+    if (/^lk_/.test(bk) && !/^\/v1(\/|$)/.test(req.url)) {   // a limited key: everything the owner key can do, except changing the server
+      const ip = clientIp(req);
+      if (!publicMode && !reach(ip)) return json(res, 403, { error: 'local network only' });
+      const f = failures.get(ip); if (f && f.until > Date.now()) return json(res, 429, { error: 'too many failed attempts, try again later' });
+      if (!limitedKey(bk)) { const n = ((f && f.n) || 0) + 1; failures.set(ip, { n, until: n >= 8 ? Date.now() + 15 * 60000 : 0 }); return json(res, 401, { error: 'bad token' }); }
+      const u0 = new URL(req.url, 'http://x'), p0 = u0.pathname.replace(/^\/|\/$/g, '').split('/');
+      if (limitedDenied(req.method, p0)) return json(res, 403, { error: 'This key is limited: it cannot change the server. Use the owner\'s device for that.' });
+      return LIMITED.run(true, () => handleReq(req, res));
+    }
+    return handleReq(req, res);
   });
   server.keepAliveTimeout = 65000;
   setTimeout(() => { try { fixOwnership('start'); } catch { /* not possible here */ } }, 5000).unref();

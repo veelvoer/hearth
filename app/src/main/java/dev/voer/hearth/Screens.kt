@@ -1152,6 +1152,7 @@ fun SettingsScreen() {
         SkillsCard()
         ToolCatalogCard()
         McpServersCard()
+        LimitedKeysCard()
         McpBuildCard()
         ApiKeysCard()
         PermissionsCard()

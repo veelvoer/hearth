@@ -215,9 +215,9 @@ impl Relay {
     pub fn in_root(&self, p: &str) -> bool {
         match &self.root { None => true, Some(r) => match realpath(p) { Some(x) => x == *r || x.starts_with(&format!("{r}/")), None => false } }
     }
-    pub fn outside_ok(&self) -> bool { self.root.is_some() && self.read_cfg().get("outside") != Some(&Value::Bool(false)) }
-    pub fn bypass_ok(&self) -> bool { self.o.allow_bypass || self.read_cfg().get("bypass") == Some(&Value::Bool(true)) }
-    pub fn root_allowed(&self) -> bool { self.read_cfg().get("allowRoot") == Some(&Value::Bool(true)) }
+    pub fn outside_ok(&self) -> bool { !limited_now() && self.root.is_some() && self.read_cfg().get("outside") != Some(&Value::Bool(false)) }
+    pub fn bypass_ok(&self) -> bool { !limited_now() && (self.o.allow_bypass || self.read_cfg().get("bypass") == Some(&Value::Bool(true))) }
+    pub fn root_allowed(&self) -> bool { !limited_now() && self.read_cfg().get("allowRoot") == Some(&Value::Bool(true)) }
     /// The folder the mod-making AI works in: allowed everywhere, and its chats stay out of the chat list.
     pub fn is_mod_dir(&self, p: &str) -> bool { !p.is_empty() && Path::new(p) == crate::mods::work_dir(&self.dir) }
     pub fn mods_off(&self) -> Vec<String> { arr(&self.read_cfg().g("modsOff")).iter().map(vstr).collect() }
@@ -518,3 +518,45 @@ impl Relay {
 pub fn same_secret(a: &str, b: &str) -> bool { a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |x, (p, q)| x | (p ^ q)) == 0 }
 /// How long the next lock-out lasts: a minute, then doubling, up to an hour. Guessing a 6-digit code stays hopeless.
 pub fn lock_ms(strikes: u32) -> f64 { 60_000.0 * (1u64 << strikes.min(6)) as f64 }
+
+tokio::task_local! {
+    /// Set while a request made with a limited key is handled: Full auto, other folders and root chats are then off, whatever the settings say.
+    pub static LIMITED: bool;
+}
+pub fn limited_now() -> bool { LIMITED.try_with(|l| *l).unwrap_or(false) }
+
+/// What a limited key may not do: anything that changes the server, its tools, its keys or who can reach it.
+pub fn limited_denied(method: &str, parts: &[String]) -> bool {
+    let p0 = parts.first().map(|s| s.as_str()).unwrap_or(""); let p2 = parts.get(2).map(|s| s.as_str()).unwrap_or("");
+    let write = method != "GET";
+    matches!(p0, "admin" | "mods" | "mcp" | "pair" | "sync" | "rooms-sync" | "agent" | "keys" | "inbox" | "support")
+        || (write && matches!(p0, "mcp-servers" | "tools" | "fs" | "shares" | "computers"))
+        || (p0 == "sessions" && matches!(p2, "import" | "share"))
+}
+
+impl Relay {
+    /// The limited keys the owner made (only their SHA-256 is stored).
+    pub fn limited_key(&self, bearer: &str) -> Option<Value> {
+        if !bearer.starts_with("lk_") || bearer.len() < 20 { return None; }
+        let h = crate::util::sha256_hex(bearer.as_bytes());
+        self.read_cfg().get("keys").and_then(|k| k.as_array()).and_then(|a| a.iter().find(|k| k.get("hash").and_then(|x| x.as_str()) == Some(h.as_str())).cloned())
+    }
+    /// GET lists the limited keys, POST {name} makes one (shown once), DELETE ?id= removes one. Owner only.
+    pub fn keys_http(&self, method: &str, id: &str, name: &str) -> (u16, Value) {
+        let mut list: Vec<Value> = self.read_cfg().get("keys").and_then(|k| k.as_array()).cloned().unwrap_or_default();
+        let public = |l: &Vec<Value>| Value::Array(l.iter().map(|k| serde_json::json!({"id": k.get("id"), "name": k.get("name"), "created": k.get("created")})).collect());
+        match method {
+            "GET" => (200, serde_json::json!({"keys": public(&list)})),
+            "POST" => {
+                if list.len() >= 50 { return (400, serde_json::json!({"error": "There are already 50 limited keys. Remove one first."})); }
+                let key = format!("lk_{}", crate::util::rand_hex(24)); let kid = crate::util::rand_hex(4);
+                let nm: String = { let t = name.trim(); if t.is_empty() { "Limited key".to_string() } else { t.chars().take(60).collect() } };
+                list.push(serde_json::json!({"id": kid, "name": nm, "hash": crate::util::sha256_hex(key.as_bytes()), "created": crate::util::now_ms() as i64}));
+                self.write_cfg(serde_json::json!({"keys": list}));
+                (200, serde_json::json!({"id": kid, "key": key, "name": nm}))
+            }
+            "DELETE" => { let before = list.len(); list.retain(|k| k.get("id").and_then(|x| x.as_str()) != Some(id)); if list.len() == before { return (404, serde_json::json!({"error": "no such key"})); } self.write_cfg(serde_json::json!({"keys": list})); (200, serde_json::json!({"ok": true})) }
+            _ => (405, serde_json::json!({"error": "method"})),
+        }
+    }
+}

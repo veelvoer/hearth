@@ -236,6 +236,53 @@ fun ToolCatalogCard() {
 }
 
 /** Your own MCP servers (an address and, if it needs one, a key): add, test, switch "use in every chat", remove. The same list as in the desktop app. */
+/** Keys for other devices or people that can chat but cannot change the server (no Full auto, no folders outside the projects, no tools installs, no new keys). */
+@Composable
+fun LimitedKeysCard() {
+    val c = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val hub = remember { hubOf(c) }
+    var list by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var err by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }; var shown by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }
+    fun load() { if (hub == null) return; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.limitedKeys(hub) } }.onSuccess { list = it; err = "" }.onFailure { err = if (it is ApiException && it.code == 404) "Your server does not know limited keys yet. Update it in Settings, Updates." else friendlyError(it, hub.name) } } }
+    LaunchedEffect(Unit) { load() }
+    val cs = MaterialTheme.colorScheme
+    Fold("key", "Limited keys", "A key for another device or person: it can chat in your projects, but cannot switch on Full auto, open folders outside the projects, install tools, or make keys. Your own key keeps every right.") {
+        Spacer(Modifier.height(8.dp))
+        if (hub == null) Txt("Connect a server first.", T.small, muted = true)
+        if (err.isNotBlank()) Txt(err, T.small, color = cs.error)
+        if (list == null && err.isBlank() && hub != null) Skeleton(48.dp, radius = 14.dp)
+        list?.forEach { k ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(vertical = 6.dp)) { Txt(k.optString("name"), T.body.copy(fontWeight = FontWeight.SemiBold)); Txt("Made " + java.text.DateFormat.getDateInstance().format(java.util.Date(k.optLong("created"))), T.small, muted = true) }
+                TextAction("Remove") { val h = hub ?: return@TextAction; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.limitedKeyRemove(h, k.optString("id")) } }.onSuccess { load() }.onFailure { err = friendlyError(it, h.name) } } }
+            }
+        }
+        if (list?.isEmpty() == true) Txt("No limited keys yet.", T.small, muted = true)
+        if (shown.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Txt("Open this link on the other device. It is shown only once: copy it now.", T.small, color = cs.primary)
+            Txt(shown, T.small.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), maxLines = 4)
+            TextAction("Copy link") { (c.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Hearth link", shown)); android.widget.Toast.makeText(c, "Copied", android.widget.Toast.LENGTH_SHORT).show() }
+        }
+        if (hub != null) {
+            Spacer(Modifier.height(6.dp))
+            Field(name, { name = it.take(60) }, "Name (for example: Tablet)")
+            Spacer(Modifier.height(6.dp))
+            Button(if (busy) "Making…" else "Make a limited key", Modifier.fillMaxWidth()) {
+                if (busy) return@Button; busy = true
+                scope.launch {
+                    runCatching { withContext(Dispatchers.IO) { Relay.limitedKeyMake(hub, name) } }
+                        .onSuccess { o -> shown = "hearth://pair?url=" + java.net.URLEncoder.encode(hub.base, "UTF-8") + "&token=" + o.optString("key") + "&name=" + java.net.URLEncoder.encode(hub.name, "UTF-8"); name = ""; load() }
+                        .onFailure { err = friendlyError(it, hub.name) }
+                    busy = false
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun McpServersCard() {
     val c = LocalContext.current
