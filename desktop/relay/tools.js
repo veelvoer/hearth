@@ -127,6 +127,11 @@ async function route(parts, u, body, ctx) {
     }
     if (b === 'diff') {
       const f = q('file');
+      if (f) {   // only a file inside this repo: no "..", no absolute path, and not through a link that leads out
+        const top0 = top.out.trim(); let real = '', realTop = '';
+        try { real = fs.realpathSync(path.join(top0, f)); realTop = fs.realpathSync(top0); } catch { /* gone: nothing to read below */ }
+        if (path.isAbsolute(f) || f.split(/[\\/]/).includes('..') || (real && real !== realTop && !real.startsWith(realTop + path.sep))) return fail(400, 'That file is not in this project.');
+      }
       const d = await git(cwd, f ? ['diff', 'HEAD', '--', f] : ['diff', 'HEAD']);
       let text = d.out;
       if (!text && f) { try { text = fs.readFileSync(path.join(top.out.trim(), f), 'utf8').split('\n').map((l) => '+' + l).join('\n'); } catch { /* binary or gone */ } }

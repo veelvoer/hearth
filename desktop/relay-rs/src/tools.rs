@@ -148,6 +148,12 @@ pub async fn route(parts: &[String], q: &[(String, String)], body: &Value, ok_di
             }
             "diff" => {
                 let f = get("file");
+                if !f.is_empty() {   // only a file inside this repo: no "..", no absolute path, and not through a link that leads out
+                    let top0 = top.out.trim().to_string(); let p = Path::new(&f);
+                    let bad = p.is_absolute() || p.components().any(|c| matches!(c, std::path::Component::ParentDir))
+                        || match (std::fs::canonicalize(Path::new(&top0).join(&f)), std::fs::canonicalize(&top0)) { (Ok(r), Ok(t)) => !r.starts_with(&t), _ => false };
+                    if bad { return fail(400, "That file is not in this project."); }
+                }
                 let d = if f.is_empty() { git(&["diff", "HEAD"]).await } else { git(&["diff", "HEAD", "--", &f]).await };
                 let mut text = d.out;
                 if text.is_empty() && !f.is_empty() { if let Ok(t) = std::fs::read_to_string(Path::new(top.out.trim()).join(&f)) { text = t.split('\n').map(|l| format!("+{l}")).collect::<Vec<_>>().join("\n"); } }
