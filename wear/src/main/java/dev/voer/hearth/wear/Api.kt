@@ -11,6 +11,12 @@ import java.net.URL
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** A failure whose message is already written for the watch's screen: shown as it is. */
+class Shown(msg: String) : IOException(msg)
+
+/** The server turned the key down (401/403): the token the phone handed over is no longer valid. */
+fun rejected(s: Server) = Shown("${s.name} no longer accepts this watch. Pair again on the phone.")
+
 data class Usage(val session: Double?, val week: Double?, val sessionReset: Long?)
 data class Chat(val id: String, val title: String, val busy: Boolean, val mtime: Long, val server: Server, val pinned: Boolean = false)
 data class Ask(val req: String, val kind: String, val title: String, val text: String, val options: List<String>, val server: Server)
@@ -53,7 +59,7 @@ object Phone {
             .getOrElse { checkedAt = 0; return null }   // the phone went out of reach: look again next time
         via = true
         val o = JSONObject(String(r))
-        if (o.has("error")) throw IOException(if (o.optInt("code") == 401) "The phone needs to connect again" else if (o.has("code")) "${s.name} ${o.getString("error")}" else o.getString("error"))
+        if (o.has("error")) throw if (o.optInt("code") == 401 || o.optInt("code") == 403) rejected(s) else IOException(if (o.has("code")) "${s.name} ${o.getString("error")}" else o.getString("error"))
         return o
     }
 }
@@ -69,7 +75,7 @@ object Api {
     private fun get(s: Server, path: String): String {
         val c = open(s, path)
         try {
-            if (c.responseCode == 401) throw IOException("The phone needs to connect again")
+            if (c.responseCode == 401 || c.responseCode == 403) throw rejected(s)
             if (c.responseCode != 200) throw IOException("${s.name} said ${c.responseCode}")
             return c.inputStream.bufferedReader().readText()
         } finally { c.disconnect() }
@@ -208,6 +214,7 @@ object Api {
     fun send(s: Server, id: String, text: String) {
         val code = Phone.ask(s, "send") { put("id", id); put("text", text) }?.optInt("code")
             ?: post(s, "/sessions/${id.ifEmpty { "new" }}/send", JSONObject().put("text", text).apply { if (id.isEmpty()) put("kind", "talk") }, read = 20_000)
+        if (code == 401 || code == 403) throw rejected(s)
         if (code == 409) throw IOException("Claude is still busy with this chat")
         if (code != 200) throw IOException("${s.name} said $code")
     }

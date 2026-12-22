@@ -333,10 +333,16 @@ private fun NotPaired() {
 }
 
 /** Errors in a few plain words: a watch has no room for stack traces. */
-private fun friendly(e: Throwable?, name: String): String = when {
-    e is java.io.IOException && (e.message ?: "").let { it.contains("connect again") || it.contains("busy") || it.contains(" said ") } -> e.message ?: ""
-    e is java.net.UnknownHostException || e is java.net.SocketTimeoutException || e is java.net.ConnectException -> "Can't reach $name"
-    else -> "Can't reach $name right now"
+private fun friendly(e: Throwable?, name: String): String {
+    val chain = generateSequence(e) { it.cause }.take(8).toList()   // TLS failures often wrap the real cause
+    return when {
+        e is Shown -> e.message ?: ""
+        e is java.io.IOException && (e.message ?: "").let { it.contains("busy") || it.contains(" said ") } -> e.message ?: ""
+        chain.any { it is javax.net.ssl.SSLException || it is java.security.cert.CertificateException } ->
+            "Secure connection to $name failed: certificate invalid or the watch's time is wrong"
+        chain.any { it is java.net.UnknownHostException } -> "Can't find $name: its address is unknown"
+        else -> "Can't reach $name"
+    }
 }
 
 private fun pct(v: Double?) = v?.let { "${it.toInt()}%" } ?: "–"
