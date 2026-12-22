@@ -892,6 +892,19 @@ function pairCard() {
     if (i.error) { card.append(h('div', { class: 'small err' }, 'The phone connection could not start: ' + i.error)); return; }
     if (!i.claude) card.append(h('div', { class: 'small err' }, 'Claude Code was not found on this computer. Install it from claude.com/claude-code, then restart this app.'));
     card.append(h('ol', { class: 'oblist small' }, h('li', {}, 'Put your phone on the same Wi-Fi as this computer.'), h('li', {}, 'Open Hearth on the phone and tap “Find my computer”.'), h('li', {}, 'A card appears here. Press Accept. Done!')));
+    // quicker: scan this. It holds the address and the 6-digit code (used once, then a new one), never the key itself
+    if (i.code && i.addresses.length && typeof qrSVG === 'function') {
+      const qrLink = (code) => 'hearth://pair?' + new URLSearchParams({ url: 'http://' + i.addresses[0] + ':' + i.port, code, name: i.name || '' });
+      const box = h('div', { class: 'pairqr', style: 'background:#fff;padding:8px;border-radius:12px;width:184px;height:184px;flex:none', html: qrSVG(qrLink(i.code), { size: 168 }) });
+      card.append(h('div', { class: 'row', style: 'gap:16px;align-items:center' }, box,
+        h('div', { class: 'small muted grow' }, 'Or scan this with the phone: in Hearth, tap “Scan QR code” and confirm. The code inside works once and only on this Wi-Fi.')));
+      let shown = i.code;
+      const tick = setInterval(async () => {   // the code changes once a phone used it: keep the picture current
+        if (!box.isConnected) { clearInterval(tick); return; }
+        const now = await cm.pairInfo().catch(() => null);
+        if (now && now.code && now.code !== shown) { shown = now.code; box.innerHTML = qrSVG(qrLink(now.code), { size: 168 }); }
+      }, 4000);
+    }
     card.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', {}, 'Tell me when a phone wants to connect'), h('div', { class: 'small muted' }, 'A notification and a card. If you turn it off, requests still wait here for two minutes.')),
       toggle(S.settings.pairNotify !== false, async () => { S.settings = await cm.setSettings({ pairNotify: S.settings.pairNotify === false }); render(); })));
     const waiting = await cm.pairRequests().catch(() => []);

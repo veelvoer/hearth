@@ -43,6 +43,8 @@ jobs:
         run: node desktop/test/apikeys.test.js
       - name: Page scripts test
         run: node desktop/test/globals.test.js
+      - name: QR code test
+        run: node desktop/test/qr.test.js
       - name: MCP kit test
         run: node desktop/test/mcpkit.test.js
       - name: Root-owned files test
