@@ -4,7 +4,7 @@
 const { app, BrowserWindow, nativeTheme } = require('electron');
 const fs = require('fs');
 const path = require('path');
-const SIZES = [[820, 560], [1120, 780], [1500, 900]];
+const SIZES = [[480, 560], [820, 560], [1120, 780], [1500, 900]];
 const SCREENS = [
   ['dashboard', `setTab('dashboard')`], ['now', `setTab('now')`], ['history', `setTab('history')`], ['settings', `setTab('settings')`],
   ['chat', `openSession({id:'a1',title:'Fix the login handler tests and update the documentation for the whole API',cwd:'/home/you/code/api-server',mid:SS.mid,mtime:Date.now(),live:false})`],

@@ -358,7 +358,7 @@ function runProbe(win, file) {
 }
 
 function createMain() {
-  main = new BrowserWindow({ show: !process.argv.includes('--hidden'), width: 1120, height: 780, minWidth: 820, minHeight: 560, title: 'Hearth', icon: iconPath, backgroundColor: '#1B1A19',
+  main = new BrowserWindow({ show: !process.argv.includes('--hidden'), width: 1120, height: 780, minWidth: 480, minHeight: 560, title: 'Hearth', icon: iconPath, backgroundColor: '#1B1A19',
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, autoplayPolicy: 'no-user-gesture-required' } });
   main.setMenuBarVisibility(false);

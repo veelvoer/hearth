@@ -147,7 +147,7 @@ function renderNav() {
   const TAB_ICON = { sessions: 'sessions', dashboard: 'dashboard', history: 'history', settings: 'settings' };
   for (const [id, label] of TABS) tabs.append(h('button', { class: tab === id ? 'on' : '', 'data-tab': id, title: label, onclick: () => setTab(id) }, icon(TAB_ICON[id]), h('span', { class: 'lbl' }, label)));
   nav.append(tabs, h('div', { class: 'navfoot' }, h('i'), h('span', { class: 'lbl' }, '')),
-    h('button', { class: 'newchat', title: 'New chat', onclick: () => { setTab('sessions'); newChat(); } }, '+ New chat'));
+    h('button', { class: 'newchat', title: 'New chat', onclick: () => { setTab('sessions'); newChat(); } }, h('span', {}, '+'), h('span', { class: 'lbl' }, ' New chat')));
   navStatus();
 }
 /** Runs a change of screen as one morphing transition (shared elements glide, the rest cross-fades). */
