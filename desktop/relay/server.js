@@ -121,20 +121,47 @@ function start(opts) {
   const bypassOk = () => !limitedNow() && (allowBypass || readCfg().bypass === true);
   const rootAllowed = () => !limitedNow() && readCfg().allowRoot === true;
   /** Limited keys the owner made: only their SHA-256 is kept. */
-  const limitedKey = (k) => k.length >= 20 && (readCfg().keys || []).find((x) => x.hash === crypto.createHash('sha256').update(k).digest('hex'));
+  const keyHash = (k) => crypto.createHash('sha256').update(k).digest('hex');
+  const limitedKey = (k) => k.length >= 20 && (readCfg().keys || []).find((x) => x.scope !== 'device' && x.hash === keyHash(k));
+  /** Device keys: one per paired phone or computer, with the owner's rights, so a lost device can be cut off alone. Returns the entry and notes when and from where it was last used (at most one write a minute). */
+  const deviceKey = (k, ip) => {
+    if (!/^dk_[0-9a-f]{48}$/.test(k)) return null;
+    const list = Array.isArray(readCfg().keys) ? readCfg().keys : [], h = keyHash(k), e = list.find((x) => x.scope === 'device' && x.hash === h);
+    if (!e) return null;
+    const at = Date.now(), where = String(ip || '').replace(/^::ffff:/, '');
+    if (at - (e.lastSeen || 0) > 60000 || (where && e.lastIp !== where)) writeCfg({ keys: list.map((x) => (x.id === e.id ? { ...x, lastSeen: at, lastIp: where || x.lastIp } : x)) });
+    return e;
+  };
+  /** A new device key for a device that just paired: handed out instead of the owner token, in the same field. */
+  const newDeviceKey = (name) => {
+    let list = Array.isArray(readCfg().keys) ? readCfg().keys : [];
+    const devs = list.filter((x) => x.scope === 'device');
+    if (devs.length >= 100) { const old = devs.reduce((a, b) => ((a.lastSeen || a.created || 0) <= (b.lastSeen || b.created || 0) ? a : b)); list = list.filter((x) => x.id !== old.id); }   // the device not seen for the longest goes
+    const key = 'dk_' + crypto.randomBytes(24).toString('hex'), nm = String(name || '').replace(/[^\p{L}\p{N} ._()-]/gu, '').trim().slice(0, 60) || 'Phone';
+    writeCfg({ keys: [...list, { id: crypto.randomBytes(4).toString('hex'), name: nm, scope: 'device', hash: keyHash(key), created: Date.now() }] });
+    return key;
+  };
   /** What a limited key may not do: anything that changes the server, its tools, its keys or who can reach it. */
   const limitedDenied = (method, p) => ['admin', 'mods', 'mcp', 'pair', 'sync', 'rooms-sync', 'agent', 'keys', 'inbox', 'support'].includes(p[0])
     || (method !== 'GET' && ['mcp-servers', 'tools', 'fs', 'shares', 'computers'].includes(p[0]))
     || (p[0] === 'sessions' && ['import', 'share'].includes(p[2]));
-  const keysHttp = (method, id, name) => {
+  const keysHttp = (method, id, name, scope, action) => {
     const list = Array.isArray(readCfg().keys) ? readCfg().keys : [];
-    const pub = (l) => l.map((k) => ({ id: k.id, name: k.name, created: k.created }));
+    const pub = (l) => l.map((k) => ({ id: k.id, name: k.name, scope: k.scope === 'device' ? 'device' : 'limited', created: k.created, lastSeen: k.lastSeen || null, lastIp: k.lastIp || null }));
+    if (action === 'revoke-all-devices') {   // "I lost my phone": every paired device must pair again, the owner token and limited keys stay
+      if (method !== 'POST') return [405, { error: 'method' }];
+      const rest = list.filter((k) => k.scope !== 'device'); writeCfg({ keys: rest }); return [200, { ok: true, removed: list.length - rest.length }];
+    }
+    if (action) return [404, { error: 'not found' }];
     if (method === 'GET') return [200, { keys: pub(list) }];
     if (method === 'POST') {
-      if (list.length >= 50) return [400, { error: 'There are already 50 limited keys. Remove one first.' }];
+      const dev = scope === 'device';
+      if (scope !== undefined && scope !== null && scope !== '' && !['device', 'limited'].includes(scope)) return [400, { error: 'scope is "limited" or "device"' }];
+      if (dev) { const key = newDeviceKey(name || 'Device'), e = readCfg().keys.find((k) => k.hash === keyHash(key)); return [200, { id: e.id, key, name: e.name, scope: 'device' }]; }
+      if (list.filter((k) => k.scope !== 'device').length >= 50) return [400, { error: 'There are already 50 limited keys. Remove one first.' }];
       const key = 'lk_' + crypto.randomBytes(24).toString('hex'), kid = crypto.randomBytes(4).toString('hex'), nm = String(name || '').trim().slice(0, 60) || 'Limited key';
-      writeCfg({ keys: [...list, { id: kid, name: nm, hash: crypto.createHash('sha256').update(key).digest('hex'), created: Date.now() }] });
-      return [200, { id: kid, key, name: nm }];
+      writeCfg({ keys: [...list, { id: kid, name: nm, hash: keyHash(key), created: Date.now() }] });
+      return [200, { id: kid, key, name: nm, scope: 'limited' }];
     }
     if (method === 'DELETE') { const rest = list.filter((k) => k.id !== id); if (rest.length === list.length) return [404, { error: 'no such key' }]; writeCfg({ keys: rest }); return [200, { ok: true }]; }
     return [405, { error: 'method' }];
@@ -515,6 +542,7 @@ function start(opts) {
     const f = failures.get(ip);
     const got = Buffer.from(req.headers.authorization || ''), want = Buffer.from('Bearer ' + token);
     if (got.length === want.length && crypto.timingSafeEqual(got, want)) { failures.delete(ip); return true; }   // the right token always gets in: the lock is only for guessing, so an old phone with a stale token cannot lock the owner out
+    if (deviceKey(String(req.headers.authorization || '').replace(/^Bearer /, ''), ip)) { failures.delete(ip); return true; }   // a paired device's own key: the owner's rights, until it is removed
     if (f && f.until > Date.now()) { json(res, 429, { error: 'too many failed attempts, try again later' }); return false; }
     const n = ((f && f.n) || 0) + 1;
     failures.set(ip, { n, until: n >= 8 ? Date.now() + 15 * 60000 : 0 });
@@ -1038,7 +1066,7 @@ function start(opts) {
   const pairLive = () => { for (const [id, r] of pairReqs) if (Date.now() - r.at > 120000 || (r.delivered && Date.now() - r.at > 30000)) pairReqs.delete(id); };
   const pairPoll = (id) => {   // what the phone asks every second or two; the key is only handed out once
     pairLive(); const r = pairReqs.get(id); if (!r) return { status: 'expired' };
-    if (r.status === 'accepted' && !r.delivered) { r.delivered = true; return { status: 'accepted', token, name: os.hostname(), server: link ? { url: link.url, token: link.token, name: link.name || 'Server' } : null }; }
+    if (r.status === 'accepted' && !r.delivered) { r.delivered = true; return { status: 'accepted', token: newDeviceKey(r.name), name: os.hostname(), server: link ? { url: link.url, token: link.token, name: link.name || 'Server' } : null }; }
     return { status: r.status === 'accepted' ? 'done' : r.status };
   };
   const pairPending = () => { pairLive(); return [...pairReqs].filter(([, r]) => r.status === 'pending').map(([id, r]) => ({ id, name: r.name, ip: r.ip, at: r.at })); };
@@ -1169,7 +1197,7 @@ function start(opts) {
       if (parts[0] === 'keys') {   // owner only: limited keys never get here
         if (!authed(req, res)) return undefined;
         const b = req.method === 'GET' ? {} : await bodyJson(req);
-        const [code, data] = keysHttp(req.method, String(u.searchParams.get('id') || ''), b.name); return json(res, code, data);
+        const [code, data] = keysHttp(req.method, String(u.searchParams.get('id') || ''), b.name, b.scope, parts[1] || ''); return json(res, code, data);
       }
       if (parts[0] === 'rooms-sync' || parts[0] === 'shares' || (parts[0] === 'sessions' && parts[2] === 'share')) return sharesHttp(req, res, u, parts, ip);
 
@@ -1369,7 +1397,7 @@ function start(opts) {
           if (Date.now() < hubPair.lockedUntil) return json(res, 429, { error: 'too many tries, wait a minute' });
           const b = await bodyJson(req);
           const hg = Buffer.from(String(b.code || '')), hw = Buffer.from(String(hubPair.code || ''));
-          if (hw.length && Date.now() < hubPair.expires && hg.length === hw.length && crypto.timingSafeEqual(hg, hw)) { hubPair.code = ''; hubPair.strikes = 0; return json(res, 200, { token, name: opts.name || os.hostname() }); }
+          if (hw.length && Date.now() < hubPair.expires && hg.length === hw.length && crypto.timingSafeEqual(hg, hw)) { hubPair.code = ''; hubPair.strikes = 0; return json(res, 200, { token: newDeviceKey(b.name), name: opts.name || os.hostname() }); }
           if (++hubPair.fails >= 5) { hubPair.fails = 0; hubPair.lockedUntil = Date.now() + 60000 * 2 ** Math.min(hubPair.strikes || 0, 6); hubPair.strikes = (hubPair.strikes || 0) + 1; }
           return json(res, 403, { error: 'wrong or expired code' });
         }
@@ -1388,7 +1416,7 @@ function start(opts) {
           if (Date.now() < pair.lockedUntil) return json(res, 429, { error: 'too many tries, wait a minute' });
           const b = await bodyJson(req);
           const given = Buffer.from(String(b.code || '')), want = Buffer.from(String(pair.code || ''));
-          if (want.length && given.length === want.length && crypto.timingSafeEqual(given, want)) { newCode(); pair.strikes = 0; return json(res, 200, { token, name: os.hostname() }); }
+          if (want.length && given.length === want.length && crypto.timingSafeEqual(given, want)) { newCode(); pair.strikes = 0; return json(res, 200, { token: newDeviceKey(b.name), name: os.hostname() }); }
           if (++pair.fails >= 5) { newCode(); pair.fails = 0; pair.lockedUntil = Date.now() + 60000 * 2 ** Math.min(pair.strikes || 0, 6); pair.strikes = (pair.strikes || 0) + 1; }
           return json(res, 403, { error: 'wrong code' });
         }

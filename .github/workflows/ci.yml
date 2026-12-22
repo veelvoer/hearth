@@ -73,6 +73,8 @@ jobs:
         run: node desktop/test/worktrees.test.js
       - name: Limited keys test
         run: node desktop/test/limited-keys.test.js
+      - name: Device keys test
+        run: node desktop/test/device-keys.test.js
       - name: Git diff path test
         run: node desktop/test/git-diff-path.test.js
       - name: Routines test

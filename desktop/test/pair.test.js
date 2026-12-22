@@ -17,7 +17,8 @@ let pass = 0, fail = 0; const ok = (n, c, x = '') => { c ? pass++ : fail++; cons
   ok('5 pending until answered', (await call('GET', '/pair/request/' + a.j.id, null)).j.status === 'pending');
   await call('POST', '/pair/decision', tok, { id: a.j.id, accept: true });
   const got = await call('GET', '/pair/request/' + a.j.id, null);
-  ok('6 accepted: the phone gets the key', got.j.status === 'accepted' && got.j.token === tok, got.j.status);
+  ok('6 accepted: the phone gets its own device key', got.j.status === 'accepted' && /^dk_[0-9a-f]{48}$/.test(got.j.token) && (await call('GET', '/sessions', got.j.token)).code === 200, got.j.status);
+  ok('6b named after the phone', ((await call('GET', '/keys', tok)).j.keys || []).some((k) => k.scope === 'device' && k.name === 'Pixel 9 script'));
   ok('7 the key is handed out only once', (await call('GET', '/pair/request/' + a.j.id, null)).j.token === undefined);
   await sleep(3200);
   const b = await call('POST', '/pair/request', null, { name: 'Other' });
