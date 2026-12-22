@@ -65,6 +65,8 @@ jobs:
         run: node desktop/test/rules.test.js
       - name: Extras test (recap, templates, project summary)
         run: node desktop/test/extras.test.js
+      - name: Git diff path test
+        run: node desktop/test/git-diff-path.test.js
       - name: Routines test
         run: node desktop/test/routines.test.js
       - name: One-tap tools test

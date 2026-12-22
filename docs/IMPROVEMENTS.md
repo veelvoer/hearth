@@ -44,3 +44,7 @@ A1, A2+A3, A4, A5 docs, A6, A7, A8, then B1, B2, B9, C1, C3, then the rest.
 
 ## Next (not done in this pass)
 Split the owner token into scopes (owner / guest), with `/admin/*`, `/mcp/*`, `/tools` writes and `/sync` behind owner only. Existing tokens would map to owner, so nothing breaks, but it touches every client and needs its own review.
+
+## Status after this pass
+Done: A1 (with test), A2, A3, A4 (confirm screen warns and refuses unencrypted public addresses from links; existing http servers keep working), A5 (docs only), A7 (tar links; sync symlinks not changed), B1, B2, B9, C1.
+Not done: A6, A8 (reasons above), token scopes, B3-B8 and B10 (B8 needs the event index scheme changed, so dropping the oldest events is not a one-line fix), C2-C7.
