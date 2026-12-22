@@ -85,6 +85,7 @@ object Ui {
     var signedIn by mutableStateOf(false)
     var tourRev by mutableStateOf(0)
     var newRun by mutableStateOf("vps")   // which computer a brand-new chat should start on
+    var newWorktree: org.json.JSONObject? = null   // a brand-new chat on its own branch: {branch?, base?}, sent with its first message
     var error by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
     private var running = false

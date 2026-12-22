@@ -323,6 +323,20 @@ object Relay {
         } finally { c.disconnect() }
     }
     fun setOptions(m: Machine, body: JSONObject): Options = parseOptions(postJson(m, "/admin/options", body))
+
+    /** A chat's own branch (a git worktree under <project>/.hearth-worktrees). */
+    data class Worktree(val path: String, val branch: String, val base: String, val ahead: Int, val behind: Int, val dirty: Boolean, val chat: String)
+    /** The project's local branches (newest first) and the one it is on; empty when it is not a git repository. */
+    fun branches(m: Machine, cwd: String): Pair<List<String>, String> {
+        val o = JSONObject(getJson(m, "/branches?cwd=" + java.net.URLEncoder.encode(cwd, "UTF-8"))); val a = o.optJSONArray("branches") ?: JSONArray()
+        return List(a.length()) { a.getString(it) } to o.optString("current")
+    }
+    fun worktrees(m: Machine, cwd: String): List<Worktree> {
+        val a = JSONObject(getJson(m, "/worktrees?cwd=" + java.net.URLEncoder.encode(cwd, "UTF-8"))).optJSONArray("worktrees") ?: return emptyList()
+        return List(a.length()) { a.getJSONObject(it).let { w -> Worktree(w.optString("path"), w.optString("branch"), w.optString("base"), w.optInt("ahead"), w.optInt("behind"), w.optBoolean("dirty"), w.optString("chat")) } }
+    }
+    fun mergeWorktree(m: Machine, cwd: String, path: String): JSONObject = postJson(m, "/worktrees/merge", JSONObject().put("cwd", cwd).put("path", path))
+    fun removeWorktree(m: Machine, cwd: String, path: String, deleteBranch: Boolean, force: Boolean): JSONObject = postJson(m, "/worktrees/remove", JSONObject().put("cwd", cwd).put("path", path).put("deleteBranch", deleteBranch).put("force", force))
     fun setAuto(m: Machine, id: String, on: Boolean) { postJson(m, "/sessions/$id/auto", JSONObject().put("on", on)) }
 
     data class Dir(val name: String, val path: String, val git: Boolean)
@@ -430,7 +444,7 @@ object Relay {
     }
 
     /** Streams one turn. [onEvent] gets ("delta"|"tool"|"done", text, isError). Blocks until the turn ends. */
-    fun send(m: Machine, id: String, text: String, mode: String, brief: Boolean = false, oneOff: Boolean = false, cwd: String? = null, kind: String? = null, model: String? = null, effort: String? = null, run: String? = null, root: Boolean = false, onEvent: (String, String, Boolean) -> Unit) {
+    fun send(m: Machine, id: String, text: String, mode: String, brief: Boolean = false, oneOff: Boolean = false, cwd: String? = null, kind: String? = null, model: String? = null, effort: String? = null, run: String? = null, root: Boolean = false, worktree: JSONObject? = null, onEvent: (String, String, Boolean) -> Unit) {
         var lastN = -1; var finished = false; var chat = id
         /** One line of the run. Events carry a running number, so one that was already seen (after joining the run again) is skipped. */
         fun take(line: String) {
@@ -454,6 +468,7 @@ object Relay {
             if (effort != null) body.put("effort", effort)
             if (run != null) body.put("run", run)
             if (id.isEmpty() && root) body.put("root", true)
+            if (id.isEmpty() && worktree != null) body.put("worktree", worktree)   // its own branch in its own folder
             c.outputStream.use { it.write(body.toString().toByteArray()) }
             if (c.responseCode != 200) {
                 val msg = runCatching { JSONObject(c.errorStream?.bufferedReader()?.readText().orEmpty()).optString("error") }.getOrNull()

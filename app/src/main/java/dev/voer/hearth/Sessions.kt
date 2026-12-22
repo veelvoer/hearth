@@ -533,8 +533,24 @@ private fun NewSession(machines: List<Machine>, back: () -> Unit, start: (Machin
     var asRoot by remember(m) { mutableStateOf(false) }
     var browse by remember { mutableStateOf(false) }
     LaunchedEffect(m) { opts = if (m.secure) runCatching { withContext(Dispatchers.IO) { Relay.options(m) } }.getOrNull() else null }
-    fun go(path: String) { if (!m.secure) Store.setLastMachine(c, m.host); start(m, path, "code", asRoot && opts?.root == true) }
-    if (browse) { FolderBrowser(m, root ?: "", onPick = { browse = false; go(it) }, onClose = { browse = false }); return }
+    // "Separate branch": the chat works in its own git worktree on a new branch, so several chats can change one project at once
+    var separate by remember { mutableStateOf(false) }
+    var wtBranch by remember { mutableStateOf("") }
+    var wtProj by remember(m) { mutableStateOf<String?>(null) }
+    var wtBases by remember(m) { mutableStateOf<Pair<List<String>, String>?>(null) }
+    var wtBase by remember(m) { mutableStateOf("") }
+    var wtErr by remember(m) { mutableStateOf<String?>(null) }
+    fun go(path: String, wt: Boolean = false) {
+        Ui.newWorktree = if (wt) JSONObject().apply { if (wtBranch.isNotBlank()) put("branch", wtBranch.trim()); if (wtBase.isNotBlank()) put("base", wtBase) } else null
+        if (!m.secure) Store.setLastMachine(c, m.host); start(m, path, "code", asRoot && opts?.root == true)
+    }
+    /** A project was tapped: straight in, or first pick the branch to start from. */
+    fun pick(path: String) {
+        if (!separate) { go(path); return }
+        wtProj = path; wtBases = null; wtErr = null; wtBase = ""
+        scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.branches(m, path) } }.onSuccess { wtBases = it; wtBase = it.second }.onFailure { wtErr = friendlyError(it, m.name) } }
+    }
+    if (browse) { FolderBrowser(m, root ?: "", onPick = { browse = false; pick(it) }, onClose = { browse = false }); return }
     Screen {
         Header("New session") { TextAction("Back", back) }
         ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -578,6 +594,33 @@ private fun NewSession(machines: List<Machine>, back: () -> Unit, start: (Machin
                 if (asRoot) { Spacer(Modifier.height(6.dp)); Txt("Root chat: Claude gets full administrator rights on this server and knows it. Be sure of what you ask.", T.small, color = MaterialTheme.colorScheme.error) }
             }
         }
+        Card {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Label("Separate branch")
+                    Txt("Claude works in its own copy of the project on a new branch, so several chats can work at once. Merge it when done.", T.small, muted = true)
+                }
+                Spacer(Modifier.width(10.dp))
+                androidx.compose.material3.Switch(separate, { separate = it; wtProj = null })
+            }
+            if (separate) { Spacer(Modifier.height(10.dp)); Field(wtBranch, { wtBranch = it }, "Branch name (optional)", mono = true) }
+        }
+        val wp = wtProj
+        if (separate && wp != null) Card {
+            Label("Start ${short(wp)} from")
+            Spacer(Modifier.height(8.dp))
+            val bs = wtBases
+            when {
+                wtErr != null -> Txt(wtErr ?: "", T.small, color = MaterialTheme.colorScheme.error)
+                bs == null -> Loading()
+                bs.first.isEmpty() -> Txt("This project is not a git repository (or has no commits yet), so it cannot get its own branch.", T.small, muted = true)
+                else -> ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { bs.first.take(12).forEach { b -> Chip(b, wtBase == b) { wtBase = b } } }
+            }
+            Spacer(Modifier.height(10.dp))
+            if (bs != null && bs.first.isNotEmpty()) Button("Start on a new branch", Modifier.fillMaxWidth()) { go(wp, true) }
+            else if (bs != null || wtErr != null) Button("Start without a branch", Modifier.fillMaxWidth()) { go(wp) }
+            TextAction("Cancel") { wtProj = null }
+        }
         if (root != null) Card {
             Label("New project")
             Spacer(Modifier.height(10.dp)); Field(name, { name = it }, "Name, e.g. budget-app")
@@ -595,7 +638,7 @@ private fun NewSession(machines: List<Machine>, back: () -> Unit, start: (Machin
         if (ps == null && err == null) Loading()
         if (delMsg.isNotEmpty()) Txt(delMsg, T.small, muted = true)
         if (ps != null && ps.isNotEmpty()) { Label(if (root != null) "Or continue a project" else "Recent projects"); ps.forEach { p ->
-            Card(Modifier.pressable({ if (root != null) delProj = p }) { go(p.path) }) { androidx.compose.foundation.text.selection.DisableSelection { Txt(p.name, T.h2); Txt(short(p.path), T.small, muted = true) } }
+            Card(Modifier.pressable({ if (root != null) delProj = p }) { pick(p.path) }) { androidx.compose.foundation.text.selection.DisableSelection { Txt(p.name, T.h2); Txt(short(p.path), T.small, muted = true) } }
         } }
         if (ps != null && ps.isEmpty() && root == null) Txt("No projects on ${m.name} yet. Start a chat in a folder from your computer first.", T.small, muted = true)
     }
@@ -680,6 +723,32 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
         text = { androidx.compose.foundation.text.selection.DisableSelection { Txt("\"${sess.title}\" goes to the trash on the server for 30 days. You can restore it from the desktop app.", T.body) } },
         confirmButton = { TextAction("Delete") { delAsk = false; scope.launch { runCatching { withContext(Dispatchers.IO) { Shares.postJson(m, "/sessions/${sess.id}/delete", JSONObject()) } }.onSuccess { back() }.onFailure { err = it.message ?: "Couldn't delete it" } } } },
         dismissButton = { TextAction("Cancel") { delAsk = false } })
+    // a chat on its own branch (its folder is under .hearth-worktrees): merge it back, or remove it
+    val onBranch = sess.cwd.contains("/.hearth-worktrees/") && !m.guest
+    var wt by remember(sess.cwd) { mutableStateOf<Relay.Worktree?>(null) }
+    var wtRev by remember { mutableIntStateOf(0) }
+    var mergeAsk by remember { mutableStateOf(false) }
+    var removeAsk by remember { mutableStateOf(false) }
+    var dropBranch by remember { mutableStateOf(true) }
+    var wtMsg by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(sess.cwd, wtRev) { if (onBranch) wt = runCatching { withContext(Dispatchers.IO) { Relay.worktrees(m, sess.cwd) } }.getOrNull()?.firstOrNull { it.path.trimEnd('/') == sess.cwd.trimEnd('/') } }
+    wt?.let { w ->
+        if (mergeAsk) androidx.compose.material3.AlertDialog(onDismissRequest = { mergeAsk = false }, containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            title = { Txt("Merge into ${w.base}?", T.h2) },
+            text = { androidx.compose.foundation.text.selection.DisableSelection { Txt("The ${w.ahead} commit${if (w.ahead == 1) "" else "s"} of ${w.branch} go into ${w.base} with a merge commit. This only happens when the branch has no uncommitted changes and git finds no conflicts; otherwise nothing changes and you see why." + (if (w.dirty) "\n\nThis branch has uncommitted changes now: ask Claude to commit them first." else ""), T.body) } },
+            confirmButton = { TextAction("Merge") { mergeAsk = false; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.mergeWorktree(m, sess.cwd, w.path) } }.onSuccess { wtMsg = "Merged ${w.branch} into ${w.base}. You can remove the branch now."; wtRev++ }.onFailure { wtMsg = friendlyError(it, m.name) } } } },
+            dismissButton = { TextAction("Cancel") { mergeAsk = false } })
+        if (removeAsk) androidx.compose.material3.AlertDialog(onDismissRequest = { removeAsk = false }, containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            title = { Txt("Remove ${w.branch}?", T.h2) },
+            text = { androidx.compose.foundation.text.selection.DisableSelection { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Txt("This chat's copy of the project is deleted. The chat itself stays, but it can no longer change files." + (if (w.dirty) " It has uncommitted changes: they are thrown away." else "") + (if (w.ahead > 0 && dropBranch) " Its ${w.ahead} commit${if (w.ahead == 1) " is" else "s are"} not merged into ${w.base} yet and go with the branch." else ""), T.body)
+                Row(verticalAlignment = Alignment.CenterVertically) { androidx.compose.material3.Switch(dropBranch, { dropBranch = it }); Spacer(Modifier.width(10.dp)); Txt("Delete the branch too", T.small) }
+            } } },
+            confirmButton = { TextAction(if (w.dirty) "Remove and discard" else "Remove") { removeAsk = false; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.removeWorktree(m, sess.cwd, w.path, dropBranch, w.dirty) } }.onSuccess { wtMsg = if (it.optBoolean("branchDeleted")) "Removed the folder and the branch ${w.branch}." else "Removed the folder. The branch ${w.branch} is kept."; wt = null }.onFailure { wtMsg = friendlyError(it, m.name) } } } },
+            dismissButton = { TextAction("Cancel") { removeAsk = false } })
+    }
+    wtMsg?.let { msg -> androidx.compose.material3.AlertDialog(onDismissRequest = { wtMsg = null }, containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        title = { Txt("Branch", T.h2) }, text = { Txt(msg, T.body) }, confirmButton = { TextAction("OK") { wtMsg = null } }) }
     val guest = m.guest   // a shared chat of a friend: you read it, what you send goes to them to approve
     var gInfo by remember { mutableStateOf<GuestInfo?>(null) }
     var shareOpen by remember { mutableStateOf(false) }
@@ -779,10 +848,10 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
                 withContext(Dispatchers.IO) {
                     var attempt = 0; var gotEvent = false   // a proxy that says 502/503/504 while the server restarts: try again a few times before giving up
                     while (true) { try {
-                    Relay.send(m, sess.id, text, mode, cwd = if (isNew) sess.cwd else null, kind = if (isNew && sess.kind == "talk") "talk" else null, model = model, effort = effort, run = if (isNew && m.secure && Ui.newRun != "vps") Ui.newRun else null, root = isNew && sess.root) { t, tx, e ->
+                    Relay.send(m, sess.id, text, mode, cwd = if (isNew) sess.cwd else null, kind = if (isNew && sess.kind == "talk") "talk" else null, model = model, effort = effort, run = if (isNew && m.secure && Ui.newRun != "vps") Ui.newRun else null, root = isNew && sess.root, worktree = if (isNew && sess.kind != "talk") Ui.newWorktree else null) { t, tx, e ->
                         gotEvent = true
                         when (t) {
-                            "session" -> if (isNew && tx.isNotEmpty()) sess = sess.copy(id = tx, title = text.take(60))
+                            "session" -> if (isNew && tx.isNotEmpty()) { sess = sess.copy(id = tx, title = text.take(60)); Ui.newWorktree = null }
                             "prefs" -> call = tx
                             "queued" -> err = if (tx.startsWith("approval:")) "Sent to ${tx.substringAfter(":")}. They have to approve it first, and may change it." else if (tx.startsWith("auto:")) "It runs at once: ${tx.substringAfter(":")} gave you full permission." else if (tx == "now") "Sent to your laptop. It runs there now. Progress appears here in a few seconds." else "Queued. It runs on your laptop as soon as it is online."
                             "delta" -> { val l = parts.lastOrNull(); if (l != null && !l.tool) parts[parts.size - 1] = Part(false, l.text + tx, at = l.at) else parts.add(Part(false, tx)) }
@@ -906,6 +975,10 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
                 TextAction("Share this chat") { shareOpen = true }
                 TextAction("See what changed") { changesOpen = true }
                 TextAction("Undo this run") { undoAsk = true }   // puts the project folder back the way it was before the last run
+                wt?.let { w ->
+                    if (w.base.isNotEmpty()) TextAction("Merge into ${w.base}") { wtRev++; mergeAsk = true }
+                    TextAction("Remove branch…") { removeAsk = true }
+                }
                 TextAction("Delete this chat…") { delAsk = true }   // far from the send button and asks first, so it cannot happen by accident
                 }
             }
