@@ -576,11 +576,20 @@ function codingIntro() {
     m && m.local ? h('button', { class: 'ghost', onclick: async () => { const p = await cm.pickFolder(); if (p) { s.cwd = p; SS.lastCwd = p; path.value = p; } } }, 'Browse…') : null);
   return h('div', { class: 'intro' }, h('div', { html: sparkSVG(46) }), h('h2', {}, 'What should we work on?'), picker,
     h('div', { class: 'muted small' }, 'Project folder'), row,
+    branchPicker(s),
     h('div', { class: 'row wrap', style: 'justify-content:center;max-width:560px' }, projects().slice(0, 4).map((p) => chip(folderName(p), s.cwd === p, () => { s.cwd = p; SS.lastCwd = p; path.value = p; }))),
     h('div', { class: 'row wrap', style: 'justify-content:center;max-width:640px;margin-top:10px' }, [...SUGGEST.map((t) => [t, t]), ...GUIDED, ...(SS.templates || []).map((x) => [x.name, x.text])].map(([n, t]) => h('button', { class: 'chip', title: t, onclick: () => { const ta = $('#composer-text'); ta.value = t; ta.focus(); } }, n)).concat([h('button', { class: 'chip ghost', title: 'Keep what is in the message box as a starting point for new chats', onclick: saveTemplate }, '+ Save the message as a template')])));
   loadTemplates();
 }
 
+/** "Separate branch": the new chat works in its own git worktree on a new branch, so several chats can change one project at once. */
+function branchPicker(s) {
+  const nameIn = h('input', { value: s.wtBranch || '', placeholder: 'Branch name (optional)', style: 'font-family:ui-monospace,monospace', oninput: (e) => { s.wtBranch = e.target.value; } });
+  return h('div', { class: 'stack', style: 'align-items:center;gap:6px;max-width:560px;width:100%' },
+    h('div', { class: 'row', style: 'gap:10px;align-items:center' }, toggle(!!s.worktree, () => { s.worktree = !s.worktree; renderMsgs(); }), h('b', {}, 'Separate branch')),
+    h('div', { class: 'muted small', style: 'text-align:center' }, 'Claude works in its own copy of the project on a new branch, so several chats can work at once. Merge it when done.'),
+    s.worktree ? nameIn : null);
+}
 /** A server that manages one projects folder: pick a project in it, or create a new one. */
 /** The computers linked to the server, as buttons: Auto, the Server, and each of your own computers (with a dot when it is online). */
 function loadComputers(mid) { if (SS.computersFor === mid && Date.now() - (SS.computersAt || 0) < 15000) return; SS.computersFor = mid; SS.computersAt = Date.now(); cm.relay(mid, 'GET', '/computers').then((l) => { SS.computers = l || []; if (SS.sel && SS.sel.mid === mid && (!SS.rightOff || (SS.sel && SS.sel.isNew))) drawPane(); }).catch(() => { SS.computers = []; }); }
@@ -643,6 +652,7 @@ function serverIntro(s, info) {
       so && so.outside !== false ? chip('Other folder…', !!s.cwd && !known, () => openServerBrowser(s)) : null,
       so && so.root && so.rootReady && so.rootReady.ok ? chip('Run as root', !!s.root, () => { s.root = !s.root; renderMsgs(); }) : null),
     SS.newProj ? h('div', { class: 'row', style: 'width:100%;max-width:460px' }, h('div', { class: 'grow' }, nameIn), h('button', { class: 'primary', onclick: go }, 'Create')) : null, err,
+    branchPicker(s),
     s.cwd && !known ? h('div', { class: 'small muted mono ellip', style: 'max-width:560px', title: s.cwd }, s.cwd) : null,
     !s.cwd && !listed.length ? h('div', { class: 'small muted' }, 'Make a project first, then describe what you want.') : null,
     so && so.root && so.rootReady && !so.rootReady.ok ? h('div', { class: 'small err', style: 'max-width:520px;text-align:center' }, 'Root chats are switched on, but not possible yet: ' + so.rootReady.why) : null,
@@ -786,7 +796,7 @@ function sendMsg(text) {
     else if (ev.t === 'end') { finish(false, gotAny ? undefined : 'The server did not answer. Your message is back in the box, send it again.'); return; }
     if (live) scheduleLive();
   };
-  cm.send(s.mid, s.id || null, text, SS.mode, false, sid, { run: s.isNew && SS.runOn && SS.runOn !== 'vps' && (SS.machines.find((x) => x.id === s.mid) || {}).secure ? SS.runOn : undefined, cwd: s.isNew && s.kind !== 'talk' ? s.cwd : undefined, kind: s.isNew && s.kind === 'talk' ? 'talk' : undefined, root: s.isNew && s.root ? true : undefined, model: SS.model || '', effort: SS.effort || '' })
+  cm.send(s.mid, s.id || null, text, SS.mode, false, sid, { run: s.isNew && SS.runOn && SS.runOn !== 'vps' && (SS.machines.find((x) => x.id === s.mid) || {}).secure ? SS.runOn : undefined, cwd: s.isNew && s.kind !== 'talk' ? s.cwd : undefined, kind: s.isNew && s.kind === 'talk' ? 'talk' : undefined, root: s.isNew && s.root ? true : undefined, worktree: s.isNew && s.kind !== 'talk' && s.worktree ? { branch: String(s.wtBranch || '').trim() || undefined } : undefined, model: SS.model || '', effort: SS.effort || '' })
     .catch((e) => { finish(false, clean(e) + ' Your message is back in the box.'); });
 }
 
