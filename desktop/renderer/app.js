@@ -910,6 +910,7 @@ function pairCard() {
     const waiting = await cm.pairRequests().catch(() => []);
     waiting.forEach((r) => card.append(h('div', { class: 'row crow' }, h('div', { class: 'grow' }, h('b', {}, r.name), h('div', { class: 'small muted' }, 'wants to connect · ' + r.ip)),
       h('button', { class: 'ghost sm', onclick: async () => { await cm.decidePair(r.id, false); render(); } }, 'Decline'), h('button', { class: 'primary sm', onclick: async () => { await cm.decidePair(r.id, true); render(); } }, 'Accept'))));
+    card.append(devicesList());
     if (i.external) card.append(h('div', { class: 'small muted' }, 'A background service on this computer handles your phone. Pair with the address and code below.'));
     card.append(h('details', { class: 'small muted' }, h('summary', {}, 'Other ways to connect (address and code)'),
       h('div', { class: 'stack', style: 'gap:6px;margin-top:8px' },
@@ -922,6 +923,29 @@ function pairCard() {
           toggle(!!i.allowRemote, async () => { S.settings = await cm.setSettings({ allowRemote: !i.allowRemote }); toast('Restart Hearth to apply this', () => cm.relaunch()); render(); })))));
   }).catch(() => { card.append(h('div', { class: 'row' }, h('div', { class: 'small err grow' }, 'Could not read the connection status.'), h('button', { class: 'ghost sm', onclick: () => card.replaceWith(pairCard()) }, 'Try again'))); });
   return card;
+}
+
+/** Devices with access: each paired phone or computer has its own key, so a lost one can be cut off alone. */
+function devicesList() {
+  const box = h('div', { class: 'stack', style: 'gap:6px' });
+  const seen = (ms) => { if (!ms) return 'not used yet'; const m = Math.round((Date.now() - ms) / 60000); return 'last seen ' + (m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'); };
+  const draw = async () => {
+    let r; try { r = await cm.relay('local', 'GET', '/keys'); } catch { box.innerHTML = ''; return; }   // an older relay has no device keys
+    const devs = ((r && r.keys) || []).filter((k) => k.scope === 'device');
+    box.innerHTML = '';
+    box.append(h('div', { class: 'label' }, 'Devices with access'));
+    if (!devs.length) { box.append(h('div', { class: 'small muted' }, 'No paired devices yet. Phones paired before this version use the main key.')); return; }
+    devs.forEach((k) => box.append(h('div', { class: 'row crow' }, h('div', { class: 'grow' }, h('b', {}, k.name), h('div', { class: 'small muted' }, seen(k.lastSeen) + (k.lastIp ? ' · ' + k.lastIp : ''))),
+      h('button', { class: 'ghost sm', onclick: async (e) => { e.target.disabled = true; try { await cm.relay('local', 'DELETE', '/keys?id=' + encodeURIComponent(k.id)); } catch (x) { toast('Could not remove it: ' + clean(x)); } draw(); } }, 'Remove'))));
+    box.append(h('div', { class: 'row' }, h('div', { class: 'grow small muted' }, 'Lost a device? Remove all, then pair the ones you still have again.'),
+      h('button', { class: 'ghost sm', onclick: async () => {
+        if (!confirm('Remove all ' + devs.length + ' paired device(s)? Each one must pair again to get back in.')) return;
+        try { await cm.relay('local', 'POST', '/keys/revoke-all-devices', {}); } catch (x) { toast('Could not remove them: ' + clean(x)); }
+        draw();
+      } }, 'Remove all')));
+  };
+  draw();
+  return box;
 }
 
 function hooksCard() {
