@@ -344,7 +344,7 @@ private fun NotPaired() {
 private fun friendly(e: Throwable?, name: String): String {
     val chain = generateSequence(e) { it.cause }.take(8).toList()   // TLS failures often wrap the real cause
     return when {
-        e is Shown -> e.message ?: ""
+        e is ShownError -> e.message ?: ""
         e is java.io.IOException && (e.message ?: "").let { it.contains("busy") || it.contains(" said ") } -> e.message ?: ""
         chain.any { it is javax.net.ssl.SSLException || it is java.security.cert.CertificateException } ->
             "Secure connection to $name failed: certificate invalid or the watch's time is wrong"

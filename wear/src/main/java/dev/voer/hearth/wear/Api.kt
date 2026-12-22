@@ -12,10 +12,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** A failure whose message is already written for the watch's screen: shown as it is. */
-class Shown(msg: String) : IOException(msg)
+class ShownError(msg: String) : IOException(msg)
 
 /** The server turned the key down (401/403): the token the phone handed over is no longer valid. */
-fun rejected(s: Server) = Shown("${s.name} no longer accepts this watch. Pair again on the phone.")
+fun rejected(s: Server) = ShownError("${s.name} no longer accepts this watch. Pair again on the phone.")
 
 data class Usage(val session: Double?, val week: Double?, val sessionReset: Long?)
 data class Chat(val id: String, val title: String, val busy: Boolean, val mtime: Long, val server: Server, val pinned: Boolean = false)
@@ -67,7 +67,7 @@ object Phone {
 /** The few calls the watch needs: through the phone over Bluetooth, or (no phone in reach) over the watch's own connection. */
 object Api {
     private fun open(s: Server, path: String, post: Boolean = false, read: Int = 15_000) = (URL(s.base + path).also { u ->
-        if (u.protocol.equals("http", ignoreCase = true) && !localHost(u.host ?: "")) throw Shown("${s.name} uses plain http on a public address: the watch won't send its key that way. Use https.")
+        if (u.protocol.equals("http", ignoreCase = true) && !localHost(u.host ?: "")) throw ShownError("${s.name} uses plain http on a public address: the watch won't send its key that way. Use https.")
     }.openConnection() as HttpURLConnection).apply {
         connectTimeout = 8_000; readTimeout = read
         setRequestProperty("Authorization", "Bearer ${s.token}")
