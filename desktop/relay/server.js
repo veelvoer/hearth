@@ -1327,7 +1327,9 @@ function start(opts) {
         if (parts[0] === 'events') {
           res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
           res.write(': hello\n\n');
-          const since = Number(u.searchParams.get('since') || req.headers['last-event-id']);
+          let since = Number(u.searchParams.get('since') || req.headers['last-event-id']);
+          if (u.searchParams.get('boot') && u.searchParams.get('boot') !== BOOT) since = NaN;   // ids of an earlier start mean nothing now
+          if (u.searchParams.get('resync') === '1' && since > 0 && events.length && events[0].id > since + 1) res.write(`data: ${JSON.stringify({ id: 0, kind: 'resync', boot: BOOT, text: 'Some updates were missed while this device was offline.' })}\n\n`);   // only clients that ask for it know this kind
           if (Number.isFinite(since) && since >= 0) for (const e of events) if (e.id > since) res.write(`id: ${e.id}\ndata: ${JSON.stringify(e)}\n\n`);
           for (const p of pending.values()) if (!(Number.isFinite(since) && p.event.id <= since)) res.write(`id: ${p.event.id}\ndata: ${JSON.stringify(p.event)}\n\n`);
           for (const e of shares.pendingEvents()) res.write(`data: ${JSON.stringify({ ...baseFor(e.session, e.cwd), ...e, replay: true })}\n\n`);   // friends' prompts that still wait for you

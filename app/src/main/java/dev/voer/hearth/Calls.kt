@@ -39,8 +39,9 @@ object CallApi {
     fun decide(m: Machine, req: String, behavior: String) = post(m, "/decision", JSONObject().put("req", req).put("behavior", behavior))
 
     /** Blocks while connected to the relay's event stream; returns when it drops or [active] turns false. */
-    fun listen(m: Machine, active: () -> Boolean, onEvent: (CallEvent) -> Unit) {
-        val c = Relay.open(m, "/events", read = 45_000)
+    fun listen(m: Machine, active: () -> Boolean, since: Long = 0, boot: String = "", onEvent: (CallEvent) -> Unit) {
+        // with since/boot the server replays what came while this phone was away (same start of the server only); resync=1: it says so when even that is too old
+        val c = Relay.open(m, if (since > 0 && boot.isNotEmpty()) "/events?since=$since&boot=${java.net.URLEncoder.encode(boot, "UTF-8")}&resync=1" else "/events", read = 45_000)
         try {
             if (c.responseCode != 200) throw ApiException(c.responseCode, "Relay error ${c.responseCode}")
             c.inputStream.bufferedReader().use { r ->
@@ -84,6 +85,7 @@ object Calls {
 
     /** Every milestone arrives as a message; only the ones you asked for ring like a call. */
     fun deliver(c: Context, m: Machine, e: CallEvent) {
+        if (e.kind == "resync") { message(c, m, e); return }
         if (e.kind == "resolved") { c.getSystemService(NotificationManager::class.java).cancel(2000 + (e.req.hashCode() and 0xFFFF)); return }
         if (e.call) ring(c, m, e) else message(c, m, e)
     }
@@ -105,6 +107,7 @@ object Calls {
             "error" -> "${project(e.cwd)}: something went wrong"
             "queued" -> "${project(e.cwd)}: waiting for your laptop"
             "started" -> "${project(e.cwd)}: your laptop started"
+            "resync" -> "${m.name}: you missed some updates"
             else -> "${project(e.cwd)}: Claude is done"
         }
         val isReq = e.kind == "request" || ((e.kind == "support" || e.kind == "limit") && e.req.isNotEmpty())   // things that wait for your decision pop up, whatever the status bar setting is
@@ -200,7 +203,8 @@ class CallService : Service() {
             runCatching {
                 if (!m.guest) CallApi.setAway(m, true)
                 wait = 3_000L; Ui.unreachable.remove(m.host)
-                CallApi.listen(m, { g == gen }) { e ->
+                CallApi.listen(m, { g == gen }, lastSeen[m.host] ?: 0, boot[m.host] ?: "") { e ->
+                    if (e.kind == "resync") { Calls.deliver(this, m, e); return@listen }
                     if (e.boot != boot[m.host]) { boot[m.host] = e.boot; lastSeen[m.host] = 0 }
                     if (e.id > (lastSeen[m.host] ?: 0)) { lastSeen[m.host] = e.id; Calls.deliver(this, m, e) }
                 }
