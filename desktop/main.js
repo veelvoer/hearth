@@ -187,8 +187,13 @@ function relayRequest(m, method, p, body, extra = {}) {
   });
 }
 async function readAll(res) { const c = []; for await (const d of res) c.push(d); return Buffer.concat(c); }
+/** Whether the last request reached a server (any answer counts), and since when: the dot in the top bar. */
+let NET = { ok: null, since: 0 };
+function netMark(ok) { if (NET.ok === ok) return; NET = { ok, since: Date.now() }; broadcast('net', NET); }
 async function relayJson(m, method, p, body) {
-  const res = await relayRequest(m, method, p, body);
+  let res;
+  try { res = await relayRequest(m, method, p, body); } catch (e) { netMark(false); throw e; }
+  netMark(true);
   const buf = await readAll(res);
   if (res.statusCode === 401) throw new Error('Wrong token for ' + m.name);
   if (res.statusCode !== 200) throw new Error((safeJson(buf) || {}).error || 'Relay error ' + res.statusCode);
@@ -659,6 +664,7 @@ h('share:join', async (e, url, invite, name) => {
   const r = await relayJson(m, 'POST', '/shares/join', { invite: String(invite), name: String(name || '').slice(0, 40) });
   return { share: r.share, key: r.key, session: r.session, title: r.title, host: r.host, member: r.member, hostname: m.host, port: m.port, secure: m.secure };
 });
+h('net', () => NET);
 h('relay', async (e, id, method, p, body) => {
   const m = machineById(id);
   if (!m) throw new Error('Unknown computer');

@@ -33,5 +33,11 @@
     window.__TAURI__.event.listen(ch, (e) => cb(e.payload)).then((u) => { if (gone) u(); else off = u; });
     return () => { gone = true; if (off) off(); };
   };
+  // the top-bar connection dot: tracked here because the Rust side does not report it (an error that came from a server still counts as reached)
+  let net = { ok: null, since: 0 }; const netCbs = new Set(), relay0 = cm.relay;
+  const mark = (ok) => { if (net.ok === ok) return; net = { ok, since: Date.now() }; netCbs.forEach((f) => f(net)); };
+  cm.relay = (...a) => relay0(...a).then((r) => { mark(true); return r; }, (e) => { mark(!/timed out|timeout|refused|unreachable|connect|resolve|dns|network|ECONN|ENOTFOUND|EHOST|ENETUNREACH/i.test(String((e && e.message) || e))); throw e; });
+  cm.netStatus = async () => net;
+  const on0 = cm.on; cm.on = (ch, cb) => { if (ch !== 'net') return on0(ch, cb); netCbs.add(cb); return () => netCbs.delete(cb); };
   window.cm = cm;
 })();

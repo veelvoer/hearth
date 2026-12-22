@@ -129,10 +129,22 @@ const ICONS = {   // Lucide icons (lucide.dev, ISC license)
 const icon = (n) => h('span', { class: 'ic', html: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]}</svg>` });
 const TABS = [['sessions', 'Chats'], ['dashboard', 'Home'], ['history', 'History'], ['settings', 'Settings']];
 
+/** The dot in the top bar: green when the last request reached the server, red (with since when) when it did not. */
+let NET = { ok: null, since: 0 };
+function netDot() {
+  const f = $('#nav .navfoot'); if (!f) return;
+  const hasD = typeof D !== 'undefined', bad = NET.ok === false, ok = !bad && (NET.ok === true || !!(hasD && D.stats));
+  const since = bad ? new Date(NET.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  f.classList.toggle('ok', ok); f.classList.toggle('bad', bad);
+  f.title = bad ? 'Cannot reach the server since ' + since : ok ? 'Server online' : 'Connecting…';
+  f.querySelector('.lbl').textContent = ok ? 'Server online' : bad || (hasD && D.err) ? 'Server unreachable' : 'Connecting…';
+}
+if (cm.netStatus) cm.netStatus().then((n) => { if (n) { NET = n; netDot(); } }).catch(() => {});
+cm.on('net', (n) => { NET = n; netDot(); });
 function renderNav() {
   const nav = $('#nav');
   const built = (S.signedIn ? 'in' : 'out') + TABS.length;
-  const navStatus = () => { const f = nav.querySelector('.navfoot'); if (!f) return; const ok = typeof D !== 'undefined' && D.stats; f.classList.toggle('ok', !!ok); f.querySelector('.lbl').textContent = ok ? 'Server online' : (typeof D !== 'undefined' && D.err ? 'Server unreachable' : 'Connecting…'); };
+  const navStatus = netDot;
   if (nav.dataset.built === built) {   // same bar: only move the highlight (rebuilding it would cut the glide short)
     nav.querySelectorAll('button[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
     navStatus();
