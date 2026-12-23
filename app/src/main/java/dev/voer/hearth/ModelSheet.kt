@@ -36,8 +36,8 @@ object Models {
     private val EFFORTS = listOf(ModelOpt("", "Default"), ModelOpt("low", "Low", "Quick answers, least usage"), ModelOpt("medium", "Medium"), ModelOpt("high", "High"), ModelOpt("xhigh", "Extra high", "Best for most coding"), ModelOpt("max", "Max", "Hardest problems, most usage"))
     val BUILT_IN = ModelCatalog(ALIASES, listOf(
         ModelFamily("fable", "Fable", "Most capable, slowest, most usage", listOf(ModelOpt("claude-fable-5-2", "Fable 5.2"), ModelOpt("claude-fable-5-1", "Fable 5.1"), ModelOpt("claude-fable-5", "Fable 5"))),
-        ModelFamily("opus", "Opus", "Strong all-rounder for hard work", listOf(ModelOpt("claude-opus-5-5", "Opus 5.5"), ModelOpt("claude-opus-5", "Opus 5"), ModelOpt("claude-opus-4-8", "Opus 4.8"), ModelOpt("claude-opus-4-7", "Opus 4.7"), ModelOpt("claude-opus-4-6", "Opus 4.6"), ModelOpt("claude-opus-4-5", "Opus 4.5", "Retires Jan 2027"))),
-        ModelFamily("sonnet", "Sonnet", "Fast, good for everyday coding", listOf(ModelOpt("claude-sonnet-5-5", "Sonnet 5.5"), ModelOpt("claude-sonnet-5", "Sonnet 5"), ModelOpt("claude-sonnet-4-6", "Sonnet 4.6"))),
+        ModelFamily("opus", "Opus", "Strong all-rounder for hard work", listOf(ModelOpt("claude-opus-5-6", "Opus 5.6"), ModelOpt("claude-opus-5-5", "Opus 5.5"), ModelOpt("claude-opus-5", "Opus 5"), ModelOpt("claude-opus-4-8", "Opus 4.8"), ModelOpt("claude-opus-4-7", "Opus 4.7"), ModelOpt("claude-opus-4-6", "Opus 4.6"), ModelOpt("claude-opus-4-5", "Opus 4.5", "Retires Jan 2027"))),
+        ModelFamily("sonnet", "Sonnet", "Fast, good for everyday coding", listOf(ModelOpt("claude-sonnet-5-6", "Sonnet 5.6"), ModelOpt("claude-sonnet-5-5", "Sonnet 5.5"), ModelOpt("claude-sonnet-5", "Sonnet 5"), ModelOpt("claude-sonnet-4-6", "Sonnet 4.6"))),
         ModelFamily("haiku", "Haiku", "Fastest and lightest", listOf(ModelOpt("claude-haiku-5-5", "Haiku 5.5"), ModelOpt("claude-haiku-4-5", "Haiku 4.5"))),
     ), EFFORTS, emptyList(), true)
     private val LEGACY = ModelCatalog(ALIASES, emptyList(), EFFORTS, emptyList(), false)

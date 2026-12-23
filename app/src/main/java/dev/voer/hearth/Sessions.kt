@@ -966,7 +966,8 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
             }
             if (sess.id.isNotEmpty() && sharedChat) { IconAction("people", "Shared chat settings", Alignment.CenterEnd, 40.dp) { optionsOpen = true } }
             if (sess.id.isNotEmpty() && !guest) { IconAction("mic", "Talk", Alignment.CenterEnd, 40.dp) { voice = true } }
-            if (!guest) { IconAction("sliders", "Options", Alignment.CenterEnd, 40.dp) { options = true } }
+            // the model pill above the typing bar opens the same options; this button only stands in while an approval card hides that pill
+            if (!guest && asks.any { it.kind == "permission" || (it.kind == "request" && it.forMember.isEmpty()) }) { IconAction("sliders", "Options", Alignment.CenterEnd, 40.dp) { options = true } }
         }
         // model, effort and the chat's other options live in one sheet, opened from the chip above the typing bar or the sliders button
         if (options) ModelSheet(m, model, effort, showModel = sess.kind != "talk",
