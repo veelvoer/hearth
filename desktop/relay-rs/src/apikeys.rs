@@ -50,7 +50,7 @@ impl Keys {
     pub fn authenticate(&self, token: &str) -> Option<String> {
         if !regex::Regex::new(r"^hk_[A-Za-z0-9_-]{20,}$").unwrap().is_match(token) { return None; }
         let h = sha256_hex(token.as_bytes());
-        arr(self.db.lock().unwrap().g("keys")).into_iter().filter(|k| k.s("hash") == h).last().map(|k| k.s("id"))
+        arr(self.db.lock().unwrap().g("keys")).into_iter().filter(|k| crate::relay::same_secret(&k.s("hash"), &h)).last().map(|k| k.s("id"))
     }
     pub fn get(&self, id: &str) -> Value { arr(self.db.lock().unwrap().g("keys")).into_iter().find(|k| k.s("id") == id).unwrap_or(Value::Null) }
     /// Can this key be used right now?

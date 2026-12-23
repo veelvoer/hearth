@@ -21,6 +21,7 @@ const req = (m, p, tok, body) => new Promise((res) => { const d = body ? Buffer.
   ok('4 but cannot change the server options', (await req('POST', '/admin/options', lk, { bypass: true })).code === 403 && (await req('GET', '/admin/options', tok)).j.bypass !== true);
   ok('5 nor make keys, install tools or browse outside', (await req('POST', '/keys', lk, { name: 'x' })).code === 403 && (await req('POST', '/mcp/install', lk, {})).code === 403 && (await req('GET', '/fs?path=/etc', lk)).code !== 200);
   ok('6 a made-up limited key is refused', (await req('GET', '/sessions', 'lk_' + '0'.repeat(48))).code === 401);
+  ok('6b nor import a project or upload files into one (it must not write the owner\'s chats)', (await req('POST', '/projects/import', lk, {})).code === 403 && (await req('POST', '/upload', lk, {})).code === 403);
   await req('DELETE', '/keys?id=' + made.j.id, tok);
   ok('7 a removed key stops working', (await req('GET', '/sessions', lk)).code === 401);
   relay.kill(); await sleep(300); fs.rmSync(T, { recursive: true, force: true });

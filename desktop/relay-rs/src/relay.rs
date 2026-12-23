@@ -538,7 +538,7 @@ pub fn limited_denied(method: &str, parts: &[String]) -> bool {
     let p0 = parts.first().map(|s| s.as_str()).unwrap_or(""); let p2 = parts.get(2).map(|s| s.as_str()).unwrap_or("");
     let write = method != "GET";
     matches!(p0, "admin" | "mods" | "mcp" | "pair" | "sync" | "rooms-sync" | "agent" | "keys" | "inbox" | "support")
-        || (write && matches!(p0, "mcp-servers" | "tools" | "fs" | "shares" | "computers"))
+        || (write && matches!(p0, "mcp-servers" | "tools" | "fs" | "shares" | "computers" | "projects" | "upload"))
         || (p0 == "sessions" && matches!(p2, "import" | "share"))
 }
 

@@ -144,7 +144,7 @@ function start(opts) {
   };
   /** What a limited key may not do: anything that changes the server, its tools, its keys or who can reach it. */
   const limitedDenied = (method, p) => ['admin', 'mods', 'mcp', 'pair', 'sync', 'rooms-sync', 'agent', 'keys', 'inbox', 'support'].includes(p[0])
-    || (method !== 'GET' && ['mcp-servers', 'tools', 'fs', 'shares', 'computers'].includes(p[0]))
+    || (method !== 'GET' && ['mcp-servers', 'tools', 'fs', 'shares', 'computers', 'projects', 'upload'].includes(p[0]))
     || (p[0] === 'sessions' && ['import', 'share'].includes(p[2]));
   const keysHttp = (method, id, name, scope, action) => {
     const list = Array.isArray(readCfg().keys) ? readCfg().keys : [];
