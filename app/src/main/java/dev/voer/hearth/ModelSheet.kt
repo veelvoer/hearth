@@ -1,0 +1,173 @@
+package dev.voer.hearth
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+
+data class ModelOpt(val id: String, val name: String, val note: String = "")
+data class ModelFamily(val family: String, val name: String, val note: String, val models: List<ModelOpt>)
+/** What a computer offers: the "latest" aliases, every exact model per family, the effort levels, and other ids seen there. [exact] is false on servers from before /models: they only take the aliases. */
+data class ModelCatalog(val aliases: List<ModelOpt>, val families: List<ModelFamily>, val efforts: List<ModelOpt>, val extra: List<ModelOpt>, val exact: Boolean)
+
+/** The model list per computer, fetched once and kept in memory. Before it arrives (or when it cannot) the built-in copy is used. */
+object Models {
+    private val ALIASES = listOf(ModelOpt("", "Default", "What Claude Code uses"), ModelOpt("opus", "Opus (latest)"), ModelOpt("sonnet", "Sonnet (latest)"), ModelOpt("haiku", "Haiku (latest)"), ModelOpt("fable", "Fable (latest)"))
+    private val EFFORTS = listOf(ModelOpt("", "Default"), ModelOpt("low", "Low", "Quick answers, least usage"), ModelOpt("medium", "Medium"), ModelOpt("high", "High"), ModelOpt("xhigh", "Extra high", "Best for most coding"), ModelOpt("max", "Max", "Hardest problems, most usage"))
+    val BUILT_IN = ModelCatalog(ALIASES, listOf(
+        ModelFamily("fable", "Fable", "Most capable, slowest, most usage", listOf(ModelOpt("claude-fable-5-2", "Fable 5.2"), ModelOpt("claude-fable-5-1", "Fable 5.1"), ModelOpt("claude-fable-5", "Fable 5"))),
+        ModelFamily("opus", "Opus", "Strong all-rounder for hard work", listOf(ModelOpt("claude-opus-5-5", "Opus 5.5"), ModelOpt("claude-opus-5", "Opus 5"), ModelOpt("claude-opus-4-8", "Opus 4.8"), ModelOpt("claude-opus-4-7", "Opus 4.7"), ModelOpt("claude-opus-4-6", "Opus 4.6"), ModelOpt("claude-opus-4-5", "Opus 4.5", "Retires Jan 2027"))),
+        ModelFamily("sonnet", "Sonnet", "Fast, good for everyday coding", listOf(ModelOpt("claude-sonnet-5-5", "Sonnet 5.5"), ModelOpt("claude-sonnet-5", "Sonnet 5"), ModelOpt("claude-sonnet-4-6", "Sonnet 4.6"))),
+        ModelFamily("haiku", "Haiku", "Fastest and lightest", listOf(ModelOpt("claude-haiku-5-5", "Haiku 5.5"), ModelOpt("claude-haiku-4-5", "Haiku 4.5"))),
+    ), EFFORTS, emptyList(), true)
+    private val LEGACY = ModelCatalog(ALIASES, emptyList(), EFFORTS, emptyList(), false)
+    private val cache = androidx.compose.runtime.mutableStateMapOf<String, ModelCatalog>()   // state, so the chip's name updates when the list arrives
+    private fun key(m: Machine) = m.host + ":" + m.port
+
+    fun catalog(m: Machine): ModelCatalog = cache[key(m)] ?: BUILT_IN
+
+    /** Call from the main thread (a LaunchedEffect); the network part runs on IO. */
+    suspend fun load(m: Machine): ModelCatalog {
+        cache[key(m)]?.let { return it }
+        if (m.guest) return BUILT_IN
+        val got = withContext(Dispatchers.IO) {
+            try { parse(Relay.models(m)) } catch (e: ApiException) { if (e.code == 404) LEGACY else null } catch (e: Exception) { null }
+        }
+        if (got != null) cache[key(m)] = got
+        return got ?: BUILT_IN
+    }
+
+    private fun opts(a: JSONArray?): List<ModelOpt> = if (a == null) emptyList() else List(a.length()) { i -> val o = a.getJSONObject(i); ModelOpt(o.optString("id"), o.optString("name").ifBlank { pretty(o.optString("id")) }, o.optString("note")) }
+    private fun parse(o: org.json.JSONObject): ModelCatalog {
+        val fa = o.optJSONArray("families")
+        val fams = if (fa == null) emptyList() else List(fa.length()) { i -> val f = fa.getJSONObject(i); ModelFamily(f.optString("family"), f.optString("name"), f.optString("note"), opts(f.optJSONArray("models"))) }
+        return ModelCatalog(opts(o.optJSONArray("aliases")).ifEmpty { ALIASES }, fams, opts(o.optJSONArray("efforts")).ifEmpty { EFFORTS }, opts(o.optJSONArray("extra")), true)
+    }
+
+    /** "claude-opus-5-5" → "Opus 5.5", for ids the list does not name. */
+    fun pretty(id: String): String {
+        val p = id.removePrefix("claude-").split("-").filter { it.isNotEmpty() }
+        if (p.isEmpty()) return id
+        val nums = p.drop(1).takeWhile { s -> s.all { it.isDigit() } && s.length <= 2 }
+        return (p[0].replaceFirstChar { it.uppercase() } + if (nums.isNotEmpty()) " " + nums.joinToString(".") else "").ifBlank { id }
+    }
+
+    fun modelName(cat: ModelCatalog, id: String): String =
+        if (id.isEmpty()) "Default"
+        else cat.aliases.firstOrNull { it.id == id }?.name ?: cat.families.flatMap { it.models }.firstOrNull { it.id == id }?.name ?: cat.extra.firstOrNull { it.id == id }?.name ?: pretty(id)
+
+    fun effortName(cat: ModelCatalog, id: String): String = cat.efforts.firstOrNull { it.id == id }?.name ?: id.replaceFirstChar { it.uppercase() }
+
+    /** What the chip in the typing bar says: "Opus 5.5 · High". */
+    fun label(m: Machine, model: String, effort: String): String { val cat = catalog(m); return modelName(cat, model) + if (effort.isNotEmpty()) " · " + effortName(cat, effort) else "" }
+}
+
+/** The compact chip above the typing bar that opens the model sheet. */
+@Composable
+fun ModelChip(text: String, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(50)).background(cs.surfaceContainerHigh).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model and options", onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Glyph("sliders", 16.dp, cs.primary)
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = T.small.copy(fontWeight = FontWeight.Medium), color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(4.dp))
+        Glyph("chevd", 14.dp, cs.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun FamilyHead(name: String, note: String) {
+    Column(Modifier.fillMaxWidth().padding(start = 4.dp, top = 16.dp, bottom = 2.dp)) {
+        Txt(name, T.body.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.primary)
+        if (note.isNotBlank()) Txt(note, T.small, muted = true)
+    }
+}
+
+@Composable
+private fun ModelRow(o: ModelOpt, sel: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (sel) cs.secondaryContainer.copy(alpha = .55f) else Color.Transparent)
+        .clickable(role = androidx.compose.ui.semantics.Role.RadioButton, onClick = onClick).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.material3.RadioButton(sel, null)
+        Txt(o.name, T.body.copy(fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal), modifier = Modifier.weight(1f), maxLines = 1)
+        if (o.note.isNotBlank()) Txt(o.note, T.small, muted = true, maxLines = 1)
+    }
+}
+
+@Composable
+private fun EffortRow(efforts: List<ModelOpt>, value: String, onPick: (String) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(50)
+    Row(Modifier.fillMaxWidth().height(44.dp).clip(shape).border(1.dp, cs.outlineVariant, shape)) {
+        efforts.forEachIndexed { i, e ->
+            val sel = e.id == value
+            if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(cs.outlineVariant))
+            Box(Modifier.weight(1f).fillMaxHeight().background(if (sel) cs.secondaryContainer else Color.Transparent)
+                .semantics { contentDescription = "Effort " + e.name; selected = sel }
+                .clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { onPick(e.id) }.padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {
+                Text(if (e.id == "xhigh") "X-High" else e.name, style = T.label, color = if (sel) cs.onSecondaryContainer else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Clip)
+            }
+        }
+    }
+}
+
+/** One sheet for model, effort and the chat's other options; the same in a chat and in a new chat. [showModel] is false for talk chats (they have no model choice). */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun ModelSheet(m: Machine, model: String, effort: String, showModel: Boolean, onModel: (String) -> Unit, onEffort: (String) -> Unit, onDismiss: () -> Unit, more: @Composable ColumnScope.() -> Unit = {}) {
+    val cs = MaterialTheme.colorScheme
+    LaunchedEffect(m.host, m.port) { Models.load(m) }
+    val cat = Models.catalog(m)
+    val state = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            if (showModel) {
+                Txt("Model", T.h2, color = cs.onSurface, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
+                ChipRow(scroll = true) { cat.aliases.forEach { a -> Chip(a.name, model == a.id) { onModel(a.id) } } }
+                cat.aliases.firstOrNull { it.id == model }?.note?.takeIf { it.isNotBlank() }?.let { Txt(it, T.small, muted = true, modifier = Modifier.padding(start = 4.dp, top = 6.dp)) }
+                if (!cat.exact) Txt("Update the server to pick exact models.", T.small, muted = true, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+                cat.families.forEach { f ->
+                    FamilyHead(f.name, f.note)
+                    f.models.forEach { o -> ModelRow(o, model == o.id) { onModel(o.id) } }
+                }
+                // other ids this computer has seen, plus the chat's own model when the list does not know it
+                val known = (cat.aliases + cat.families.flatMap { it.models }).map { it.id }.toSet()
+                val others = ((if (cat.exact) cat.extra else emptyList()) + (if (model !in known) listOf(ModelOpt(model, Models.pretty(model))) else emptyList())).filter { it.id !in known }.distinctBy { it.id }
+                if (others.isNotEmpty()) {
+                    FamilyHead("Other", "Seen on this computer")
+                    others.forEach { o -> ModelRow(o, model == o.id) { onModel(o.id) } }
+                }
+                Txt("Effort", T.h2, color = cs.onSurface, modifier = Modifier.padding(start = 4.dp, top = 24.dp, bottom = 10.dp))
+                EffortRow(cat.efforts, effort, onEffort)
+                val e = cat.efforts.firstOrNull { it.id == effort }
+                Txt(if (e == null) effort else if (e.note.isNotBlank()) e.name + ": " + e.note else e.name, T.small, muted = true, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+                Spacer(Modifier.height(20.dp))
+                androidx.compose.material3.HorizontalDivider(color = cs.outlineVariant)
+                Spacer(Modifier.height(12.dp))
+            }
+            Txt("Chat options", T.h2, color = cs.onSurface, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { more() }
+        }
+    }
+}

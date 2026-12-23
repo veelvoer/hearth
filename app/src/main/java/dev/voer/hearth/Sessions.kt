@@ -955,9 +955,13 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
             }
             if (sess.id.isNotEmpty() && sharedChat) { IconAction("people", "Shared chat settings", Alignment.CenterEnd, 40.dp) { optionsOpen = true } }
             if (sess.id.isNotEmpty() && !guest) { IconAction("mic", "Talk", Alignment.CenterEnd, 40.dp) { voice = true } }
-            if (!guest) { IconAction(if (options) "check" else "sliders", if (options) "Done" else "Options", Alignment.CenterEnd, 40.dp) { options = !options } }
+            if (!guest) { IconAction("sliders", "Options", Alignment.CenterEnd, 40.dp) { options = true } }
         }
-        androidx.compose.animation.AnimatedVisibility(options, enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()) { Column(Modifier.heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.65f).dp).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {   // never taller than two thirds of the screen, so the typing bar always stays
+        // model, effort and the chat's other options live in one sheet, opened from the chip above the typing bar or the sliders button
+        if (options) ModelSheet(m, model, effort, showModel = sess.kind != "talk",
+            onModel = { v -> model = v; Store.setChatModel(appCtx, sess.id, v); pushRun() },
+            onEffort = { v -> effort = v; Store.setChatEffort(appCtx, sess.id, v); pushRun() },
+            onDismiss = { options = false }) {
             ProjectLine(m, sess.cwd)
             Pick("Permissions", listOf("Auto" to "auto", "Edits" to "acceptEdits", "Plan only" to "plan", "Ask me" to "manual", "Full auto" to "bypassPermissions"), mode) { v -> mode = v; Store.setChatMode(appCtx, sess.id, v); pushRun(); if (sess.id.isNotEmpty()) scope.launch(Dispatchers.IO) { runCatching { Relay.setAuto(m, sess.id, v == "bypassPermissions") }.onFailure { err = it.message ?: "Couldn't change Full auto" } } }
             if (mode == "bypassPermissions") Txt("Full auto: no questions asked.", T.small, color = cs.primary)
@@ -966,26 +970,22 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
                 LaunchedEffect(options) { runCatching { withContext(Dispatchers.IO) { Relay.computers(m) } }.onSuccess { pcs = it.filter { x -> x.kind == "computer" } } }
                 Pick("Runs on", listOf("Auto" to "auto", "Server" to "vps") + pcs.map { (if (it.online) "● " else "○ ") + it.name to it.id }, run) { v -> run = v; scope.launch(Dispatchers.IO) { runCatching { Relay.setRun(m, sess.id, v) } } }
             }
-            if (sess.kind != "talk") {
-                Pick("Model", listOf("Default" to "", "Opus" to "opus", "Sonnet" to "sonnet", "Haiku" to "haiku", "Fable" to "fable"), model) { v -> model = v; Store.setChatModel(appCtx, sess.id, v); pushRun() }
-                Pick("Effort", listOf("Default" to "", "Low" to "low", "Medium" to "medium", "High" to "high", "Extra high" to "xhigh", "Max" to "max"), effort) { v -> effort = v; Store.setChatEffort(appCtx, sess.id, v); pushRun() }
-            }
             if (sess.kind != "talk" && !guest) WorkflowPanel(m, sess.id)
             Pick("Call me", listOf("Never" to "off", "When it's done" to "done", "Also if it needs me" to "attention"), call) { v -> if (v == "off") { if (call != "off") setCall(call) } else if (call != v) setCall(v) }
             if (sess.id.isNotEmpty() && !guest) {
                 Spacer(Modifier.height(4.dp))
                 androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterStart) {
-                TextAction("Share this chat") { shareOpen = true }
-                TextAction("See what changed") { changesOpen = true }
-                TextAction("Undo this run") { undoAsk = true }   // puts the project folder back the way it was before the last run
+                TextAction("Share this chat") { options = false; shareOpen = true }
+                TextAction("See what changed") { options = false; changesOpen = true }
+                TextAction("Undo this run") { options = false; undoAsk = true }   // puts the project folder back the way it was before the last run
                 wt?.let { w ->
-                    if (w.base.isNotEmpty()) TextAction("Merge into ${w.base}") { wtRev++; mergeAsk = true }
-                    TextAction("Remove branch…") { removeAsk = true }
+                    if (w.base.isNotEmpty()) TextAction("Merge into ${w.base}") { options = false; wtRev++; mergeAsk = true }
+                    TextAction("Remove branch…") { options = false; removeAsk = true }
                 }
-                TextAction("Delete this chat…") { delAsk = true }   // far from the send button and asks first, so it cannot happen by accident
+                TextAction("Delete this chat…") { options = false; delAsk = true }   // far from the send button and asks first, so it cannot happen by accident
                 }
             }
-        } }
+        }
         androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f).clipToBounds()) {   // press and hold on any text to select and copy it
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = list, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
             if (msgs.isEmpty() && parts.isEmpty() && sess.id.isEmpty()) item { Txt(if (sess.kind == "talk") "What's on your mind?" else "What should we build in ${folder(sess.cwd)}?", T.title, modifier = Modifier.padding(top = 24.dp)) }
@@ -1099,6 +1099,11 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
             handledInc.add(incoming.id); if (always) Shares.setAuto(c, gInfo!!.shareId, incoming.from, mode)
             scope.launch { runCatching { withContext(Dispatchers.IO) { Shares.postJson(m, "/sessions/${sess.id}/requests/${incoming.id}", JSONObject().put("decision", "approve").put("text", text).put("mode", mode)) } }.onSuccess { runOwnShared(text, incoming.fromName, incoming.id, mode) }.onFailure { err = it.message } }
         }   // a person asks to use your Claude here
+        // the chat's model and effort at a glance ("Opus 5.5 · High"); a tap opens the sheet with every model and the other options
+        if (!guest && perm == null && reqAsk == null && incoming == null) {
+            LaunchedEffect(m.host, m.port) { Models.load(m) }
+            Row(Modifier.fillMaxWidth().background(cs.background).padding(start = 16.dp, end = 14.dp, top = 4.dp)) { ModelChip(if (sess.kind == "talk") "Options" else Models.label(m, model, effort)) { options = true } }
+        }
         val boxR = if (Fx.m3) 28.dp else 24.dp
         val boxShape = if (perm != null || reqAsk != null || incoming != null) RoundedCornerShape(0.dp, 0.dp, boxR, boxR) else RoundedCornerShape(boxR)
         Box(Modifier.fillMaxWidth().background(cs.background).padding(start = 14.dp, end = 14.dp, bottom = 12.dp, top = if (perm != null || reqAsk != null || incoming != null) 0.dp else 8.dp)) {
