@@ -53,13 +53,15 @@ function machineFor(id, fallback) {
 const machineName = (mid) => (SS.machines.find((m) => m.id === mid) || {}).name || '';
 const multi = () => SS.machines.length > 1;
 
-/** Pinned chats stay on top and a chosen name replaces the title. Both are kept on this computer. */
+/** Pinned chats stay on top and a chosen name replaces the title. Both are kept on the server (/chat-tags), so every device shows the same;
+ *  what is here is only a copy of the server's list, which wins on every look. */
 const chatTagsAll = () => { try { return JSON.parse(localStorage.getItem('cm.chattags') || '{}'); } catch { return {}; } };
 const chatTag = (id) => chatTagsAll()[id] || {};
 function setChatTag(id, patch) {
   const o = chatTagsAll(); o[id] = { ...(o[id] || {}), ...patch }; if (!o[id].pin) delete o[id].pin; if (!o[id].name) delete o[id].name; if (!Object.keys(o[id]).length) delete o[id];
   localStorage.setItem('cm.chattags', JSON.stringify(o));
-  const hub = SS.machines.find((x) => x.secure) || SS.machines[0]; if (hub) cm.relay(hub.id, 'POST', '/chat-tags', { id, ...patch }).catch(() => {});
+  const hub = SS.machines.find((x) => x.secure) || SS.machines[0];
+  if (hub) cm.relay(hub.id, 'POST', '/chat-tags', { id, ...patch }).then((r) => { if (r && r.tags && typeof r.tags === 'object') { localStorage.setItem('cm.chattags', JSON.stringify(r.tags)); if (tab === 'sessions') drawSide(); } }).catch(() => {});
   if (SS.sel && SS.sel.id === id && 'name' in patch) { SS.sel.title = patch.name || SS.sel.title; drawPane(); }
   drawSide();
 }
@@ -70,7 +72,7 @@ function chatMenu(e, s) {
   const away = (ev) => { if (!pop.contains(ev.target)) close(); };
   pop.append(
     h('button', { class: 'ghost sm', style: 'text-align:left', onclick: () => { close(); setChatTag(s.id, { pin: !pin }); } }, pin ? 'Unpin' : 'Pin to top'),
-    h('button', { class: 'ghost sm', style: 'text-align:left', onclick: async () => { close(); const n = await askText('Rename chat', 'Only changes the name on this computer. Leave it empty to use the original name.', { value: s.title, ok: 'Save' }); if (n !== null) setChatTag(s.id, { name: n.trim() }); } }, 'Rename…'));
+    h('button', { class: 'ghost sm', style: 'text-align:left', onclick: async () => { close(); const n = await askText('Rename chat', 'The new name shows on all your devices. Leave it empty to use the original name.', { value: s.title, ok: 'Save' }); if (n !== null) setChatTag(s.id, { name: n.trim() }); } }, 'Rename…'));
   document.body.append(pop);
   pop.style.left = Math.min(e.clientX, innerWidth - 210) + 'px'; pop.style.top = Math.min(e.clientY, innerHeight - 110) + 'px';
   setTimeout(() => document.addEventListener('mousedown', away, true), 0);
@@ -101,10 +103,12 @@ async function syncTags() {
     if (JSON.stringify(t) !== JSON.stringify(chatTagsAll())) { localStorage.setItem('cm.chattags', JSON.stringify(t)); if (tab === 'sessions') drawSide(); }
   } catch { /* offline: keep what is here */ }
 }
+const PIN_SVG = (n) => '<svg width="' + n + '" height="' + n + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
 function chatItem(s) {
-  const on = SS.sel && SS.sel.id === s.id;
+  const on = SS.sel && SS.sel.id === s.id, pinned = !!chatTag(s.id).pin;
+  const pinBtn = s.guest ? null : h('button', { class: 'pinbtn' + (pinned ? ' on' : ''), title: pinned ? 'Unpin' : 'Pin to top', 'aria-label': (pinned ? 'Unpin ' : 'Pin ') + s.title, 'aria-pressed': String(pinned), html: PIN_SVG(14), onclick: (e) => { e.stopPropagation(); setChatTag(s.id, { pin: !pinned }); } });
   return h('div', { class: 'item' + (on ? ' on' : ''), style: 'view-transition-name: ci-' + String(s.id).replace(/[^a-zA-Z0-9]/g, '').slice(0, 24), onclick: () => openSession(s), oncontextmenu: (e) => chatMenu(e, s), title: 'Right-click to pin or rename' },
-    h('div', { class: 'ititle' }, (s.running || s.busy) ? h('span', { class: 'dot' }) : null, chatTag(s.id).pin ? h('span', { class: 'ic', html: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>' }) : null, h('span', { class: 'ellip' }, s.title)),
+    h('div', { class: 'ititle' }, (s.running || s.busy) ? h('span', { class: 'dot', title: 'Working now' }) : null, pinned ? h('span', { class: 'ic pinic', 'aria-label': 'Pinned', html: PIN_SVG(13) }) : null, h('span', { class: 'ellip grow' }, s.title), pinBtn),
     h('div', { class: 'small muted' }, (SS.projKey === '__all' && !s.guest ? ((s.talk || s.kind === 'talk') ? 'Talk' : folderName(s.cwd || 'Other')) + ' · ' : '') + ((s.running || s.busy) ? 'working now' : s.interrupted ? 'interrupted · ' + relTime(s.mtime) : relTime(s.mtime)) + (s.guest ? ' · shared by ' + (s.guestHost || 'a friend') : s.shared > 0 ? ' · shared' + (s.shared ? ' with ' + s.shared : '') : '') + (s.elsewhere ? ' · only on ' + s.elsewhere : '')));
 }
 
@@ -137,8 +141,8 @@ function drawSideNow() {
   }
   side.innerHTML = '';
   side.append(h('input', { id: 'chat-search', placeholder: 'Search chats', value: SS.search, oninput: (e) => { SS.search = e.target.value; scheduleContentSearch(); drawSide(); } }));
-  const list = (q ? all.filter((s) => s.title.toLowerCase().includes(q) || (s.cwd || '').toLowerCase().includes(q)) : (SS.projKey === '__all' ? all : (groups.get(SS.projKey) || []))).sort((a, b) => (Number(!!chatTag(b.id).pin) - Number(!!chatTag(a.id).pin)) || ((b.running || b.busy) - (a.running || a.busy)) || b.mtime - a.mtime);
-  const dayHead = (s) => { if (chatTag(s.id).pin) return 'Pinned'; const d = new Date(s.mtime), n = new Date(), a0 = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime(), t = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), days = Math.round((a0 - t) / 86400000); return (s.running || s.busy) ? 'Working now' : days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : days < 8 ? 'Previous 7 days' : days < 31 ? 'Previous 30 days' : d.toLocaleString(undefined, { month: 'long', year: 'numeric' }); };
+  const list = (q ? all.filter((s) => s.title.toLowerCase().includes(q) || (s.cwd || '').toLowerCase().includes(q)) : (SS.projKey === '__all' ? all : (groups.get(SS.projKey) || []))).sort((a, b) => (Number(!!chatTag(b.id).pin) - Number(!!chatTag(a.id).pin)) || b.mtime - a.mtime);   // a running chat keeps its place (it gets a live dot)
+  const dayHead = (s) => { if (chatTag(s.id).pin) return 'Pinned'; const d = new Date(s.mtime), n = new Date(), a0 = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime(), t = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), days = Math.round((a0 - t) / 86400000); return days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : days < 7 ? 'This week' : 'Older'; };   // the same groups as the phone
   let lastHead = '';
   list.forEach((s) => { const hd = q ? '' : dayHead(s); if (hd && hd !== lastHead) { lastHead = hd; side.append(h('div', { class: 'small muted', style: 'margin:12px 6px 4px;text-transform:uppercase;letter-spacing:.06em;font-size:11px' }, hd)); } side.append(chatItem(s)); });
   const hits = q && SS.hitsQ === SS.search.trim() ? (SS.hits || []) : [];
@@ -282,7 +286,7 @@ async function loadCall() {
   try {
     const pr = await cm.relay(s.mid, 'GET', `/sessions/${s.id}/prefs`); SS.call = pr.call || 'off'; SS.run = pr.run || 'auto';
     // the chat's mode, model and effort are kept on the server for all your devices: what was picked on the phone or watch wins
-    if (SS.sel === s && !isGuestMid(s.mid) && ('mode' in pr || 'model' in pr || 'effort' in pr)) { if (pr.mode) SS.mode = pr.mode; if ('model' in pr) SS.model = pr.model || ''; if ('effort' in pr) SS.effort = pr.effort || ''; saveChatPrefs(s.id); }
+    if (SS.sel === s && !isGuestMid(s.mid) && ('mode' in pr || 'model' in pr || 'effort' in pr)) { if (pr.mode) SS.mode = pr.mode; if ('model' in pr) SS.model = pr.model || ''; if ('effort' in pr) SS.effort = pr.effort || ''; saveChatPrefs(s.id); refreshModelBtns(); }
     else if (SS.sel === s && !isGuestMid(s.mid) && chatPrefs()[s.id]) pushRunPrefs(s);   // a chat from before: what this computer remembers becomes the chat's
   } catch { SS.call = null; }  // null: this relay has no call preferences
   if (SS.sel === s) drawPane();
@@ -462,6 +466,85 @@ function clearChat() {
   if (SS.sel) { SS.sel.cwd = keep.cwd; SS.sel.mid = keep.mid; if (keep.kind) SS.sel.kind = keep.kind; SS.mid = keep.mid; drawSide(); drawPane(); }
   toast('Fresh start. The earlier chat is still in your list.');
 }
+/* The model picker: one button that shows the exact choice ("Opus 5.5 · High") and opens a popover with every model, older ones too,
+   and the effort. The list comes from GET /models of the chat's computer; an older relay gets the built-in copy (aliases only: it would not take exact ids). */
+const MODELS_BUILTIN = {
+  aliases: [{ id: '', name: 'Default', note: 'What Claude Code uses' }, { id: 'opus', name: 'Opus (latest)' }, { id: 'sonnet', name: 'Sonnet (latest)' }, { id: 'haiku', name: 'Haiku (latest)' }, { id: 'fable', name: 'Fable (latest)' }],
+  families: [
+    { family: 'fable', name: 'Fable', note: 'Most capable, slowest, most usage', models: [{ id: 'claude-fable-5-2', name: 'Fable 5.2' }, { id: 'claude-fable-5-1', name: 'Fable 5.1' }, { id: 'claude-fable-5', name: 'Fable 5' }] },
+    { family: 'opus', name: 'Opus', note: 'Strong all-rounder for hard work', models: [{ id: 'claude-opus-5-5', name: 'Opus 5.5' }, { id: 'claude-opus-5', name: 'Opus 5' }, { id: 'claude-opus-4-8', name: 'Opus 4.8' }, { id: 'claude-opus-4-7', name: 'Opus 4.7' }, { id: 'claude-opus-4-6', name: 'Opus 4.6' }, { id: 'claude-opus-4-5', name: 'Opus 4.5', note: 'Retires Jan 2027' }] },
+    { family: 'sonnet', name: 'Sonnet', note: 'Fast, good for everyday coding', models: [{ id: 'claude-sonnet-5-5', name: 'Sonnet 5.5' }, { id: 'claude-sonnet-5', name: 'Sonnet 5' }, { id: 'claude-sonnet-4-6', name: 'Sonnet 4.6' }] },
+    { family: 'haiku', name: 'Haiku', note: 'Fastest and lightest', models: [{ id: 'claude-haiku-5-5', name: 'Haiku 5.5' }, { id: 'claude-haiku-4-5', name: 'Haiku 4.5' }] }],
+  efforts: [{ id: '', name: 'Default' }, { id: 'low', name: 'Low', note: 'Quick answers, least usage' }, { id: 'medium', name: 'Medium' }, { id: 'high', name: 'High' }, { id: 'xhigh', name: 'Extra high', note: 'Best for most coding' }, { id: 'max', name: 'Max', note: 'Hardest problems, most usage' }],
+  extra: [],
+};
+const MODEL_CAT = {};   // per computer: { at, data, old }
+function modelCatalog(mid) {
+  const c = MODEL_CAT[mid];
+  if (!c || (Date.now() - c.at > 300000 && !c.loading)) {
+    MODEL_CAT[mid] = { at: Date.now(), data: (c && c.data) || MODELS_BUILTIN, old: c ? c.old : false, loading: true };
+    cm.relay(mid, 'GET', '/models').then((d) => { MODEL_CAT[mid] = { at: Date.now(), data: d && Array.isArray(d.families) ? d : MODELS_BUILTIN, old: !(d && Array.isArray(d.families)) }; refreshModelBtns(); })
+      .catch(() => { MODEL_CAT[mid] = { at: Date.now(), data: MODELS_BUILTIN, old: true }; refreshModelBtns(); });   // an older relay: only the aliases work there
+  }
+  return MODEL_CAT[mid];
+}
+/** "Opus 4.7" for an exact id, "Opus (latest)" for an alias, a readable guess for anything else. */
+function modelName(id, cat) {
+  if (!id) return 'Default model';
+  const d = cat || MODELS_BUILTIN;
+  const hit = [...(d.aliases || []), ...(d.families || []).flatMap((f) => f.models || []), ...(d.extra || [])].find((m) => m.id === id);
+  if (hit) return hit.name;
+  const x = /(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?!\d)/i.exec(id);
+  return x ? x[1][0].toUpperCase() + x[1].slice(1) + ' ' + x[2] + (x[3] ? '.' + x[3] : '') : id.replace(/^claude-/, '');
+}
+const effortName = (e, cat) => ((cat || MODELS_BUILTIN).efforts.find((x) => x.id === e) || { name: e }).name;
+const runChoiceLabel = (mid) => { const d = modelCatalog(mid).data; return modelName(SS.model, d) + (SS.effort ? ' · ' + effortName(SS.effort, d) : ''); };
+function refreshModelBtns() { document.querySelectorAll('.modelbtn').forEach((b) => { const l = b.querySelector('.mlabel'); if (l && SS.sel) l.textContent = runChoiceLabel(SS.sel.mid); }); }
+function setRunChoice(s, patch) { Object.assign(SS, patch); saveChatPrefs(s.id); pushRunPrefs(s); refreshModelBtns(); }
+function modelButton(s) {
+  const b = h('button', { class: 'ghost sm modelbtn', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', title: 'Model and effort', onclick: () => openModelPicker(b, s) },
+    h('span', { class: 'mlabel' }, runChoiceLabel(s.mid)), h('span', { class: 'mcaret', 'aria-hidden': 'true' }, '▾'));
+  return b;
+}
+function openModelPicker(anchor, s) {
+  document.querySelectorAll('.modelpop').forEach((x) => x.remove());
+  const cat = modelCatalog(s.mid), d = cat.data;
+  const pop = h('div', { class: 'modelpop', role: 'dialog', 'aria-label': 'Model and effort' });
+  const close = (back) => { pop.remove(); anchor.setAttribute('aria-expanded', 'false'); document.removeEventListener('mousedown', away, true); if (back) anchor.focus(); };
+  const away = (e) => { if (!pop.contains(e.target) && !anchor.contains(e.target)) close(false); };
+  const opt = (m, cls) => h('button', { class: cls, role: 'menuitemradio', 'aria-checked': String(SS.model === m.id), 'data-id': m.id,
+    onclick: () => { setRunChoice(s, { model: m.id }); draw(); const f = pop.querySelector('[data-id="' + CSS.escape(m.id) + '"]'); if (f) f.focus(); } },
+  h('span', { class: 'mcheck', 'aria-hidden': 'true' }, SS.model === m.id ? '✓' : ''), h('span', { class: 'grow' }, m.name), m.note && !/chip/.test(cls) ? h('span', { class: 'small muted' }, m.note) : null);
+  const draw = () => {
+    pop.innerHTML = '';
+    const models = h('div', { class: 'mlist', role: 'menu', 'aria-label': 'Model' });
+    models.append(h('div', { class: 'mhead' }, h('b', {}, 'Latest of each')),
+      h('div', { class: 'mchips' }, ...d.aliases.map((a) => opt(a, 'chip mchip' + (SS.model === a.id ? ' on' : '')))));
+    const fdesc = (d.aliases.find((a) => a.id === SS.model) || {}).note; if (fdesc) models.append(h('div', { class: 'small muted mnote' }, fdesc));
+    if (cat.old) models.append(h('div', { class: 'small muted mnote' }, 'Update Hearth on this computer to pick exact and older models.'));
+    else {
+      for (const f of d.families) models.append(h('div', { class: 'mhead' }, h('b', {}, f.name), f.note ? h('span', { class: 'small muted' }, ' · ' + f.note) : null), ...f.models.map((m) => opt(m, 'popitem mitem')));
+      if ((d.extra || []).length) models.append(h('div', { class: 'mhead' }, h('b', {}, 'Used before')), ...d.extra.map((m) => opt(m, 'popitem mitem')));
+    }
+    const eff = d.efforts.find((x) => x.id === SS.effort) || d.efforts[0];
+    const seg = h('div', { class: 'mseg', role: 'radiogroup', 'aria-label': 'Effort' }, ...d.efforts.map((x) => h('button', { role: 'radio', 'aria-checked': String(x.id === SS.effort), class: x.id === SS.effort ? 'on' : '', tabindex: x.id === SS.effort ? '0' : '-1', 'data-eff': x.id,
+      onclick: () => { setRunChoice(s, { effort: x.id }); draw(); const f = pop.querySelector('[data-eff="' + x.id + '"]'); if (f) f.focus(); } }, x.name)));
+    seg.onkeydown = (e) => { if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return; e.preventDefault(); const i = d.efforts.findIndex((x) => x.id === SS.effort), n = d.efforts[(i + (e.key === 'ArrowRight' ? 1 : d.efforts.length - 1)) % d.efforts.length]; setRunChoice(s, { effort: n.id }); draw(); const f = pop.querySelector('[data-eff="' + n.id + '"]'); if (f) f.focus(); };
+    pop.append(models, h('div', { class: 'meff' }, h('div', { class: 'mhead' }, h('b', {}, 'Effort')), seg, h('div', { class: 'small muted mnote', 'aria-live': 'polite' }, eff.note || (eff.id ? '' : 'What Claude Code uses'))));
+    const cur = models.querySelector('.mitem[aria-checked="true"]'); if (cur) requestAnimationFrame(() => { if (cur.offsetTop > models.clientHeight - 40) models.scrollTop = cur.offsetTop - models.clientHeight / 2; });
+  };
+  pop.onkeydown = (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); close(true); return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const all = [...pop.querySelectorAll('[role="menuitemradio"]')], i = all.indexOf(document.activeElement); if (!all.length) return;
+    e.preventDefault(); all[(i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus();
+  };
+  draw(); document.body.append(pop); anchor.setAttribute('aria-expanded', 'true');
+  const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, ht = pop.offsetHeight;
+  pop.style.left = Math.round(Math.max(8, Math.min(innerWidth - w - 8, r.left))) + 'px';
+  pop.style.top = Math.round(r.top - ht - 8 > 8 ? r.top - ht - 8 : Math.min(innerHeight - ht - 8, r.bottom + 8)) + 'px';
+  setTimeout(() => { document.addEventListener('mousedown', away, true); const f = pop.querySelector('[aria-checked="true"]') || pop.querySelector('button'); if (f) f.focus(); }, 0);
+}
 function composer() {
   const s = SS.sel;
   const ta = h('textarea', { id: 'composer-text', rows: 1, placeholder: isGuestMid(s.mid) ? 'Ask the host’s Claude… they approve it first' : SS.sending || remoteWorking() ? 'Claude is working. Type to queue a follow-up…' : s.isNew ? 'Describe what you want to do…' : 'Message Claude' });
@@ -471,8 +554,9 @@ function composer() {
   const APP = [
     ['clear', 'Start fresh in this project, like /clear (this chat stays in the list)', () => clearChat()], ['new', 'Start a new chat', () => newChat()], ['changes', 'See and save what changed', () => openTools(s, 'changes')], ['notes', 'Edit the project notes (CLAUDE.md)', () => openTools(s, 'notes')],
     ['skills', 'Find and use skills', () => openTools(s, 'skills')], ['plugins', 'Add plugins', () => openTools(s, 'plugins')], ['connections', 'Connect Claude to other tools', () => openTools(s, 'connections')], ['plan', 'Plan only: Claude suggests, changes nothing', () => { SS.mode = 'plan'; drawPane(); }],
-    ['opus', 'Use the strongest model', () => { SS.model = 'opus'; toast('Model: Opus'); }], ['sonnet', 'Use the balanced model', () => { SS.model = 'sonnet'; toast('Model: Sonnet'); }], ['haiku', 'Use the fastest, cheapest model', () => { SS.model = 'haiku'; toast('Model: Haiku'); }],
-    ['talk', 'Talk with your voice', () => startVoice()]].filter(([n]) => s.id || n === 'skills' || n === 'plugins' || n === 'connections' || n === 'plan' || n === 'opus' || n === 'sonnet' || n === 'haiku' || n === 'new');
+    ['opus', 'Use the latest Opus', () => { setRunChoice(s, { model: 'opus' }); toast('Model: Opus (latest)'); }], ['sonnet', 'Use the latest Sonnet', () => { setRunChoice(s, { model: 'sonnet' }); toast('Model: Sonnet (latest)'); }], ['haiku', 'Use the latest Haiku', () => { setRunChoice(s, { model: 'haiku' }); toast('Model: Haiku (latest)'); }],
+    ['model', 'Pick the model and effort', () => { const b = document.querySelector('.modelbtn'); if (b) openModelPicker(b, s); }],
+    ['talk', 'Talk with your voice', () => startVoice()]].filter(([n]) => s.id || n === 'skills' || n === 'plugins' || n === 'connections' || n === 'plan' || n === 'opus' || n === 'sonnet' || n === 'haiku' || n === 'model' || n === 'new');
   const pick = (n, fn) => { if (fn) { ta.value = ''; menu.hidden = true; grow(); fn(); return; } ta.value = '/' + n + ' '; menu.hidden = true; ta.focus(); grow(); };
   const showMenu = async () => {
     const m = /^\/(\S*)$/.exec(ta.value);
@@ -497,8 +581,7 @@ function composer() {
   const box = h('div', { class: 'composer' }, h('div', { class: 'cbox' }, menu, h('div', { id: 'files', class: 'files' }), ta,
     h('div', { class: 'row cfoot' },
       ...(isGuestMid(s.mid) ? [] : [sel([['auto', 'Auto'], ['acceptEdits', 'Edits'], ['plan', 'Plan only'], ['manual', 'Ask me'], ['bypassPermissions', 'Full auto']], SS.mode, (v) => { SS.mode = v; saveChatPrefs(s.id); pushRunPrefs(s); drawPane(); setChatAuto(v === 'bypassPermissions'); }),
-      sel([['', 'Default model'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku'], ['fable', 'Fable']], SS.model, (v) => { SS.model = v; saveChatPrefs(s.id); pushRunPrefs(s); }),
-      sel([['', 'Default effort'], ['low', 'Low effort'], ['medium', 'Medium effort'], ['high', 'High effort'], ['xhigh', 'Extra high'], ['max', 'Max effort']], SS.effort, (v) => { SS.effort = v; saveChatPrefs(s.id); pushRunPrefs(s); })]),
+      modelButton(s)]),
       h('div', { class: 'grow' }),
       improveBtn(s, ta, grow),
       SS.sending || remoteRunning() ? ibtn('stop', 'Stop Claude', stopClaude, 'ghost sm') : null,

@@ -238,3 +238,4 @@
 /* the plus sits exactly in the middle of its button, whatever the hidden label does */
 :root[data-style="m3"] #nav button.newchat { position: relative; overflow: hidden; line-height: 0; letter-spacing: 0; }
 :root[data-style="m3"] #nav button.newchat::before { position: absolute; left: 50%; top: 50%; margin: -12px 0 0 -12px; }
+:root[data-style="m3"] .modelpop { background: var(--m3-surface-container); border: 0; border-radius: var(--m3-r-m, 16px); box-shadow: 0 1px 3px rgba(0, 0, 0, .3), 0 4px 8px 3px rgba(0, 0, 0, .15); }
