@@ -9,6 +9,16 @@ use eframe::egui::{self, Id, pos2, vec2, Align, Color32, Layout, Margin, RichTex
 
 use serde_json::json;
 const INSET: f32 = 104.0;
+/// The models to pick from when the relay is too old to list them (GET /models): the same list as relay/models.js.
+const BUILTIN_MODELS: &str = r#"{"aliases":[{"id":"","name":"Default","note":"What Claude Code uses"},{"id":"opus","name":"Opus (latest)"},{"id":"sonnet","name":"Sonnet (latest)"},{"id":"haiku","name":"Haiku (latest)"},{"id":"fable","name":"Fable (latest)"}],"families":[{"family":"fable","name":"Fable","note":"Most capable, slowest, most usage","models":[{"id":"claude-fable-5-2","name":"Fable 5.2"},{"id":"claude-fable-5-1","name":"Fable 5.1"},{"id":"claude-fable-5","name":"Fable 5"}]},{"family":"opus","name":"Opus","note":"Strong all-rounder for hard work","models":[{"id":"claude-opus-5-5","name":"Opus 5.5"},{"id":"claude-opus-5","name":"Opus 5"},{"id":"claude-opus-4-8","name":"Opus 4.8"},{"id":"claude-opus-4-7","name":"Opus 4.7"},{"id":"claude-opus-4-6","name":"Opus 4.6"},{"id":"claude-opus-4-5","name":"Opus 4.5","note":"Retires Jan 2027"}]},{"family":"sonnet","name":"Sonnet","note":"Fast, good for everyday coding","models":[{"id":"claude-sonnet-5-5","name":"Sonnet 5.5"},{"id":"claude-sonnet-5","name":"Sonnet 5"},{"id":"claude-sonnet-4-6","name":"Sonnet 4.6"}]},{"family":"haiku","name":"Haiku","note":"Fastest and lightest","models":[{"id":"claude-haiku-5-5","name":"Haiku 5.5"},{"id":"claude-haiku-4-5","name":"Haiku 4.5"}]}],"efforts":[{"id":"","name":"Default"},{"id":"low","name":"Low","note":"Quick answers, least usage"},{"id":"medium","name":"Medium"},{"id":"high","name":"High"},{"id":"xhigh","name":"Extra high","note":"Best for most coding"},{"id":"max","name":"Max","note":"Hardest problems, most usage"}],"extra":[]}"#;
+fn js<'a>(v: &'a serde_json::Value, k: &str) -> &'a str { v.get(k).and_then(|x| x.as_str()).unwrap_or("") }
+fn arr_of(v: &serde_json::Value, k: &str) -> Vec<serde_json::Value> { v.get(k).and_then(|x| x.as_array()).cloned().unwrap_or_default() }
+/// "Opus 4.7" for an exact id, "Opus (latest)" for an alias.
+fn model_name(cat: &serde_json::Value, id: &str) -> String {
+    if id.is_empty() { return "Default model".into(); }
+    let mut all = arr_of(cat, "aliases"); all.extend(arr_of(cat, "extra")); for f in arr_of(cat, "families") { all.extend(arr_of(&f, "models")); }
+    all.iter().find(|m| js(m, "id") == id).map(|m| js(m, "name").to_string()).unwrap_or_else(|| id.trim_start_matches("claude-").to_string())
+}
 fn simple_hides(name: &str) -> bool { let _ = name; true }
 fn is_plan_tool(name: &str) -> bool { matches!(name, "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet" | "TodoWrite") }
 
@@ -63,17 +73,17 @@ impl App {
         let (filter, host, hide_talk) = (self.chat_filter.clone(), crate::settings::hostname(), self.flag("hideTalk", false));
         let sessions: Vec<Sess> = sessions.into_iter().filter(|x| (filter.is_empty() || (filter == host && (x.machine.is_empty() || x.machine.eq_ignore_ascii_case(&host))) || x.machine.eq_ignore_ascii_case(&filter)) && !(hide_talk && x.talk)).collect();
         let now = chrono::Utc::now().timestamp_millis() as f64; let day = 86_400_000.0;
-        let need: std::collections::HashSet<String> = self.st.lock().unwrap_or_else(|e| e.into_inner()).asks.iter().map(|a| a.session.clone()).collect();
-        let groups: [(&str, Box<dyn Fn(&Sess) -> bool>); 7] = [
-            ("Needs you", Box::new(move |s| need.contains(&s.id))), ("Working now", Box::new(|s| s.busy)), ("Pinned", Box::new(|s| !s.busy && s.pinned)),
-            ("Today", Box::new(move |s| !s.busy && !s.pinned && now - s.mtime < day)), ("Yesterday", Box::new(move |s| !s.busy && !s.pinned && now - s.mtime >= day && now - s.mtime < 2.0 * day)),
-            ("This week", Box::new(move |s| !s.busy && !s.pinned && now - s.mtime >= 2.0 * day && now - s.mtime < 7.0 * day)), ("Older", Box::new(move |s| !s.busy && !s.pinned && now - s.mtime >= 7.0 * day))];
+        // the same groups as the phone: a running chat keeps its place (it gets a live dot)
+        let groups: [(&str, Box<dyn Fn(&Sess) -> bool>); 5] = [
+            ("Pinned", Box::new(|s| s.pinned)),
+            ("Today", Box::new(move |s| !s.pinned && now - s.mtime < day)), ("Yesterday", Box::new(move |s| !s.pinned && now - s.mtime >= day && now - s.mtime < 2.0 * day)),
+            ("This week", Box::new(move |s| !s.pinned && now - s.mtime >= 2.0 * day && now - s.mtime < 7.0 * day)), ("Older", Box::new(move |s| !s.pinned && now - s.mtime >= 7.0 * day))];
         ScrollArea::vertical().id_source("chatlist").auto_shrink([false, false]).show(ui, |ui| {
             let mut any = false; let mut shown: std::collections::HashSet<String> = Default::default();
             for (name, f) in &groups {
                 let items: Vec<&Sess> = sessions.iter().filter(|s| !shown.contains(&s.id) && f(s) && (q.is_empty() || s.title.to_lowercase().contains(&q) || s.label.to_lowercase().contains(&q))).collect();
                 if items.is_empty() { continue; } any = true; for s in &items { shown.insert(s.id.clone()); }
-                if self.nm_b("chat-list-groups") != Some(false) { ui.add_space(8.0); ui.label(ui::label_m(&t, &name.to_uppercase(), 11.5).color(t.on_variant)); ui.add_space(2.0); }
+                if q.is_empty() && self.nm_b("chat-list-groups") != Some(false) { ui.add_space(8.0); ui.label(ui::label_m(&t, &name.to_uppercase(), 11.5).color(t.on_variant)); ui.add_space(2.0); }
                 for s in items { let k = { let c = ui.ctx().clone(); c.data_mut(|d| { let n = d.get_temp::<usize>(Id::new("row_i")).unwrap_or(0); d.insert_temp(Id::new("row_i"), n + 1); n }) }; let age = if t.motion { ui::page_age(ui.ctx()) } else { 9.0 }; ui::enter(ui, 0.05 + k.min(12) as f32 * 0.03, age, 22.0, |ui| self.chat_row(ui, s)); }
             }
             let hits: Vec<serde_json::Value> = { let sq = self.search.clone(); self.search_hits(sq.trim()) };
@@ -91,6 +101,60 @@ impl App {
         });
     }
 
+    /// The model catalog of the relay (GET /models), or the built-in copy while it loads or when the relay is too old ("_old").
+    fn model_catalog(&self) -> std::sync::Arc<serde_json::Value> {
+        if let Some(c) = self.st.lock().unwrap_or_else(|e| e.into_inner()).data.get("models").cloned() { return c; }
+        let b: serde_json::Value = serde_json::from_str(BUILTIN_MODELS).unwrap_or_default();
+        self.api.put("models", b.clone());
+        let a = self.api.clone();
+        std::thread::spawn(move || { match a.call("GET", "/models", None) { Ok(v) if v.get("families").map(|f| f.is_array()).unwrap_or(false) => a.put("models", v), _ => { let mut o = serde_json::from_str::<serde_json::Value>(BUILTIN_MODELS).unwrap_or_default(); o["_old"] = json!(true); a.put("models", o); } } });
+        std::sync::Arc::new(b)
+    }
+    /// One chip that shows the exact choice ("Opus 4.7 · Extra high") and opens every model, grouped per family, and the effort.
+    fn model_picker(&mut self, ui: &mut Ui) -> bool {
+        let t = self.t; let cat = self.model_catalog();
+        let eff_name = arr_of(&cat, "efforts").iter().find(|e| js(e, "id") == self.effort).map(|e| js(e, "name").to_string()).unwrap_or_else(|| self.effort.clone());
+        let label = if self.effort.is_empty() { model_name(&cat, &self.model) } else { format!("{} · {}", model_name(&cat, &self.model), eff_name) };
+        let font = ui::medium(13.0);
+        let g = ui.painter().layout_no_wrap(label.clone(), font.clone(), t.on_surface);
+        let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 44.0, 34.0), Sense::click());
+        let (h, p, _) = ui::state(ui, &resp, false, "modelpick");
+        let r = rect.shrink(p * 0.8);
+        ui.painter().rect(r, Rounding::same(r.height() / 2.0), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.1), h), Stroke::new(1.0, t.outline));
+        ui.painter().text(pos2(r.left() + 16.0, r.center().y), egui::Align2::LEFT_CENTER, &label, font, t.on_surface);
+        svg::icon(ui.painter(), "chevd", pos2(r.right() - 16.0, r.center().y), 14.0, t.on_variant);
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Model and effort");
+        let id = Id::new("modelpick");
+        if resp.clicked() { ui.memory_mut(|m| m.toggle_popup(id)); }
+        let (mut model, mut effort, mut changed) = (self.model.clone(), self.effort.clone(), false);
+        egui::popup_above_or_below_widget(ui, id, &resp, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+            ui.set_width(340.0);
+            ScrollArea::vertical().id_salt("modelpick_list").max_height(360.0).show(ui, |ui| {
+                ui.label(ui::label_m(&t, "Latest of each", 12.0));
+                ui.horizontal_wrapped(|ui| { for a in arr_of(&cat, "aliases") { if ui::chip(ui, &t, js(&a, "name"), model == js(&a, "id")).clicked() { model = js(&a, "id").to_string(); changed = true; } } });
+                if cat.get("_old").is_some() { ui.label(ui::muted(&t, "Update Hearth on this computer to pick exact and older models.", 12.0)); }
+                else {
+                    let mut groups: Vec<(String, String, Vec<serde_json::Value>)> = arr_of(&cat, "families").iter().map(|f| (js(f, "name").to_string(), js(f, "note").to_string(), arr_of(f, "models"))).collect();
+                    let extra = arr_of(&cat, "extra"); if !extra.is_empty() { groups.push(("Used before".into(), String::new(), extra)); }
+                    for (name, note, list) in groups {
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| { ui.label(ui::label_m(&t, &name, 12.5)); if !note.is_empty() { ui.label(ui::muted(&t, &format!("· {note}"), 12.0)); } });
+                        let items: Vec<(String, bool)> = list.iter().map(|m| (if js(m, "note").is_empty() { js(m, "name").to_string() } else { format!("{}   ({})", js(m, "name"), js(m, "note")) }, js(m, "id") == model)).collect();
+                        if let Some(i) = ui::menu_rows(ui, &t, &items, 320.0) { model = js(&list[i], "id").to_string(); changed = true; }
+                    }
+                }
+            });
+            ui.add_space(6.0); ui.separator();
+            ui.label(ui::label_m(&t, "Effort", 12.0));
+            let efforts = arr_of(&cat, "efforts");
+            ui.horizontal_wrapped(|ui| { for e in &efforts { if ui::chip(ui, &t, js(e, "name"), effort == js(e, "id")).clicked() { effort = js(e, "id").to_string(); changed = true; } } });
+            let note = efforts.iter().find(|e| js(e, "id") == effort).map(|e| js(e, "note").to_string()).unwrap_or_default();
+            ui.label(ui::muted(&t, if note.is_empty() && effort.is_empty() { "What Claude Code uses" } else { &note }, 12.0));
+        });
+        if changed { self.model = model; self.effort = effort; }
+        changed
+    }
+
     fn chat_row(&mut self, ui: &mut Ui, s: &Sess) {
         let t = self.t; let on = self.sel.as_deref() == Some(&s.id) && !self.newc;
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0 * (0.7 + 0.3 * self.dens())), Sense::click());
@@ -102,10 +166,20 @@ impl App {
         let title = if s.title.is_empty() { "New chat".to_string() } else { s.title.clone() };
         let mut x = rr.left() + 14.0 + 3.0 * h;
         if s.busy { ui.painter().circle_filled(pos2(x + 3.0, rr.top() + 17.0), 3.5, t.primary); x += 12.0; }
-        let w = rr.right() - 12.0 - x;
+        if s.pinned { crate::svg::icon(ui.painter(), "pin", pos2(x + 6.0, rr.top() + 18.0), 12.0, t.on_variant); x += 16.0; }
+        // a pin button on hover, at the right end of the title line
+        let pin_r = egui::Rect::from_center_size(pos2(rr.right() - 20.0, rr.top() + 18.0), vec2(24.0, 24.0));
+        let pin_hit = ui.interact(pin_r, Id::new(("pinbtn", &s.id)), Sense::click());
+        let show_pin = resp.hovered() || pin_hit.hovered();
+        let w = rr.right() - 12.0 - x - if show_pin { 26.0 } else { 0.0 };
         ui::fit_text(ui.painter(), pos2(x, rr.top() + 18.0), egui::Align2::LEFT_CENTER, &title, ui::medium(13.5), c, w);
         let sub = format!("{}{}{}", if s.label.is_empty() { String::new() } else { format!("[{}] ", s.label) }, ui::ago(s.mtime), if s.cwd.is_empty() { String::new() } else { format!(" · {}", s.cwd.rsplit('/').next().unwrap_or("")) });
         ui::fit_text(ui.painter(), pos2(x, rr.top() + 36.0), egui::Align2::LEFT_CENTER, &sub, egui::FontId::proportional(11.5), ui::lerp(t.on_variant, t.on_secondary_container, a * 0.8), w);
+        if show_pin {
+            if pin_hit.hovered() { ui.painter().rect_filled(pin_r, Rounding::same(8.0), t.on_surface.gamma_multiply(0.08)); }
+            crate::svg::icon(ui.painter(), if s.pinned { "pin_off" } else { "pin" }, pin_r.center(), 14.0, if s.pinned { t.primary } else { t.on_variant });
+        }
+        if pin_hit.on_hover_text(if s.pinned { "Unpin" } else { "Pin to top" }).clicked() { self.api.pin(s.id.clone(), !s.pinned); }
         if resp.hovered() { self.api.prefetch(vec![s.id.clone()]); }
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         if resp.clicked() { self.open(&s.id); }
@@ -443,15 +517,14 @@ impl App {
                 ui.horizontal(|ui| {
                     if ui::icon_button(ui, &t, "paperclip", "Attach pictures or files", Kind::Text, true).clicked() { let a = self.api.clone(); std::thread::spawn(move || { let f = crate::attach::pick_files(); if !f.is_empty() { a.put("picked", serde_json::json!(f.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>())); } }); }
                     let modes = [("auto", "Auto"), ("acceptEdits", "Edits"), ("plan", "Plan only"), ("manual", "Ask me"), ("bypassPermissions", "Full auto")];
-                    let models = [("", "Default model"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("fable", "Fable")];
-                    let efforts = [("", "Default effort"), ("low", "Low effort"), ("medium", "Medium effort"), ("high", "High effort"), ("xhigh", "Extra high"), ("max", "Max effort")];
                     let mut changed = false;
-                    for (key, list) in [("mode", &modes[..]), ("model", &models[..]), ("effort", &efforts[..])] {
-                        let cur = match key { "mode" => self.mode.clone(), "model" => self.model.clone(), _ => self.effort.clone() };
-                        let label = list.iter().find(|x| x.0 == cur).map(|x| x.1).unwrap_or(list[0].1);
-                        let items: Vec<(String, bool)> = list.iter().map(|x| (x.1.to_string(), x.0 == cur)).collect();
-                        if let Some(i) = ui::chip_menu(ui, &t, Id::new(("cc", key)), label, &items) { let v = list[i].0.to_string(); match key { "mode" => self.mode = v, "model" => self.model = v, _ => self.effort = v } changed = true; }
+                    {
+                        let cur = self.mode.clone();
+                        let label = modes.iter().find(|x| x.0 == cur).map(|x| x.1).unwrap_or(modes[0].1);
+                        let items: Vec<(String, bool)> = modes.iter().map(|x| (x.1.to_string(), x.0 == cur)).collect();
+                        if let Some(i) = ui::chip_menu(ui, &t, Id::new(("cc", "mode")), label, &items) { self.mode = modes[i].0.to_string(); changed = true; }
                     }
+                    if self.model_picker(ui) { changed = true; }
                     if changed && !id.is_empty() { self.api.act(&format!("/sessions/{id}/prefs"), json!({"mode": self.mode, "model": self.model, "effort": self.effort}), &format!("prefs_{id}"), &format!("/sessions/{id}/prefs"), true); }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let can = !self.composer.trim().is_empty() || !self.files.is_empty();
