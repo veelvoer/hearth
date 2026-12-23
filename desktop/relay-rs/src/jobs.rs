@@ -113,9 +113,9 @@ impl Relay {
         let kind = if is_mod { "code" } else if body.s("kind") == "talk" || (sid_param != "new" && self.get_prefs(sid_param).s("kind") == "talk") { "talk" } else { "code" };
         let model = if is_mod { "haiku".to_string() } else { body.s("model") };   // the mod maker always runs on Haiku
         if kind == "talk" { args.extend(["--model".into(), "haiku".into(), "--disallowedTools".into(), TALK_DENY.into()]); }
-        else if ["opus", "sonnet", "haiku", "fable"].contains(&model.as_str()) { args.extend(["--model".into(), if model == "fable" { "claude-fable-5-1".into() } else { model.clone() }]); }
+        else if let Some(m) = crate::models::cli_model(&model) { args.extend(["--model".into(), m]); }   // an alias or an exact model id, checked: nothing else reaches the command line
         let effort = body.s("effort");
-        if kind != "talk" && ["low", "medium", "high", "xhigh", "max"].contains(&effort.as_str()) { args.extend(["--effort".into(), effort]); }
+        if kind != "talk" && !effort.is_empty() && crate::models::valid_effort(&effort) { args.extend(["--effort".into(), effort]); }
         let (mut cwd, key);
         if sid_param == "new" {
             cwd = if is_mod { let w = crate::mods::work_dir(&self.dir); let _ = std::fs::create_dir_all(&w); let _ = std::fs::create_dir_all(crate::mods::dir(&self.dir)); w.to_string_lossy().to_string() } else if kind == "talk" { std::path::Path::new(self.root.as_deref().or(self.move_root.as_deref()).map(String::from).unwrap_or_else(|| home().to_string_lossy().to_string()).as_str()).join("Talks").to_string_lossy().to_string() } else { body.s("cwd") };

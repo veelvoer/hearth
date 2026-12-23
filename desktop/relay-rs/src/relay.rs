@@ -184,13 +184,17 @@ impl Relay {
         for k in ["mode", "model", "effort"] {
             match b.get(k) {
                 Some(Value::String(v)) => {
-                    let ok = match k { "mode" => MODES.contains(&v.as_str()), "model" => v.is_empty() || ["opus", "sonnet", "haiku", "fable"].contains(&v.as_str()), _ => v.is_empty() || ["low", "medium", "high", "xhigh", "max"].contains(&v.as_str()) };
+                    let ok = match k { "mode" => MODES.contains(&v.as_str()), "model" => crate::models::valid_model(v), _ => crate::models::valid_effort(v) };
                     if ok && p.s(k) != *v { keep.insert(k.into(), json!(v)); }
                 }
                 _ => { let v = p.s(k); if !v.is_empty() { set(b, k, json!(v)); } }
             }
         }
         if !keep.is_empty() && !b.t("oneOff") { self.set_prefs(sid, Value::Object(keep)); }   // a voice call's quick model is not the chat's choice
+    }
+    /// Pinned chats: listed even past the list limit.
+    pub fn pinned_ids(&self) -> std::collections::HashSet<String> {
+        self.cfg("chatTags").as_object().map(|m| m.iter().filter(|(_, v)| v.get("pin") == Some(&Value::Bool(true))).map(|(k, _)| k.clone()).collect()).unwrap_or_default()
     }
     pub fn set_prefs(&self, sid: &str, p: Value) -> Value {
         let _g = self.cfg_lock.lock().unwrap();

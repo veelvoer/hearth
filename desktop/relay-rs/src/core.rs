@@ -598,6 +598,10 @@ fn open_claudes() -> HashMap<String, i32> {
 
 /// The chats, newest first. [keep] drops chats before the list is cut to [limit].
 pub fn sessions(active: &std::collections::HashSet<String>, keep: Option<&dyn Fn(&FileInfo, &Summary) -> bool>, limit: usize, quiet: &std::collections::HashSet<String>) -> Vec<Value> {
+    sessions_with(active, keep, limit, quiet, &Default::default())
+}
+/// Like [sessions], and the chats in [always] (pinned ones) are listed even past [limit].
+pub fn sessions_with(active: &std::collections::HashSet<String>, keep: Option<&dyn Fn(&FileInfo, &Summary) -> bool>, limit: usize, quiet: &std::collections::HashSet<String>, always: &std::collections::HashSet<String>) -> Vec<Value> {
     let mut files = list_files();
     files.sort_by(|a, b| b.mtime.partial_cmp(&a.mtime).unwrap_or(std::cmp::Ordering::Equal));
     warm(&files[..files.len().min(limit * 2)]);
@@ -606,6 +610,7 @@ pub fn sessions(active: &std::collections::HashSet<String>, keep: Option<&dyn Fn
     let has_proc = cfg!(target_os = "linux") && std::env::var("FLATPAK_ID").is_err();
     let mut out = Vec::new();
     for f in files {
+        if out.len() >= limit && !always.contains(&f.id) { if always.is_empty() { break; } continue; }
         let s = summary(&f);
         if let Some(k) = keep { if !k(&f, &s) { continue; } }
         let age = (now - f.mtime) / 1000.0;
@@ -615,7 +620,6 @@ pub fn sessions(active: &std::collections::HashSet<String>, keep: Option<&dyn Fn
         }
         out.push(json!({"id": f.id, "title": s.title, "cwd": s.cwd, "mtime": f.mtime.floor() as i64, "live": live,
             "busy": active.contains(&f.id) || (!quiet.contains(&f.id) && age < 20.0), "tokens": crate::util::num(s.tokens), "cost": s.cost, "model": s.model}));
-        if out.len() >= limit { break; }
     }
     out
 }

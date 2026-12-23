@@ -130,7 +130,7 @@ impl Relay {
         };
         let cfg = self.read_cfg();
         let prefs_of = |id: &str| merge(&json!({"call": "off", "run": "auto", "kind": "code"}), cfg.g("prefs").g(id));
-        let own: Vec<Value> = crate::core::sessions(&run, Some(&keep), 300, &quiet).into_iter().map(|x| {
+        let own: Vec<Value> = crate::core::sessions_with(&run, Some(&keep), 300, &quiet, &self.pinned_ids()).into_iter().map(|x| {
             let id = x.s("id"); let p = prefs_of(&id);
             let shared = self.shares.by_session(&id).map(|s| crate::shares::Shares::live(&s).len() as i64).unwrap_or(-1);
             merge(&x, &json!({"running": run.contains(&id) || far.contains(&id), "kind": p.g("kind"), "root": p.get("root") == Some(&Value::Bool(true)), "shared": shared}))
@@ -322,6 +322,7 @@ impl Relay {
             ("agent", "files") if p2 == "get" => { let Some(h) = &self.hub_files else { return j(404, json!({"error": "no such file"})) }; let Some((b, mt, md)) = h.get(&q.qs("rel")) else { return j(404, json!({"error": "no such file"})) }; return bin_resp(gzip(&b, 3), &[("X-Gzip", "1".into()), ("X-Mtime", (mt as i64).to_string()), ("X-Mode", md.to_string())]); }
             ("search", "") if n == 1 => { let s = q.qs("q"); return j(200, json!({"results": tokio::task::spawn_blocking(move || crate::core::search(&s, 25)).await.unwrap_or_default()})); }
             ("chat-tags", "") if n == 1 => return j(200, json!({"tags": if self.cfg("chatTags").is_object() { self.cfg("chatTags") } else { obj() }})),
+            ("models", "") if n == 1 => return j(200, tokio::task::spawn_blocking(crate::models::catalog).await.unwrap_or_default()),   // every model you can pick, older ones too
             ("admin", "doctor") => return j(200, self.doctor()),
             ("admin", "safety") => return j(200, self.safety_view(obj())),
             ("admin", "decisions") => { let t = qn("tail").filter(|x| *x != 0.0).unwrap_or(50.0).clamp(1.0, 200.0) as usize; let g = self.decisions.lock().unwrap(); let l: Vec<Value> = g.iter().skip(g.len().saturating_sub(t)).rev().cloned().collect(); return j(200, json!({"decisions": l})); }

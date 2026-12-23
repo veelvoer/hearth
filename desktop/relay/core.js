@@ -187,12 +187,13 @@ function openClaudes() {
 }
 
 /** The chats, newest first. [keep] drops chats before the list is cut to [limit], so junk can never push real chats out. */
-function sessions(active, keep, limit = 300, quiet = new Set()) {   // [quiet]: chats whose run just ended here; fresh file writes there are the end of that run, not new work
+function sessions(active, keep, limit = 300, quiet = new Set(), always = null) {   // [always]: ids listed even past [limit] (pinned chats)   // [quiet]: chats whose run just ended here; fresh file writes there are the end of that run, not new work
   const files = listFiles().sort((a, b) => b.mtime - a.mtime);
   const budget = { left: 64 * 1024 * 1024 };   // all chats together read at most this much per look
   const now = Date.now(), open = openClaudes(), hasProc = process.platform === 'linux' && !process.env.FLATPAK_ID;
   const out = [];
   for (const f of files) {
+    if (out.length >= limit && !(always && always.has(f.id))) { if (always && always.size) continue; break; }
     let s; try { s = summarize(f, budget); if (keep && !keep(f, s)) continue; } catch { continue; }   // one odd chat file must never hide all the others
     const age = (now - f.mtime) / 1000;
     let live = active.has(f.id);
@@ -201,7 +202,6 @@ function sessions(active, keep, limit = 300, quiet = new Set()) {   // [quiet]: 
       else live = age < 120;
     }
     out.push({ id: f.id, title: s.title, cwd: s.cwd, mtime: Math.floor(f.mtime), live, busy: active.has(f.id) || (!quiet.has(f.id) && age < 20), tokens: s.tokens || 0, cost: s.cost || 0, model: s.model || '' });
-    if (out.length >= limit) break;
   }
   return out;
 }

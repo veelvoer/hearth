@@ -111,7 +111,7 @@ impl Relay {
                 if b.get("label").is_some() { let lb = clip(vstr(b.g("label")).trim(), 24); if !lb.is_empty() { set(&mut cur, "label", json!(lb)); } else if let Some(m) = cur.as_object_mut() { m.remove("label"); } }
                 if cur.t("pin") || !cur.s("name").is_empty() || !cur.s("label").is_empty() { set(&mut cur, "t", json!(now_i())); set(&mut tags, &id, cur); } else if let Some(m) = tags.as_object_mut() { m.remove(&id); }
                 if tags.as_object().map(|m| m.len()).unwrap_or(0) > 2000 { return j(400, json!({"error": "too many"})); }
-                self.write_cfg(json!({"chatTags": tags})); return j(200, json!({"tags": tags}));
+                self.write_cfg(json!({"chatTags": tags})); self.bump_chats(); return j(200, json!({"tags": tags}));   // the other devices redraw their list
             }
             ("routines", "") if n == 1 => {
                 let mut list = self.read_routines(); let mut out = obj();
@@ -582,7 +582,9 @@ impl Relay {
         if let Err(e) = r { return j(500, json!({"error": format!("Could not delete it: {e}")})); }
         let mut del: Vec<Value> = arr(&self.cfg("deleted")); if !del.iter().any(|x| vstr(x) == sid) { del.push(json!(sid)); }
         let k = del.len().saturating_sub(2000); let del: Vec<Value> = del.into_iter().skip(k).collect();
-        self.write_cfg(json!({"deleted": del})); self.bump_chats();
+        let mut tags = if self.cfg("chatTags").is_object() { self.cfg("chatTags") } else { obj() };   // a deleted chat is no longer pinned
+        if let Some(m) = tags.as_object_mut() { if let Some(c) = m.get_mut(sid).and_then(|c| c.as_object_mut()) { c.remove("pin"); if !c.contains_key("name") && !c.contains_key("label") { m.remove(sid); } } }
+        self.write_cfg(json!({"deleted": del, "chatTags": tags})); self.bump_chats();
         j(200, json!({"ok": true}))
     }
 

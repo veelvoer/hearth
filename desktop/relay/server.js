@@ -24,6 +24,7 @@ const VERSION = require('./version');
 const tools = require('./tools');
 const worktrees = require('./worktrees');
 const apikeys = require('./apikeys');
+const models = require('./models');
 const mcpkit = require('./mcpkit-files');
 const zlib = require('zlib');
 const BUILD = require('./buildsig').sigOfDir(__dirname);   // what code this relay is running
@@ -266,6 +267,17 @@ function start(opts) {
   const okRepo = (p) => { if (!p || !okDir(p)) return false; const r = worktrees.repoOf(p); return !r || okDir(r); };
   /** The newest chat in each of these folders (for the chat branches list). */
   const chatsIn = (paths) => { const want = new Set(paths), out = {}; if (!want.size) return out; for (const x of core.sessions(new Set(), (f, sm) => want.has(sm.cwd), 300)) if (!out[x.cwd]) out[x.cwd] = x.id; return out; };
+  /** Mode, model and effort of a chat live here, so every device uses the same: what a device sends is kept, what it leaves out comes from the chat. */
+  const syncRunPrefs = (sid, b) => {
+    const p = getPrefs(sid), keep = {};
+    for (const k of ['mode', 'model', 'effort']) {
+      const v = b[k];
+      if (typeof v === 'string') { const ok = k === 'mode' ? MODES.includes(v) : k === 'model' ? models.validModel(v) : models.validEffort(v); if (ok && (p[k] || '') !== v) keep[k] = v; }
+      else if (p[k]) b[k] = p[k];
+    }
+    if (Object.keys(keep).length && !b.oneOff) setPrefs(sid, keep);   // a voice call's quick model is not the chat's choice
+  };
+  const pinnedIds = () => new Set(Object.entries(readCfg().chatTags || {}).filter(([, v]) => v && v.pin).map(([k]) => k));   // pinned chats are listed even past the list limit
   const setPrefs = (sid, p) => { const all = readCfg().prefs || {}; all[sid] = { ...(all[sid] || { call: 'off' }), ...p }; writeCfg({ prefs: all }); return all[sid]; };
 
   // ── pairing code (desktop app only) ──
@@ -592,8 +604,8 @@ function start(opts) {
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', mode, '--settings', settingsFile];
     const kind = body.kind === 'talk' || (sidParam !== 'new' && getPrefs(sidParam).kind === 'talk') ? 'talk' : 'code';
     if (kind === 'talk') args.push('--model', 'haiku', '--disallowedTools', TALK_DENY);   // talking sessions always use the cheap model and cannot touch files
-    else if (['opus', 'sonnet', 'haiku', 'fable'].includes(body.model)) args.push('--model', body.model === 'fable' ? 'claude-fable-5-1' : body.model);
-    if (kind !== 'talk' && ['low', 'medium', 'high', 'xhigh', 'max'].includes(body.effort)) args.push('--effort', body.effort);
+    else if (models.cliModel(body.model)) args.push('--model', models.cliModel(body.model));   // an alias or an exact model id, checked: nothing else reaches the command line
+    if (kind !== 'talk' && body.effort && models.validEffort(body.effort)) args.push('--effort', body.effort);
     let cwd, key;
     if (sidParam === 'new') {
       cwd = kind === 'talk' ? path.join(root || moveRoot || os.homedir(), 'Talks') : String(body.cwd || '');
@@ -1258,6 +1270,7 @@ function start(opts) {
         }
         if (parts[0] === 'search' && parts.length === 1) return json(res, 200, { results: await core.searchAsync(u.searchParams.get('q') || '') });   // words inside the chats
         if (parts[0] === 'chat-tags' && parts.length === 1) return json(res, 200, { tags: readCfg().chatTags || {} });   // pins and names of chats, shared by the phone and the computer
+        if (parts[0] === 'models' && parts.length === 1) return json(res, 200, models.catalog(() => core.sessions(new Set(), null, 300)));   // every model you can pick, older ones too   // pins and names of chats, shared by the phone and the computer
         if (parts[0] === 'admin' && parts[1] === 'doctor') {   // a quick health check of this server: what works, what does not, and what to do about it
           const checks = [], add = (name, ok, text, fix) => checks.push({ name, ok, text, ...(fix ? { fix } : {}) });
           const cl = findClaude(); add('Claude Code', !!cl, cl ? 'Found at ' + cl : 'Not found on this server', cl ? '' : 'Install it: https://claude.com/claude-code');
@@ -1335,7 +1348,7 @@ function start(opts) {
           await core.refreshSummaries();
           const run = runningIds(), far = hubSync ? hubSync.remoteRunning() : new Set();
           const quiet = new Set([...jobs.values()].filter((j) => j.done).map((j) => j.sid || j.key));
-          const own = core.sessions(run, (f, sm) => (root ? visibleSession({ ...sm }) && (!sm.cwd || under(sm.cwd, root) || !!chathub.describeChat(f, root)) : worthListing(f, sm)), 300, quiet).map((x) => { try { return { ...x, running: run.has(x.id) || far.has(x.id), kind: getPrefs(x.id).kind, root: getPrefs(x.id).root === true, shared: (() => { const sh = shares.bySession(x.id); return sh ? shares.live(sh).length : -1; })() }; } catch (e) { onLog('chat ' + x.id + ': ' + e.message); return { ...x, running: false, kind: 'code', root: false, shared: -1 }; } });
+          const own = core.sessions(run, (f, sm) => (root ? visibleSession({ ...sm }) && (!sm.cwd || under(sm.cwd, root) || !!chathub.describeChat(f, root)) : worthListing(f, sm)), 300, quiet, pinnedIds()).map((x) => { try { return { ...x, running: run.has(x.id) || far.has(x.id), kind: getPrefs(x.id).kind, root: getPrefs(x.id).root === true, shared: (() => { const sh = shares.bySession(x.id); return sh ? shares.live(sh).length : -1; })() }; } catch (e) { onLog('chat ' + x.id + ': ' + e.message); return { ...x, running: false, kind: 'code', root: false, shared: -1 }; } });
           const have = new Set(own.map((x) => x.id));
           const away = hubSync ? hubSync.elsewhere().filter((e) => !have.has(e.id) && e.cwd).map((e) => ({ id: e.id, title: e.title, cwd: e.cwd, mtime: Math.floor(e.mtime), live: false, busy: false, running: far.has(e.id), kind: getPrefs(e.id).kind, elsewhere: e.machine })) : [];
           const gone = new Set(readCfg().deleted || []);
@@ -1544,9 +1557,10 @@ function start(opts) {
           const tags = { ...(readCfg().chatTags || {}) }, cur = { ...(tags[id] || {}) };
           if (b.pin !== undefined) { if (b.pin) cur.pin = true; else delete cur.pin; }
           if (b.name !== undefined) { const n = String(b.name).trim().slice(0, 120); if (n) cur.name = n; else delete cur.name; }
-          if (cur.pin || cur.name) { cur.t = Date.now(); tags[id] = cur; } else delete tags[id];
+          if (b.label !== undefined) { const n = String(b.label).trim().slice(0, 24); if (n) cur.label = n; else delete cur.label; }
+          if (cur.pin || cur.name || cur.label) { cur.t = Date.now(); tags[id] = cur; } else delete tags[id];
           if (Object.keys(tags).length > 2000) return json(res, 400, { error: 'too many' });
-          writeCfg({ chatTags: tags }); return json(res, 200, { tags });
+          writeCfg({ chatTags: tags }); bumpChats(); return json(res, 200, { tags });   // the other devices redraw their list
         }
         if (parts[0] === 'routines' && parts.length === 1) {
           let list = readRoutines(), out = {};
@@ -1679,7 +1693,8 @@ function start(opts) {
             fs.writeFileSync(path.join(trash, stem + '.json'), JSON.stringify({ dir: path.dirname(f.file), title: core.summarize(f).title }));
             try { fs.renameSync(f.file, path.join(trash, stem + '.jsonl')); } catch { fs.copyFileSync(f.file, path.join(trash, stem + '.jsonl')); fs.unlinkSync(f.file); }
           } catch (e) { return json(res, 500, { error: 'Could not delete it: ' + e.message }); }
-          writeCfg({ deleted: [...new Set([...(readCfg().deleted || []), sid])].slice(-2000) }); bumpChats();
+          const tg = { ...(readCfg().chatTags || {}) }; if (tg[sid]) { const c = { ...tg[sid] }; delete c.pin; if (c.name || c.label) tg[sid] = c; else delete tg[sid]; }   // a deleted chat is no longer pinned
+          writeCfg({ deleted: [...new Set([...(readCfg().deleted || []), sid])].slice(-2000), chatTags: tg }); bumpChats();
           return json(res, 200, { ok: true });
         }
         if (parts[0] === 'sessions' && parts[2] === 'root') {   // give an existing chat root rights, or take them away again
@@ -1902,10 +1917,13 @@ function start(opts) {
           const patch = {};
           if (['off', 'done', 'attention'].includes(b.call)) patch.call = b.call;
           if (validRun(b.run)) patch.run = b.run;
-          return json(res, 200, setPrefs(parts[1], patch));
+          if (Object.keys(patch).length) setPrefs(parts[1], patch);
+          syncRunPrefs(parts[1], { ...b });   // mode, model and effort, picked on any device
+          return json(res, 200, getPrefs(parts[1]));
         }
         if (parts[0] === 'sessions' && parts[2] === 'send') {
           const sidr = parts[1];
+          if (sidr !== 'new') syncRunPrefs(sidr, b);
           const away = sidr !== 'new' && hubSync ? hubSync.findElsewhere(sidr) : null;
           if (away) {   // this chat's files only exist on one of your computers: hand the message to it
             work.push({ id: crypto.randomBytes(6).toString('hex'), session: sidr, cwd: away.cwd, target: away.machine, text: String(b.text || '').slice(0, 20000), mode: MODES.includes(b.mode) ? b.mode : 'auto', model: b.model || '', effort: b.effort || '', call: getPrefs(sidr).call, kind: getPrefs(sidr).kind, created: Date.now() });
