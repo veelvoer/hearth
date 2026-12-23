@@ -77,6 +77,7 @@ fn later(secs: f64, f: impl FnOnce() + Send + 'static) { tokio::spawn(async move
 
 /// The timers of a running relay.
 pub fn timers(r: &Arc<Relay>) {
+    crate::models::start_updates(r.dir.clone());   // new Claude models appear in the pickers by themselves
     { let r = r.clone(); every(3600.0, move || r.nightly_backup()); }
     { let r = r.clone(); every(10.0 * 60.0, move || { r.new_pair_code(); }); }
     let tick = std::env::var("HEARTH_ROUTINE_TICK_MS").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(30000.0) / 1000.0;

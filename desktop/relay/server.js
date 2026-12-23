@@ -308,6 +308,7 @@ function start(opts) {
     try { fs.writeFileSync(histFile, JSON.stringify(weekHist), { mode: 0o600 }); } catch { /* best effort */ }
   }
   const usageFile = path.join(dir, 'usage.json');
+  models.startUpdates(dir);   // new Claude models appear in the pickers by themselves
   let usage = (() => { try { return JSON.parse(fs.readFileSync(usageFile, 'utf8')); } catch { return {}; } })();
   noteWeek(usage);   // the reading we start with counts too
   const WINDOWS = { five_hour: 'session', seven_day: 'week', seven_day_opus: 'opus', seven_day_sonnet: 'sonnet', seven_day_fable: 'fable' };

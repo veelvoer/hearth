@@ -18,8 +18,11 @@ let t = ''; process.stdin.on('data', (d) => { t += d; }); process.stdin.on('end'
 setTimeout(() => process.stdin.emit('end'), 300);
 `, { mode: 0o755 });
 const PORT = 47781;
+// a stand-in for Anthropic's models page, with a model newer than any in the built-in list
+const DOC = ['| Model | x |', '| :-- | :-- |'].concat([['Fable 7', 'fable-7'], ['Opus 9.1', 'opus-9-1'], ['Opus 5.5', 'opus-5-5'], ['Sonnet 9', 'sonnet-9'], ['Haiku 5.5', 'haiku-5-5']].map(([n, slug]) => `| [Claude ${n}](https://platform.claude.com/docs/en/models/${slug}/overview) | 1M |`), ['| [Claude Mythos 9](https://platform.claude.com/docs/en/models/mythos-9/overview) (limited availability) | 1M |', '| Claude Opus 4 (retired) | 200K |']).join('\n');
+const docSrv = http.createServer((q, r) => { r.end(DOC); }).listen(47782, '127.0.0.1');
 const args = ['--dir', path.join(T, 'd'), '--port', String(PORT), '--host', '127.0.0.1', '--projects', path.join(T, 'proj')];
-const env = { ...process.env, HOME, HEARTH_TEST: '1', PATH: path.join(T, 'bin') + path.delimiter + process.env.PATH };
+const env = { ...process.env, HOME, HEARTH_TEST: '1', HEARTH_MODELS_URL: 'http://127.0.0.1:47782/overview.md', HEARTH_MODELS_DELAY_MS: '8000', PATH: path.join(T, 'bin') + path.delimiter + process.env.PATH };
 const relay = process.env.RELAY === 'rs' ? spawn(process.env.HEARTH_RS, args, { env, stdio: 'ignore' })
   : spawn('node', [path.join(__dirname, '..', 'relay', 'standalone.js'), ...args], { env: { ...env, HEARTH_MEM_CHILD: '1' }, stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -48,6 +51,11 @@ const start = async (tok, extra) => { try { fs.unlinkSync(LOG); } catch { /* non
   const p2 = (await req('POST', '/sessions/abc/prefs', tok, { model: 'x; rm', effort: 'huge' })).j || {};
   ok('11 a strange model is not kept', p2.model === 'claude-opus-4-7' && p2.effort === 'high', JSON.stringify(p2));
   ok('12 going back to the default is kept', ((await req('POST', '/sessions/abc/prefs', tok, { model: '' })).j || {}).model === '');
-  relay.kill(); await sleep(300); fs.rmSync(T, { recursive: true, force: true });
+  let cat = {}; for (let i = 0; i < 40; i++) { cat = (await req('GET', '/models', tok)).j || {}; if (JSON.stringify(cat).includes('claude-opus-9-1')) break; await sleep(500); }
+  const opus = ((cat.families || []).find((f) => f.family === 'opus') || {}).models || [];
+  ok('13 new models show up by themselves, newest first, without limited or retired ones', opus[0] && opus[0].id === 'claude-opus-9-1' && opus[0].name === 'Opus 9.1' && !JSON.stringify(cat).includes('mythos') && !JSON.stringify(cat).includes('claude-opus-4"'), JSON.stringify(cat.families || []).slice(0, 300));
+  a = await start(tok, { model: 'fable' });
+  ok('14 the fable alias follows the newest Fable on the page', / --model claude-fable-7( |$)/.test(a), a.slice(0, 200));
+  docSrv.close(); relay.kill(); await sleep(300); fs.rmSync(T, { recursive: true, force: true });
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })();
