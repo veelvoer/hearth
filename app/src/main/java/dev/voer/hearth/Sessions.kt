@@ -260,7 +260,7 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
                 runCatching { withContext(Dispatchers.IO) {
                     val t = Relay.chatTags(hm)
                     if (!Store.tagsSynced(c)) { Store.localTags(c).forEach { (id, v) -> if (!t.has(id)) Relay.setChatTag(hm, id, v.first.takeIf { it }, v.second.takeIf { it.isNotBlank() }) }; Store.markTagsSynced(c); Relay.chatTags(hm) } else t
-                } }.onSuccess { t -> if (Store.replaceTags(c, t)) Ui.chatPrefsRev++ }
+                } }.onSuccess { t -> if (System.currentTimeMillis() - Ui.tagPushAt > 8_000 && Store.replaceTags(c, t)) Ui.chatPrefsRev++ }   // the server is the truth: a pin removed elsewhere goes here too
             }
             pollDelay(12_000)
         }
@@ -279,7 +279,8 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
     var actChat by remember { mutableStateOf<Pair<Machine, Sess>?>(null) }
     var renChat by remember { mutableStateOf<Sess?>(null) }
     val prefsRev = Ui.chatPrefsRev
-    fun pushTag(id: String, pin: Boolean?, name: String?) { (machines.firstOrNull { it.secure } ?: machines.firstOrNull())?.let { hm -> scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.setChatTag(hm, id, pin, name) } } } } }
+    fun pushTag(id: String, pin: Boolean?, name: String?) { Ui.tagPushAt = System.currentTimeMillis(); (machines.firstOrNull { it.secure } ?: machines.firstOrNull())?.let { hm -> scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.setChatTag(hm, id, pin, name) } } } } }
+    fun setPin(id: String, v: Boolean) { Store.setPinned(c, id, v); pushTag(id, v, null); Ui.chatPrefsRev++; Toast.makeText(c, if (v) "Pinned" else "Unpinned", Toast.LENGTH_SHORT).show() }
     var delErr by remember { mutableStateOf<String?>(null) }   // shared chats are kept apart: not in the normal list, but under their own chip
     Box(Modifier.fillMaxSize()) {
     @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -312,7 +313,7 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
             androidx.compose.material3.AlertDialog(onDismissRequest = { actChat = null }, containerColor = MaterialTheme.colorScheme.surfaceVariant,
                 title = { androidx.compose.foundation.text.selection.DisableSelection { Text(Store.chatName(c, sx.id).ifBlank { sx.title }, style = T.h2, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
                 text = { androidx.compose.foundation.text.selection.DisableSelection { Column {
-                    TextAction(if (isPinned) "Unpin" else "Pin to top") { Store.setPinned(c, sx.id, !isPinned); pushTag(sx.id, !isPinned, null); Ui.chatPrefsRev++; actChat = null }
+                    TextAction(if (isPinned) "Unpin" else "Pin") { setPin(sx.id, !isPinned); actChat = null }
                     TextAction("Rename") { renChat = sx; actChat = null }
                     if (own) TextAction("Delete") { delChat = mm to sx; actChat = null }
                 } } },
@@ -344,18 +345,28 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
         val all = (machines + guests).flatMap { mm -> (lists[key(mm)] ?: emptyList()).map { mm to it } }
             .groupBy { (mm, s) -> if (mm.guest) mm.share + ":" + s.id else s.id }.values.map { g ->
                 g.firstOrNull { (mm, _) -> mm === hub } ?: g.reduce { a, b -> if (a.second.running != b.second.running) (if (a.second.running) a else b) else if (b.second.mtime > a.second.mtime + 2500) b else a }
-            }.sortedByDescending { (_, s) -> if (prefsRev >= 0 && Store.pinned(c, s.id)) Long.MAX_VALUE else if (s.running) Long.MAX_VALUE - 1 else s.mtime }.take(60)
+            }.sortedByDescending { (_, s) -> s.mtime }
             .map { (mm, s) -> mm to (Store.chatName(c, s.id).takeIf { it.isNotBlank() }?.let { n -> s.copy(title = n) } ?: s) }
             .filter { (mm, s) -> (if (onlyShared) (mm.guest || s.shared > 0) else onlyWorking || !(mm.guest || s.shared > 0)) && (!onlyWorking || s.running || s.busy) && (query.isBlank() || (s.title + " " + folder(s.cwd)).contains(query.trim(), ignoreCase = true)) }
         if (all.isEmpty() && lists.size < machines.size + guests.size && query.isBlank()) { Skeleton(76.dp); Skeleton(76.dp); Skeleton(76.dp) }   // the list has its shape while it loads
         if (all.isEmpty() && hits.isEmpty() && offline.size < machines.size && lists.size == machines.size + guests.size) EmptyState(if (query.isNotBlank()) "No chat matches" else if (onlyWorking) "Nothing is running" else if (onlyShared) "No shared chats yet" else "No chats yet", if (query.isNotBlank() || onlyWorking || onlyShared) null else "Tap the plus to start one.")
         if (onlyShared && query.isBlank()) androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterStart) { TextAction("Join a shared chat") { join() } }
         if (hits.isNotEmpty()) { Label("In messages"); hits.forEach { (mm, s, snip) -> Card(Modifier.pressable { open(mm, s) }) { androidx.compose.foundation.text.selection.DisableSelection { Txt(Store.chatName(c, s.id).ifBlank { s.title }, T.body.copy(fontWeight = FontWeight.SemiBold)); Spacer(Modifier.height(2.dp)); Txt(snip, T.small, muted = true) } } } }
-        all.forEachIndexed { i, (mm, s) -> androidx.compose.runtime.key(if (mm.guest) mm.share + ":" + s.id else s.id) { Box((if (i == 0) Modifier.tourTarget("list") else Modifier).glide()) { val own = !(mm.guest || s.shared > 0); val isPinned = prefsRev >= 0 && Store.pinned(c, s.id)
+        // same as the desktop: "Pinned" on top, then Today / Yesterday / This week / Older
+        val pinnedPart = all.filter { (_, s) -> prefsRev >= 0 && Store.pinned(c, s.id) }
+        val restPart = all.filter { (_, s) -> !(prefsRev >= 0 && Store.pinned(c, s.id)) }.take(60)
+        val day0 = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+        fun dayHead(t: Long) = if (t >= day0) "Today" else if (t >= day0 - 86_400_000L) "Yesterday" else if (t >= day0 - 6 * 86_400_000L) "This week" else "Older"
+        val heads = query.isBlank()
+        var lastHead = ""
+        (pinnedPart + restPart).forEachIndexed { i, (mm, s) -> val isPinned = i < pinnedPart.size
+            val hd = if (isPinned) "Pinned" else dayHead(s.mtime)
+            if (heads && hd != lastHead) { lastHead = hd; androidx.compose.runtime.key("head:" + hd) { Label(hd, Modifier.padding(start = 6.dp, top = if (i == 0) 2.dp else 10.dp)) } }
+            androidx.compose.runtime.key(if (mm.guest) mm.share + ":" + s.id else s.id) { Box((if (i == 0) Modifier.tourTarget("list") else Modifier).glide()) { val own = !(mm.guest || s.shared > 0)
             SwipeRow(   // Material 3: swipe right to pin, left to delete (it still asks first)
-                start = SwipeAction("pin", if (isPinned) "Unpin" else "Pin to top", { MaterialTheme.colorScheme.secondaryContainer }, { MaterialTheme.colorScheme.onSecondaryContainer }) { Store.setPinned(c, s.id, !isPinned); pushTag(s.id, !isPinned, null); Ui.chatPrefsRev++ },
+                start = SwipeAction("pin", if (isPinned) "Unpin" else "Pin", { MaterialTheme.colorScheme.secondaryContainer }, { MaterialTheme.colorScheme.onSecondaryContainer }) { setPin(s.id, !isPinned) },
                 end = if (own) SwipeAction("trash", "Delete", { MaterialTheme.colorScheme.errorContainer }, { MaterialTheme.colorScheme.onErrorContainer }) { delChat = mm to s } else null,
-                shape = RoundedCornerShape(20.dp)) { SessionCard(s, if (mm.guest) "shared by " + mm.label else if (s.shared > 0) (if (s.shared > 0) "shared with ${s.shared}" else "shared") else s.elsewhere.ifBlank { null }?.let { "only on $it" }, now, onLong = { actChat = mm to s }, pinned = prefsRev >= 0 && Store.pinned(c, s.id)) { open(mm, s) } } } } }
+                shape = RoundedCornerShape(20.dp)) { SessionCard(s, if (mm.guest) "shared by " + mm.label else if (s.shared > 0) (if (s.shared > 0) "shared with ${s.shared}" else "shared") else s.elsewhere.ifBlank { null }?.let { "only on $it" }, now, onLong = { actChat = mm to s }, pinned = isPinned) { open(mm, s) } } } } }
     }
     }
     }
@@ -376,6 +387,7 @@ private fun SessionCard(s: Sess, machine: String?, now: Long, onLong: (() -> Uni
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (pinned) { Glyph("pin", 14.dp, cs.primary.copy(alpha = .75f), desc = "Pinned"); Spacer(Modifier.width(6.dp)) }
                 Text(s.title, style = T.body.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), color = cs.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -384,7 +396,6 @@ private fun SessionCard(s: Sess, machine: String?, now: Long, onLong: (() -> Uni
                     T.small.copy(fontSize = 12.sp, fontWeight = if (working) FontWeight.SemiBold else FontWeight.Normal), muted = !working, color = if (working) cs.primary else Color.Unspecified)
             }
         }
-        if (pinned) { Spacer(Modifier.width(10.dp)); Glyph("pin", 18.dp, cs.primary) }   // at the end, so every title starts at the same place
     }
     }
 }

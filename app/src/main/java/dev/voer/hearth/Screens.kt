@@ -98,6 +98,8 @@ object Ui {
     var tab by mutableIntStateOf(0)
     var machinesRev by mutableIntStateOf(0)
     var chatPrefsRev by mutableIntStateOf(0)
+    /** When a pin or name was last sent to the server: the list's refresh leaves this phone's change alone for a few seconds so it does not flicker back. */
+    @Volatile var tagPushAt = 0L
     var pendingOpen by mutableStateOf<PendingOpen?>(null)
     var shareRev by mutableIntStateOf(0)
     var sharedToast by mutableStateOf<String?>(null)
