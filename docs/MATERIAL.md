@@ -1,0 +1,17 @@
+# Hearth's look: Material 3 Expressive, kept minimal
+Phone and desktop follow this. When in doubt: leave it out.
+
+**Minimal**
+- One thing per screen is loud (the ring on Home, the text box in a new chat). The rest is quiet.
+- No lines around things. A tone sets things apart, not a border. Only an input with the cursor, a warning and "Don't allow" get a line.
+- Things that belong together are one group, not a stack of boxes: rows 3 dp apart, 28 dp corners outside, 6 dp inside.
+- No text that repeats what you see. Explanations sit behind (i).
+
+**Expressive**
+- Shape: 28 dp for cards and groups, full round for buttons and fields, a cookie shape for the one loud thing. Corners change when you press or choose.
+- Type: big, heavy titles (36/600), 22/600 for headings, 16 for text. System font.
+- Colour: calm neutral surfaces, so orange means something. Primary for the main action and the loud thing, primary/secondary/tertiary containers for icons. With "System" colours the wallpaper decides.
+- Motion: springs that overshoot a little for position, size and shape; no overshoot for colour and fading. Nothing moves when the phone says "remove animations".
+
+**Always**
+- 4.5:1 for text, 3:1 for controls, 48 dp to tap, words on buttons, states in words.

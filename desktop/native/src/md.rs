@@ -52,12 +52,12 @@ pub fn render(ui: &mut Ui, text: &str, p: &Tok) {
     while i < lines.len() {
         let l = lines[i]; let t = l.trim_start();
         if t.starts_with("```") {
-            let mut code = String::new(); i += 1;
+            let lang = t.trim_start_matches('`').split_whitespace().next().unwrap_or("").to_string(); let mut code = String::new(); i += 1;
             while i < lines.len() && !lines[i].trim_start().starts_with("```") { code.push_str(lines[i]); code.push('\n'); i += 1; }
             i += 1;
-            Frame::none().fill(p.high).rounding(Rounding::same(10.0)).inner_margin(Margin::same(10.0)).show(ui, |ui| {
+            Frame::none().fill(crate::code::BACK).rounding(Rounding::same(16.0)).inner_margin(Margin::symmetric(16.0, 14.0)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                egui::ScrollArea::horizontal().id_salt(("code", i)).show(ui, |ui| ui.label(RichText::new(code.trim_end()).monospace().size(13.0).color(p.on_surface)));
+                egui::ScrollArea::horizontal().id_salt(("code", i)).show(ui, |ui| ui.add(egui::Label::new(crate::code::paint(code.trim_end(), &lang, 13.0)).wrap_mode(egui::TextWrapMode::Extend)));
             });
             continue;
         }

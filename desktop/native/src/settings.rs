@@ -36,18 +36,20 @@ pub const FUN_TOYS: [(&str, &str, &str); 6] = [
 ];
 pub fn fun_icon(id: &str) -> &'static str { match id { "water" => "droplets", "energy" => "zap", "coffee" => "coffee", "words" => "type", "streak" | "ember" => "flame", "favorite" => "star", "busiest" => "calendar_days", "weekend" => "sun", "longest" => "timer", "cache" => "database", "co2" => "cloud", "timesaved" => "hourglass", "bulb" => "bulb", "bottles" => "cup_soda", "pizza" => "pizza", "perprompt" => "receipt", "confetti" => "party", "sounds" => "volume", "pep" => "heart", "hello" => "hand", "verbs" => "wand_sparkles", _ => "sparkle" } }
 /// id, icon, label, group, words the search also looks at
-const NAV: [(&str, &str, &str, &str, &str); 11] = [
-    ("devices", "devices", "Computers and servers", "Connection", "sync your devices computers servers phone pair projects chats access lost remove"),
-    ("updates", "cloud_download", "Updates", "Connection", "update version github release"),
-    ("mods", "puzzle", "Mods", "App", "mods add-on look change theme code share export import mod maker ai"),
-    ("phone", "smartphone", "Phone mods", "App", "phone mods mobile android app accent colour text size dark light corners animations mod maker ai"),
-    ("notifications", "bell", "Notifications and alerts", "App", "alerts call me notify needs your ok question done test"),
-    ("look", "paint", "Look and feel", "App", "appearance mode theme dark light accent color animations startup login"),
-    ("routines", "calendar_clock", "Routines", "Server", "routine schedule remember notes memory what it did"),
-    ("server", "server", "Server", "Server", "memory usage runs out health check safety backup budget spending plan improve never allow"),
-    ("tools", "tool", "Tools for Claude", "Server", "api key keys limited permissions root full auto tool command"),
-    ("help", "support", "Help and support", "More", "support contact email bug"),
-    ("about", "info", "About", "More", "version source release notes"),
+const NAV: [(&str, &str, &str, &str, &str); 13] = [
+    ("devices", "devices", "Computers and servers", "", "sync your devices computers servers phone pair projects chats"),
+    ("look", "paint", "Look and feel", "", "appearance mode theme dark light accent color animations startup login"),
+    ("notifications", "bell", "Notifications and alerts", "", "alerts call me notify needs your ok question done test"),
+    ("safety", "lock", "Safety", "", "safety backup budget limit plan plain language improve never allow access lost remove limited keys devices"),
+    ("routines", "calendar_clock", "Routines", "", "routine schedule remember notes memory what it did"),
+    ("updates", "cloud_download", "Updates", "", "update version github release"),
+    ("help", "support", "Help and support", "", "support contact email bug"),
+    ("about", "info", "About", "", "version source release notes"),
+    ("server", "server", "Server", "Advanced", "memory usage runs out health check"),
+    ("tools", "tool", "Tools for Claude", "Advanced", "tool command mcp add"),
+    ("keys", "key_round", "Keys and permissions", "Advanced", "api key keys permissions root full auto"),
+    ("mods", "puzzle", "Mods", "Advanced", "mods add-on look change theme code share export import mod maker ai"),
+    ("phone", "smartphone", "Phone mods", "Advanced", "phone mods mobile android app accent colour text size dark light corners animations mod maker ai"),
 ];
 
 impl App {
@@ -100,13 +102,15 @@ impl App {
         self.last_fetch = std::time::Instant::now();
         let (a, page) = (self.api.clone(), self.set_page.clone());
         std::thread::spawn(move || match page.as_str() {
-            "devices" => { a.hfetch("sync", "/sync/status", true); a.hfetch("hubstatus", "/status", false); a.hfetch("computers", "/computers", true); a.hfetch("keys", "/keys", false); }
+            "devices" => { a.hfetch("sync", "/sync/status", true); a.hfetch("hubstatus", "/status", false); a.hfetch("computers", "/computers", true); }
+            "safety" => { a.hfetch("safety2", "/admin/safety", false); a.hfetch("decisions", "/admin/decisions?tail=12", false); a.hfetch("opts", "/admin/options", false); a.hfetch("keys", "/keys", false); }
+            "keys" => { a.hfetch("keys", "/keys", false); a.hfetch("apikeys", "/admin/apikeys", false); a.hfetch("opts", "/admin/options", false); }
             "updates" => { a.hfetch("status", "/status", true); a.hfetch("hubstatus", "/status", false); }
             "mods" => { a.load_mods(); }
             "phone" => { a.hfetch("phonemods", "/mods?full=1", false); }
             "routines" => { a.hfetch("routines", "/routines", false); a.hfetch("timeline", "/routines/timeline?tail=12", false); a.hfetch("notes", "/memory", false); }
-            "server" => { a.hfetch("memory", "/admin/memory", false); a.hfetch("opts", "/admin/options", false); a.hfetch("safety2", "/admin/safety", false); a.hfetch("decisions", "/admin/decisions?tail=12", false); }
-            "tools" => { a.hfetch("keys", "/keys", false); a.hfetch("apikeys", "/admin/apikeys", false); a.hfetch("opts", "/admin/options", false); a.hfetch("mcp", "/mcp/catalog", false); }
+            "server" => { a.hfetch("memory", "/admin/memory", false); a.hfetch("opts", "/admin/options", false); }
+            "tools" => { a.hfetch("opts", "/admin/options", false); a.hfetch("mcp", "/mcp/catalog", false); }
             _ => {}
         });
     }
@@ -129,7 +133,7 @@ impl App {
                     let pages = self.nav_items();
                     let shown: Vec<&(String, &str, &str, &str, &str)> = pages.iter().filter(|p| q.is_empty() || (p.2.to_string() + " " + p.4).to_lowercase().contains(&q)).collect();
                     let title = if q.is_empty() { pages.iter().find(|p| p.0 == self.set_page).map(|p| p.2).unwrap_or("Computers and servers") } else { "Search results" };
-                    ui::enter(ui, 0.0, ui::page_age(ui.ctx()), 18.0, |ui| ui.label(RichText::new(title).font(ui::medium(24.0)).color(t.on_surface)));
+                    ui::enter(ui, 0.0, ui::page_age(ui.ctx()), 18.0, |ui| ui.label(RichText::new(title).font(ui::medium(34.0)).color(t.on_surface)));
                     ui.add_space(12.0);
                     if q.is_empty() { let id = self.set_page.clone(); self.draw_page(ui, &id); }
                     else if shown.is_empty() { ui.label(ui::muted(&t, &format!("Nothing matches “{}”.", self.set_search), 13.0)); }
@@ -142,7 +146,7 @@ impl App {
 
     fn nav_items(&self) -> Vec<(String, &'static str, &'static str, &'static str, &'static str)> {
         let mut v: Vec<_> = NAV.iter().map(|x| (x.0.to_string(), x.1, x.2, x.3, x.4)).collect();
-        if self.flag("betaUnlocked", false) { let at = v.len() - 1; v.insert(at, ("beta".into(), "tour", "Beta features", "More", "beta fun extra cards numbers")); }
+        if self.flag("betaUnlocked", false) { let at = 7; v.insert(at, ("beta".into(), "tour", "Beta features", "", "beta fun extra cards numbers")); }
         v
     }
 
@@ -190,7 +194,7 @@ impl App {
     fn draw_page(&mut self, ui: &mut Ui, id: &str) {
         match id {
             "devices" => self.p_devices(ui), "updates" => self.p_updates(ui), "notifications" => self.p_notifications(ui), "look" => self.p_look(ui),
-            "routines" => self.p_routines(ui), "mods" => self.p_mods(ui), "phone" => self.p_phone(ui), "server" => self.p_server(ui), "tools" => self.p_tools(ui), "help" => self.p_help(ui), "beta" => self.p_beta(ui), _ => self.p_about(ui),
+            "routines" => self.p_routines(ui), "mods" => self.p_mods(ui), "phone" => self.p_phone(ui), "server" => self.p_server(ui), "safety" => self.p_safety(ui), "keys" => self.p_keys(ui), "tools" => self.p_tools(ui), "help" => self.p_help(ui), "beta" => self.p_beta(ui), _ => self.p_about(ui),
         }
     }
 
@@ -240,8 +244,6 @@ impl App {
         });
         self.gap(ui);
         self.computers_card(ui);
-        self.gap(ui);
-        self.access_card(ui);
     }
 
     // ───────── Updates ─────────

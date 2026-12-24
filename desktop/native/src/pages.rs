@@ -31,7 +31,7 @@ impl App {
         let t = self.t;
         let sessions = self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.clone();
         page(ui, "history", |ui| {
-            ui.label(RichText::new("History").font(ui::medium(28.0)).color(t.on_surface)); ui.add_space(10.0);
+            ui.label(RichText::new("History").font(ui::medium(36.0)).color(t.on_surface)); ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| { for (i, n) in ["All", "This week", "Costliest", "Pinned"].iter().enumerate() { if ui::chip(ui, &t, n, self.hist_filter == i).clicked() { self.hist_filter = i; } } });
             ui.add_space(4.0);
             let hid = Id::new("histsearch"); let hs = ui::focus_ring(ui, &t, hid, ui.memory(|m| m.has_focus(hid)));

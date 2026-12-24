@@ -191,7 +191,7 @@ impl App {
         self.mod_panels(ctx);
         egui::CentralPanel::default().frame(egui::Frame::none().fill(t.surface)).show(ctx, |ui| {
             // the dock has its own strip under every page but Chats (there it stands at the foot of the list): a page ends above it
-            let mut room = ui.max_rect(); if !self.dock_side() { room.max.y -= Self::DOCK_H; ui.painter().line_segment([pos2(ui.max_rect().left(), room.max.y), pos2(ui.max_rect().right(), room.max.y)], Stroke::new(1.0, t.outline_variant)); }
+            let mut room = ui.max_rect(); if !self.dock_side() { room.max.y -= Self::DOCK_H; }
             ui.allocate_ui_at_rect(room, |ui| { ui.set_clip_rect(room.intersect(ui.clip_rect()));
             if self.mod_page.is_some() { self.mod_page_view(ui); return; }
             match self.tab { Tab::Chats => self.chats_page(ui), Tab::Home => self.home_page(ui), Tab::History => self.history_page(ui), Tab::Settings => self.settings_page(ui) }

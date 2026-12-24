@@ -3,6 +3,7 @@
 mod api;
 mod attach;
 mod app;
+mod code;
 mod chats;
 mod pages;
 mod home;

@@ -21,7 +21,9 @@ static HUB_GATE: Mutex<Option<(String, Instant, String)>> = Mutex::new(None);
 #[derive(Clone, Default)]
 pub struct Sess { pub id: String, pub title: String, pub cwd: String, pub mtime: f64, pub busy: bool, pub talk: bool, pub live: bool, pub pinned: bool, pub label: String, pub model: String, pub tokens: f64, pub cost: f64, pub machine: String, pub hub: bool }
 #[derive(Clone, Default)]
-pub struct Msg { pub role: String, pub text: String, pub name: String, pub detail: String, pub desc: String, pub result: String, pub error: bool, pub ts: f64 }
+pub struct Msg { pub role: String, pub text: String, pub name: String, pub detail: String, pub desc: String, pub result: String, pub error: bool, pub ts: f64,
+    /// What an edit did: lines with - + or a space in front.
+    pub change: String }
 #[derive(Clone, Default)]
 pub struct Step { pub text: String, pub status: String }
 #[derive(Clone, Default)]
@@ -170,7 +172,7 @@ impl Api {
     pub fn load_msgs(&self, id: &str) {
         let tail = self.tails.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied().unwrap_or(120);
         if let Ok(v) = self.scall(id, "GET", &format!("/sessions/{id}/messages?tail={tail}"), None) {
-            let l: Vec<Msg> = arr(&v).iter().map(|m| Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: { let i = m.get("input").cloned().unwrap_or(Value::Null); ["plan", "command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default() }, desc: m.get("input").and_then(|i| i.get("description")).and_then(|x| x.as_str()).unwrap_or("").to_string(), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts") }).collect();
+            let l: Vec<Msg> = arr(&v).iter().map(|m| Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: { let i = m.get("input").cloned().unwrap_or(Value::Null); ["plan", "command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default() }, desc: m.get("input").and_then(|i| i.get("description")).and_then(|x| x.as_str()).unwrap_or("").to_string(), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts"), change: crate::code::change(&s(m, "name"), m.get("input").unwrap_or(&Value::Null)) }).collect();
             msg_cache_save(id, &l);
             let id = id.to_string(); self.set(move |st| { st.msgs.insert(id, l); });
         }
@@ -581,7 +583,7 @@ fn msg_cache_save(id: &str, l: &[Msg]) {
     let sig = (l.len(), l.last().map(|m| m.text.len()).unwrap_or(0), l.last().map(|m| m.result.len()).unwrap_or(0));
     { let mut g = CACHE_SIG.lock().unwrap_or_else(|e| e.into_inner()); let m = g.get_or_insert_with(Default::default); if m.get(id) == Some(&sig) { return; } m.insert(id.to_string(), sig); }
     let keep = &l[l.len().saturating_sub(120)..];
-    let v: Vec<Value> = keep.iter().map(|m| json!({"role": m.role, "text": m.text, "name": m.name, "detail": m.detail, "desc": m.desc, "result": m.result.chars().take(2000).collect::<String>(), "error": m.error, "ts": m.ts})).collect();
+    let v: Vec<Value> = keep.iter().map(|m| json!({"role": m.role, "text": m.text, "name": m.name, "detail": m.detail, "desc": m.desc, "result": m.result.chars().take(2000).collect::<String>(), "error": m.error, "ts": m.ts, "change": m.change})).collect();
     let _ = std::fs::create_dir_all(msg_cache_dir()); let tmp = p.with_extension("tmp");
     if std::fs::write(&tmp, Value::Array(v).to_string()).is_ok() { let _ = std::fs::rename(&tmp, &p); }
     // the folder does not grow forever: the 150 newest chats stay
@@ -589,7 +591,7 @@ fn msg_cache_save(id: &str, l: &[Msg]) {
 }
 fn msg_cache_load(id: &str) -> Option<Vec<Msg>> {
     let p = msg_cache_path(id)?; let v: Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
-    let l: Vec<Msg> = arr(&v).iter().map(|m| Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: s(m, "detail"), desc: s(m, "desc"), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts") }).collect();
+    let l: Vec<Msg> = arr(&v).iter().map(|m| Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: s(m, "detail"), desc: s(m, "desc"), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts"), change: s(m, "change") }).collect();
     if l.is_empty() { None } else { Some(l) }
 }
 

@@ -64,10 +64,10 @@ pub fn count(ui: &Ui, id: Id, target: f64, motion: bool) -> f64 {
 /// A field's outline: always there (3:1, so you can see where to type), in the accent while you type in it.
 pub fn focus_ring(ui: &Ui, t: &Tok, id: Id, focused: bool) -> Stroke {
     let a = if t.motion { ui.ctx().animate_bool_with_time(id.with("fr"), focused, 0.18) } else if focused { 1.0 } else { 0.0 };
-    Stroke::new(1.0 + a, lerp(t.outline, t.primary, a))
+    if a < 0.02 { Stroke::NONE } else { Stroke::new(2.0 * a, t.primary) }   // a line only while you type in it
 }
 
-#[derive(Clone, Copy, PartialEq)] pub enum Kind { Filled, Tonal, Outlined, Text, Danger, DangerText }
+#[derive(Clone, Copy, PartialEq)] pub enum Kind { Filled, Tonal, Outlined, Line, Text, Danger, DangerText }
 
 pub fn button(ui: &mut Ui, t: &Tok, label: &str, kind: Kind, enabled: bool) -> Response { button_w(ui, t, label, kind, enabled, None) }
 /// A button, optionally as wide as `w`.
@@ -80,13 +80,14 @@ pub fn button_w(ui: &mut Ui, t: &Tok, label: &str, kind: Kind, enabled: bool, w:
     let (fill, fg, stroke) = match kind {
         Kind::Filled => (lerp(t.primary, lerp(t.primary, t.on_primary, 0.12), h), t.on_primary, Stroke::NONE),
         Kind::Tonal => (lerp(t.secondary_container, lerp(t.secondary_container, t.on_secondary_container, 0.1), h), t.on_secondary_container, Stroke::NONE),
-        Kind::Outlined => (lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.1), h), t.on_surface, Stroke::new(1.0, t.outline)),   // the accent is for the main action only
+        Kind::Line => (lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.1), h), t.on_surface, Stroke::new(1.5, t.outline)),   // only for "Don't allow"
+        Kind::Outlined => (lerp(t.highest, t.on_surface, h * 0.08), t.on_surface, Stroke::NONE),   // the accent is for the main action only
         Kind::Danger => { let (f, x) = theme::danger(); (lerp(f, lerp(f, x, 0.12), h), x, Stroke::NONE) }
         Kind::DangerText => (lerp(Color32::TRANSPARENT, t.error.gamma_multiply(0.12), h), t.error, Stroke::new(1.0, t.error.gamma_multiply(0.7))),
         Kind::Text => (lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.1), h), t.on_surface, Stroke::NONE),
     };
     // a button that cannot be used yet loses its colour, not its words: a plain edge and readable grey text
-    let (fill, fg, stroke) = if enabled { (fill, fg, stroke) } else { (if matches!(kind, Kind::Filled | Kind::Tonal | Kind::Danger) { t.highest } else { Color32::TRANSPARENT }, t.on_variant, if kind == Kind::Text { Stroke::NONE } else { Stroke::new(1.0, t.outline) }) };
+    let (fill, fg, stroke) = if enabled { (fill, fg, stroke) } else { (if matches!(kind, Kind::Filled | Kind::Tonal | Kind::Danger | Kind::Outlined) { t.highest } else { Color32::TRANSPARENT }, t.on_variant, if kind != Kind::Line { Stroke::NONE } else { Stroke::new(1.0, t.outline) }) };
     ui.painter().rect(r, Rounding::same(r.height() / 2.0), fill, stroke);
     if enabled { glow(ui, &resp, r, fg, t); ripple(ui, &resp, r, fg.gamma_multiply(0.22), t); }
     ui.painter().text(r.center(), Align2::CENTER_CENTER, label, font, fg);
@@ -97,11 +98,11 @@ pub fn button_w(ui: &mut Ui, t: &Tok, label: &str, kind: Kind, enabled: bool, w:
 pub fn chip(ui: &mut Ui, t: &Tok, label: &str, on: bool) -> Response {
     let font = medium(13.0);
     let g = ui.painter().layout_no_wrap(label.to_string(), font.clone(), t.on_surface);
-    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 30.0, 32.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 32.0, 36.0), Sense::click());
     let (h, _, a) = state(ui, &resp, on, "c");
     let r = elastic_rect(ui, &resp, rect, t);
-    let fill = lerp(lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.08), h), t.primary, a);
-    ui.painter().rect(r, Rounding::same(r.height() / 2.0), fill, Stroke::new(1.0, lerp(t.outline, t.primary, a)));
+    let fill = lerp(lerp(t.high, t.highest, h), t.primary, a);   // a tone, no line; the chosen one is round and has the accent colour
+    ui.painter().rect(r, Rounding::same(egui::lerp(10.0..=r.height() / 2.0, a)), fill, Stroke::NONE);
     ripple(ui, &resp, r, t.on_surface.gamma_multiply(0.14), t);
     ui.painter().text(r.center(), Align2::CENTER_CENTER, label, font, lerp(t.on_surface, t.on_primary, a).max_alpha());
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -116,7 +117,7 @@ pub fn icon_button(ui: &mut Ui, t: &Tok, name: &str, tip: &str, kind: Kind, enab
     let r = elastic_rect(ui, &resp, rect, t);
     let (fill, fg) = match kind { Kind::Filled => (lerp(t.primary, lerp(t.primary, t.on_primary, 0.14), h), t.on_primary), Kind::Tonal => (lerp(t.secondary_container, t.on_secondary_container.gamma_multiply(0.9), h * 0.12), t.on_secondary_container), _ => (lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.1), h), t.on_variant) };
     let (fill, fg) = if enabled || kind == Kind::Text { (fill, fg) } else { (t.highest, t.on_variant) };
-    ui.painter().circle(r.center(), r.width() / 2.0, fill, if enabled { Stroke::NONE } else { Stroke::new(1.0, t.outline) });
+    ui.painter().circle(r.center(), r.width() / 2.0, fill, Stroke::NONE);
     if enabled { ripple(ui, &resp, r, fg.gamma_multiply(0.22), t); }
     svg::icon(ui.painter(), name, r.center(), 22.0 * (1.0 + 0.1 * h), fg);
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -354,7 +355,7 @@ pub fn chip_menu_ex(ui: &mut Ui, t: &Tok, id: Id, label: &str, items: &[(String,
     let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 44.0, 34.0), Sense::click());
     let (h, p, _) = state(ui, &resp, false, "cm");
     let r = rect.shrink(p * 0.8);
-    ui.painter().rect(r, Rounding::same(r.height() / 2.0), lerp(if filled { t.high } else { Color32::TRANSPARENT }, t.on_surface.gamma_multiply(0.1), h), if filled { Stroke::NONE } else { Stroke::new(1.0, t.outline) });
+    ui.painter().rect(r, Rounding::same(r.height() / 2.0), lerp(if filled { t.high } else { t.highest }, t.on_surface, h * 0.08), Stroke::NONE);
     ui.painter().text(pos2(r.left() + 16.0, r.center().y), Align2::LEFT_CENTER, label, font, t.on_surface);
     svg::icon(ui.painter(), "chevd", pos2(r.right() - 16.0, r.center().y), 14.0, t.on_variant);
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);

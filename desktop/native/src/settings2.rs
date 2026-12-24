@@ -103,7 +103,12 @@ impl App {
             if ui::button(ui, &t, if doc.is_null() { "Check now" } else { "Check again" }, Kind::Outlined, true).clicked() { let a = self.api.clone(); std::thread::spawn(move || a.hfetch("doctor", "/admin/doctor", false)); }
             if !doc.is_null() { ui.add_space(8.0); if !self.failed(ui, &doc) { for c in arr(&doc["checks"]) { self.row_status(ui, &s(&c, "name"), &format!("{}{}", s(&c, "text"), if s(&c, "fix").is_empty() { String::new() } else { format!(" {}", s(&c, "fix")) }), b(&c, "ok")); } } }
         });
-        self.gap(ui);
+    }
+
+    /// How careful Claude is, what it may never do, and who can reach this server.
+    pub fn p_safety(&mut self, ui: &mut Ui) {
+        let t = self.t;
+        let (sf, dec, opts) = (self.d("safety2"), self.d("decisions"), self.d("opts")); let _ = &opts;
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
             ui::card_head(ui, &t, "shield_check", "Safety", "Before every run Hearth keeps a copy of the project, so you can undo everything Claude did. A budget stops runs that would cost more than you want. Backups copy your chats every night.");
             if self.failed(ui, &sf) { return; }
@@ -151,6 +156,8 @@ impl App {
                 for x in lg { let res = s(&x, "result"); let c = if res.starts_with("denied") { t.error } else if res.starts_with("allowed") { t.ok } else { t.on_variant };
                     ui.horizontal_top(|ui| { ui::dot(ui, c, 8.0); ui.vertical(|ui| { ui.set_max_width(ui.available_width()); self.text_row(ui, true, &s(&x, "text").chars().take(120).collect::<String>(), &res, None); }); }); ui.add_space(4.0); } }
         });
+        self.gap(ui);
+        self.access_card(ui);
     }
 
     // ───────── Tools for Claude: tools, permissions, keys ─────────
@@ -166,7 +173,11 @@ impl App {
                 if !needs.is_empty() { self.input(ui, &fk, &format!("Needs {needs}. Paste it here"), true); }
                 ui.add_space(6.0); }
         });
-        self.gap(ui);
+    }
+
+    /// Keys for your own programs, and how much Claude may do on the server.
+    pub fn p_keys(&mut self, ui: &mut Ui) {
+        let t = self.t; let (opts, keys) = (self.d("opts"), self.d("apikeys"));
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
             ui::card_head(ui, &t, "lock", "Server permissions", "Choose how much Claude may do on your server. Nothing here applies to your own computers.");
             if self.failed(ui, &opts) { return; }

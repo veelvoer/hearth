@@ -133,7 +133,7 @@ impl App {
         let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 44.0, 34.0), Sense::click());
         let (h, p, _) = ui::state(ui, &resp, false, "modelpick");
         let r = rect.shrink(p * 0.8);
-        ui.painter().rect(r, Rounding::same(r.height() / 2.0), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.1), h), Stroke::new(1.0, t.outline));
+        ui.painter().rect(r, Rounding::same(r.height() / 2.0), ui::lerp(t.highest, t.on_surface, h * 0.08), Stroke::NONE);
         ui.painter().text(pos2(r.left() + 16.0, r.center().y), egui::Align2::LEFT_CENTER, &label, font, t.on_surface);
         svg::icon(ui.painter(), "chevd", pos2(r.right() - 16.0, r.center().y), 14.0, t.on_variant);
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Model and effort");
@@ -318,14 +318,14 @@ impl App {
     /// What Claude did, one plain sentence per step; press a step for the command itself.
     fn activity(&mut self, ui: &mut Ui, pad: f32, w: f32, tools: &[&Msg], key: &str) {
         let t = self.t;
-        let steps: Vec<(&'static str, String, &Msg)> = tools.iter().map(|m| (step_icon(&m.name), explain(&m.name, &m.detail, &m.desc), *m)).collect();
+        let steps: Vec<(&'static str, String, &Msg)> = tools.iter().map(|m| (step_icon(&m.name), format!("{}{}", explain(&m.name, &m.detail, &m.desc), if m.change.is_empty() { String::new() } else { format!("  {}", crate::code::counts(&m.change)) }), *m)).collect();
         if steps.is_empty() { return; }
         if self.form.contains_key("steps_open") { self.open_tools.insert(format!("{key}:0")); }
         let open = self.open_tools.contains(key); let shown = if open || steps.len() <= 6 { steps.len() } else { 5 };
         ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); ui.spacing_mut().item_spacing.y = 1.0;
             for (k, (ic, text, m)) in steps.iter().take(shown).enumerate() {
                 // press a step to see the exact command and what came back
-                let sk = format!("{key}:{k}"); let more = !m.detail.is_empty() || !m.result.is_empty(); let on = more && self.open_tools.contains(&sk);
+                let sk = format!("{key}:{k}"); let more = if m.change.is_empty() || m.error { !m.detail.is_empty() || !m.result.is_empty() } else { m.change.lines().count() > 6 }; let on = more && self.open_tools.contains(&sk);
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), if more { Sense::click() } else { Sense::hover() });
                 if more && resp.hovered() { ui.painter().rect_filled(r, Rounding::same(8.0), t.on_surface.gamma_multiply(0.06)); }
                 svg::icon(ui.painter(), ic, pos2(r.left() + 11.0, r.center().y), 15.0, if m.error { t.error } else { t.on_variant });
@@ -333,7 +333,12 @@ impl App {
                 ui::fit_text(ui.painter(), pos2(r.left() + 26.0, r.center().y), egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(13.0), t.on_variant, r.width() - 50.0);
                 if more { svg::icon_ex(ui.painter(), "chevd", pos2(r.left() + 26.0 + tw + 14.0, r.center().y), 12.0, t.on_variant, if on { std::f32::consts::PI } else { 0.0 }); }
                 if more && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { if on { self.open_tools.remove(&sk); self.form.remove("steps_open"); } else { self.open_tools.insert(sk); } }
-                if on { egui::Frame::none().fill(t.lowest).rounding(Rounding::same(10.0)).stroke(Stroke::new(1.0, t.outline_variant)).inner_margin(Margin::same(10.0)).outer_margin(Margin { left: 26.0, right: 0.0, top: 2.0, bottom: 6.0 }).show(ui, |ui| { ui.set_width(ui.available_width());
+                if !m.change.is_empty() { let max = if on { usize::MAX } else { 6 }; let l: Vec<&str> = m.change.lines().collect();   // what it changed, right here
+                    egui::Frame::none().fill(crate::code::BACK).rounding(Rounding::same(14.0)).inner_margin(Margin::symmetric(0.0, 8.0)).outer_margin(Margin { left: 26.0, right: 0.0, top: 2.0, bottom: 6.0 }).show(ui, |ui| { ui.set_width(ui.available_width()); ui.spacing_mut().item_spacing.y = 0.0;
+                        for x in l.iter().take(max) { use crate::code as c; let (sign, ink, back) = if x.starts_with('+') { ("+ ", c::PLUS, c::PLUS.gamma_multiply(0.16)) } else if x.starts_with('-') { ("− ", c::MINUS, c::MINUS.gamma_multiply(0.16)) } else { ("  ", c::INK, Color32::TRANSPARENT) };
+                            egui::Frame::none().fill(back).inner_margin(Margin::symmetric(14.0, 1.5)).show(ui, |ui| { ui.set_width(ui.available_width()); ui.add(egui::Label::new(RichText::new(format!("{sign}{}", x.chars().skip(1).collect::<String>())).monospace().size(12.5).color(ink)).wrap()); }); }
+                        if l.len() > max { ui.horizontal(|ui| { ui.add_space(14.0); ui.label(RichText::new(format!("{} more lines, press the step to see them", l.len() - max)).size(12.0).color(crate::code::NOTE)); }); } }); }
+                if on && (m.change.is_empty() || m.error) { egui::Frame::none().fill(t.lowest).rounding(Rounding::same(10.0)).stroke(Stroke::new(1.0, t.outline_variant)).inner_margin(Margin::same(10.0)).outer_margin(Margin { left: 26.0, right: 0.0, top: 2.0, bottom: 6.0 }).show(ui, |ui| { ui.set_width(ui.available_width());
                     if !m.detail.is_empty() { ui.add(egui::Label::new(RichText::new(m.detail.chars().take(2000).collect::<String>()).monospace().size(12.0).color(t.on_surface)).wrap()); }
                     if !m.result.is_empty() { ui.add_space(6.0); ui.add(egui::Label::new(RichText::new(m.result.chars().take(1200).collect::<String>()).monospace().size(11.5).color(t.on_variant)).wrap()); } }); }
             }
@@ -569,7 +574,7 @@ impl App {
                     let bw = ((ui.available_width() - 24.0) / 2.0).min(170.0); let risky = a.tool == "Bash" && risk(&a.detail).is_some();   // something that cannot be undone never gets the inviting button
                     if ui::button_w(ui, &t, if risky { "Allow anyway" } else { "Allow" }, if risky { Kind::DangerText } else { Kind::Filled }, true, Some(bw)).clicked() { self.api.decide(a.clone(), "allow".into()); }
                     ui.add_space(16.0);
-                    if ui::button_w(ui, &t, "Don't allow", if risky { Kind::Filled } else { Kind::Outlined }, true, Some(bw)).clicked() { self.api.decide(a.clone(), "deny".into()); }
+                    if ui::button_w(ui, &t, "Don't allow", if risky { Kind::Filled } else { Kind::Line }, true, Some(bw)).clicked() { self.api.decide(a.clone(), "deny".into()); }
                 });
                 // for good: smaller, and only where the server can make a rule of it
                 let always = if !a.always.is_empty() { format!("Always allow “{}”", a.always) } else if matches!(a.tool.as_str(), "Edit" | "Write" | "MultiEdit" | "NotebookEdit") { "Always allow changing files in this chat".into() } else { String::new() };
@@ -747,7 +752,7 @@ impl App {
         let used = ui.ctx().data(|d| d.get_temp::<f32>(Id::new("new_h"))).unwrap_or(330.0); let room = ui.available_height();
         ui.add_space(((room - used) * 0.42).max(20.0)); let top = ui.cursor().top();
         ui.horizontal(|ui| { ui.add_space((full - w) / 2.0); ui.vertical(|ui| { ui.set_width(w);
-            ui::centered_text(ui, RichText::new("What are we working on?").font(ui::medium(26.0)).color(t.on_surface)); ui.add_space(14.0);
+            ui::centered_text(ui, RichText::new("What should Claude do?").font(ui::medium(36.0)).color(t.on_surface)); ui.add_space(14.0);
             ui::centered_text(ui, ui::muted(&t, "Project", 13.0)); ui.add_space(2.0);
             let shown: Vec<_> = { let mut l: Vec<_> = projects.iter().take(5).cloned().collect(); if !self.new_cwd.is_empty() && (srv || !l.iter().any(|p| p.path == self.new_cwd)) { l.insert(0, crate::api::Proj { name: format!("{}{}", folder_name(&self.new_cwd), if srv { " (server)" } else { "" }), path: self.new_cwd.clone() }); } l };
             let n = shown.len(); let making = self.form.contains_key("newproj_open");

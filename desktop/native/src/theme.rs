@@ -109,13 +109,15 @@ pub fn tokens(sys: &Sys, system_dark: bool, pref_look: Option<&str>) -> Tok {
     if (palette != "system" && palette != "custom") || (palette == "system" && ox.is_none() && sys.accent.is_none()) {
         let h = |s: &str| hex(s).unwrap();
         if dark {
-            t.surface = h("1b1a19"); t.lowest = h("131211"); t.low = h("201f1d"); t.container = h("252422"); t.high = h("2f2d2a"); t.highest = h("3a3733");
-            t.on_surface = h("f4f2ec"); t.on_variant = h("b0aba0"); t.outline = h("8c877c"); t.outline_variant = h("45413b");
-            t.primary_container = h("4a2a1e"); t.on_primary_container = h("ffcdb9"); t.secondary_container = h("463a32"); t.on_secondary_container = h("fbeee6");
+            t.surface = h("131211"); t.lowest = h("0e0d0c"); t.low = h("1b1a18"); t.container = h("201e1c"); t.high = h("2b2926"); t.highest = h("363331");
+            t.on_surface = h("eae4e0"); t.on_variant = h("cdc5c0"); t.outline = h("968f8a"); t.outline_variant = h("4b4541");
+            t.primary = h("ff9b7a"); t.on_primary = h("4a1500");
+            t.primary_container = h("7f2e10"); t.on_primary_container = h("ffdbcf"); t.secondary_container = h("50372e"); t.on_secondary_container = h("ffdbcf");
         } else {
-            t.surface = h("f4f1ea"); t.lowest = h("ffffff"); t.low = h("f5f2ea"); t.container = h("fbfaf6"); t.high = h("f0ece2"); t.highest = h("e6e0d2");
-            t.on_surface = h("2f2b20"); t.on_variant = h("605b4f"); t.outline = h("827c6d"); t.outline_variant = h("d9d2c2");
-            t.primary_container = h("f6ddd1"); t.on_primary_container = h("5a2411"); t.secondary_container = h("ead9cb"); t.on_secondary_container = h("4a2414");
+            t.surface = h("fcf9f7"); t.lowest = h("ffffff"); t.low = h("f7f3f0"); t.container = h("f2edea"); t.high = h("ece7e4"); t.highest = h("e6e1de");
+            t.on_surface = h("1e1b19"); t.on_variant = h("534d49"); t.outline = h("7f7772"); t.outline_variant = h("d3ccc7");
+            t.primary = h("a33b14"); t.on_primary = h("ffffff");
+            t.primary_container = h("ffdbcf"); t.on_primary_container = h("3a0b00"); t.secondary_container = h("fbddd2"); t.on_secondary_container = h("3a1d12");
         }
     }
     // the desktop's own surfaces and text (the Oxide window manager)
@@ -138,7 +140,7 @@ pub fn tokens(sys: &Sys, system_dark: bool, pref_look: Option<&str>) -> Tok {
 /// The red of buttons that delete something: (fill, text).
 pub fn danger() -> (Color32, Color32) { (Color32::from_rgb(0xb3, 0x26, 0x1e), Color32::WHITE) }
 
-pub const R_S: f32 = 8.0; pub const R_M: f32 = 12.0; pub const R_L: f32 = 16.0; pub const R_XL: f32 = 28.0;
+pub const R_S: f32 = 8.0; pub const R_M: f32 = 18.0; pub const R_L: f32 = 28.0; pub const R_XL: f32 = 28.0;
 
 pub fn apply(ctx: &egui::Context, p: &Tok) {
     let mut v = if p.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
