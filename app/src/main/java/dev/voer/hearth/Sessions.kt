@@ -117,11 +117,21 @@ fun MarkdownText(text: String) {
             } else body.split(Regex("\\n\\s*\\n")).filter { it.isNotBlank() }.forEach { para ->
                 val lines = para.lines()
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    lines.forEach { l ->
+                    val tableAt = (0 until lines.size - 1).firstOrNull { i -> lines[i].contains('|') && isTableRule(lines[i + 1]) } ?: -1
+                    val tableEnd = if (tableAt < 0) -1 else (tableAt + 2 until lines.size).firstOrNull { !lines[it].contains('|') } ?: lines.size
+                    lines.forEachIndexed { li, l ->
                         val t = l.trimEnd()
                         when {
+                            li == tableAt -> MdTable(listOf(cells(t)) + lines.subList(tableAt + 2, tableEnd).map { cells(it) })
+                            tableAt in 0 until li && li < tableEnd -> {}
+                            Regex("^\\s*([-*_])\\s*(\\1\\s*){2,}$").matches(t) -> Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(cs.outlineVariant))
+                            t.trimStart().startsWith(">") -> Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+                                Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(cs.outline))
+                                Spacer(Modifier.width(10.dp))
+                                Text(inline(t.trimStart().trimStart('>').trim(), cs.primary, cs.surfaceVariant), style = T.body, color = cs.onSurfaceVariant)
+                            }
                             t.startsWith("#") -> Txt(t.trimStart('#').trim(), T.h2)
-                            Regex("^\\s*([-*+]|\\d+[.)])\\s+.*").matches(t) -> Row {
+                            Regex("^\\s*([-*+]|\\d+[.)])\\s+.*").matches(t) -> Row(Modifier.padding(start = (((t.length - t.trimStart().length) / 2).coerceAtMost(3) * 14).dp)) {
                                 Txt(if (t.trimStart()[0].isDigit()) t.trimStart().substringBefore(' ') + " " else "•  ", T.body, muted = true)
                                 Text(inline(t.trimStart().substringAfter(' '), cs.primary, cs.surfaceVariant), style = T.body, color = cs.onSurface)
                             }
@@ -129,6 +139,26 @@ fun MarkdownText(text: String) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+private fun isTableRule(l: String) = l.contains('-') && l.contains('|') && l.all { it in "|-: \t" }
+private fun cells(l: String) = l.trim().removePrefix("|").removeSuffix("|").split('|').map { it.trim() }
+
+/** A Markdown table: up to three columns share the width, more columns scroll sideways. */
+@Composable
+private fun MdTable(rows: List<List<String>>) {
+    val cs = MaterialTheme.colorScheme
+    val n = rows.maxOf { it.size }.coerceAtLeast(1); val wide = n > 3
+    val box = Modifier.clip(RoundedCornerShape(12.dp)).border(1.dp, cs.outlineVariant, RoundedCornerShape(12.dp))
+    Column(if (wide) Modifier.horizontalScroll(rememberScrollState()).then(box) else Modifier.fillMaxWidth().then(box)) {
+        rows.forEachIndexed { i, row ->
+            if (i > 0) Box((if (wide) Modifier.width((n * 132).dp) else Modifier.fillMaxWidth()).height(1.dp).background(cs.outlineVariant))
+            Row(if (i == 0) Modifier.background(cs.surfaceVariant) else Modifier) {
+                for (k in 0 until n) Text(inline(row.getOrElse(k) { "" }, cs.primary, cs.surfaceVariant), style = T.small.copy(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = if (i == 0) FontWeight.SemiBold else FontWeight.Normal), color = cs.onSurface,
+                    modifier = (if (wide) Modifier.width(132.dp) else Modifier.weight(1f)).padding(horizontal = 12.dp, vertical = 8.dp))
             }
         }
     }
@@ -255,7 +285,8 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
     LaunchedEffect(machines, guests, refreshTick) {
         while (true) {
             // every computer is asked at the same time and shows up as soon as it answers; a computer that is off must not hold the others back
-            (machines + guests).map { mm -> launch { val k = mm.host + "|" + mm.token.take(8); lists[k] = runCatching { withContext(Dispatchers.IO) { Relay.sessions(mm) } }.onSuccess { SessCache.put(c, k, it) }.onSuccess { errs.remove(k) }.onFailure { errs[k] = friendlyError(it, mm.name).replace(" Your message is back in the box.", "").replace(" Your message is back in the box: try again in a moment.", " Try again in a moment.").replace(" Your message is back in the box: try again.", "") }.getOrNull() } }.forEach { it.join() }
+            (machines + guests).map { mm -> launch { val k = mm.host + "|" + mm.token.take(8); runCatching { withContext(Dispatchers.IO) { Relay.sessions(mm) } }.onSuccess { SessCache.put(c, k, it) }.onSuccess { errs.remove(k) }.onFailure { errs[k] = friendlyError(it, mm.name).replace(" Your message is back in the box.", "").replace(" Your message is back in the box: try again in a moment.", " Try again in a moment.").replace(" Your message is back in the box: try again.", "") }
+                .fold({ lists[k] = it }, { e -> if ((e is ApiException && e.code in listOf(401, 403, 404)) || !lists.containsKey(k)) lists[k] = null }) } }.forEach { it.join() }   // no connection: the last known list stays, so you can still read
             (machines.firstOrNull { it.secure } ?: machines.firstOrNull())?.let { hm ->   // pins and names live on the server, so the phone and the computer agree
                 runCatching { withContext(Dispatchers.IO) {
                     val t = Relay.chatTags(hm)
@@ -334,7 +365,7 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
         delErr?.let { Txt(it, T.small, color = MaterialTheme.colorScheme.error) }
         ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Chip("All", !onlyWorking && !onlyShared) { onlyWorking = false; onlyShared = false }; Chip("Working", onlyWorking) { onlyWorking = true; onlyShared = false }; Chip("Shared", onlyShared) { onlyShared = true; onlyWorking = false } }
         fun key(mm: Machine) = mm.host + "|" + mm.token.take(8)
-        val offline = machines.filter { lists.containsKey(key(it)) && lists[key(it)] == null }
+        val offline = machines.filter { errs.containsKey(key(it)) }
         // a computer that is off is normal: one quiet line; only the server (which holds every chat) gets the full explanation and a restart button
         val offPcs = offline.filter { !it.secure }; val offSrv = offline.filter { it.secure }
         if (offPcs.isNotEmpty()) Txt("Offline: " + offPcs.joinToString { it.name }, T.small, muted = true)

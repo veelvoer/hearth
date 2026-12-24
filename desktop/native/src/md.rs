@@ -4,12 +4,12 @@ use eframe::egui::{self, text::LayoutJob, Color32, FontFamily, FontId, Frame, Ma
 
 fn inline(text: &str, size: f32, p: &Tok, base: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
-    let prop = FontId::new(size, FontFamily::Proportional); let mono = FontId::new(size - 1.0, FontFamily::Monospace);
+    let prop = FontId::new(size, FontFamily::Proportional); let strong = FontId::new(size, FontFamily::Name("medium".into())); let mono = FontId::new(size - 1.0, FontFamily::Monospace);
     let chars: Vec<char> = text.chars().collect();
     let (mut i, mut buf) = (0, String::new());
     let flush = |job: &mut LayoutJob, buf: &mut String, bold: bool, ital: bool| {
         if buf.is_empty() { return; }
-        job.append(buf, 0.0, TextFormat { font_id: prop.clone(), color: if bold { p.on_surface } else { crate::ui::lerp(base, p.on_variant, 0.22) }, italics: ital, underline: if bold { Stroke::NONE } else { Stroke::NONE }, ..Default::default() }); buf.clear();
+        job.append(buf, 0.0, TextFormat { font_id: if bold { strong.clone() } else { prop.clone() }, color: if bold { p.on_surface } else { crate::ui::lerp(base, p.on_variant, 0.22) }, italics: ital, underline: if bold { Stroke::NONE } else { Stroke::NONE }, ..Default::default() }); buf.clear();
     };
     let (mut bold, mut ital) = (false, false);
     while i < chars.len() {
@@ -32,6 +32,20 @@ fn inline(text: &str, size: f32, p: &Tok, base: Color32) -> LayoutJob {
     job
 }
 
+fn is_rule(l: &str) -> bool { l.contains('-') && l.contains('|') && l.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t')) }
+fn cells(l: &str) -> Vec<String> { let t = l.trim(); let t = t.strip_prefix('|').unwrap_or(t); let t = t.strip_suffix('|').unwrap_or(t); t.split('|').map(|c| c.trim().to_string()).collect() }
+fn table(ui: &mut Ui, rows: &[Vec<String>], p: &Tok, id: usize) {
+    let n = rows.iter().map(|r| r.len()).max().unwrap_or(1).max(1);
+    ui.add_space(4.0);
+    egui::ScrollArea::horizontal().id_salt(("table", id)).show(ui, |ui| Frame::none().stroke(Stroke::new(1.0, p.outline_variant)).rounding(Rounding::same(10.0)).inner_margin(Margin::symmetric(12.0, 8.0)).show(ui, |ui| {
+        egui::Grid::new(("tablegrid", id)).num_columns(n).spacing([28.0, 9.0]).show(ui, |ui| for (k, row) in rows.iter().enumerate() {
+            for c in 0..n { let s = row.get(c).map(|x| x.as_str()).unwrap_or(""); let b = if k == 0 && !s.is_empty() && !s.contains("**") { format!("**{s}**") } else { s.to_string() }; ui.label(inline(&b, 14.0, p, p.on_surface)); }
+            ui.end_row();
+        });
+    }));
+    ui.add_space(4.0);
+}
+
 pub fn render(ui: &mut Ui, text: &str, p: &Tok) {
     let lines: Vec<&str> = text.lines().collect();
     let mut i = 0;
@@ -52,6 +66,12 @@ pub fn render(ui: &mut Ui, text: &str, p: &Tok) {
             let size = if t.starts_with("###") { 15.5 } else if t.starts_with("##") { 17.0 } else { 19.0 };
             ui.add_space(6.0); ui.label(RichText::new(h.replace("**", "")).size(size).strong().color(p.on_surface)); i += 1; continue;
         }
+        if t.contains('|') && i + 1 < lines.len() && is_rule(lines[i + 1]) {
+            let mut rows = vec![cells(t)]; i += 2;
+            while i < lines.len() && lines[i].contains('|') { rows.push(cells(lines[i])); i += 1; }
+            table(ui, &rows, p, i); continue;
+        }
+        if t.len() >= 3 && (t.chars().all(|c| c == '-') || t.chars().all(|c| c == '*') || t.chars().all(|c| c == '_')) { ui.add_space(4.0); let r = ui.allocate_space(egui::vec2(ui.available_width(), 1.0)).1; ui.painter().rect_filled(r, Rounding::ZERO, p.outline_variant); ui.add_space(4.0); i += 1; continue; }
         if let Some(q) = t.strip_prefix("> ") {
             ui.horizontal(|ui| { let r = ui.allocate_space(egui::vec2(3.0, 18.0)).1; ui.painter().rect_filled(r, Rounding::same(2.0), p.outline_variant); ui.label(inline(q, 14.5, p, p.on_variant)); });
             i += 1; continue;
@@ -66,7 +86,7 @@ pub fn render(ui: &mut Ui, text: &str, p: &Tok) {
         }
         // a paragraph: lines until a blank line or another block
         let mut para = String::from(t); i += 1;
-        while i < lines.len() { let n = lines[i].trim_start(); if n.is_empty() || n.starts_with("```") || n.starts_with('#') || n.starts_with("- ") || n.starts_with("* ") || n.starts_with("> ") || n.find(". ").map(|k| k > 0 && k <= 3 && n[..k].chars().all(|c| c.is_ascii_digit())).unwrap_or(false) { break; } para.push(' '); para.push_str(n); i += 1; }
+        while i < lines.len() { let n = lines[i].trim_start(); if n.is_empty() || n.starts_with("```") || n.starts_with('#') || n.starts_with("- ") || n.starts_with("* ") || n.starts_with("> ") || (n.contains('|') && lines.get(i + 1).map(|x| is_rule(x)).unwrap_or(false)) || n.find(". ").map(|k| k > 0 && k <= 3 && n[..k].chars().all(|c| c.is_ascii_digit())).unwrap_or(false) { break; } para.push(' '); para.push_str(n); i += 1; }
         ui.add(egui::Label::new(inline(&para, 14.5, p, p.on_surface)).wrap_mode(egui::TextWrapMode::Wrap));
     }
 }
