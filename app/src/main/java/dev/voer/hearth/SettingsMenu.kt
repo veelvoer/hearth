@@ -83,8 +83,8 @@ private fun SettingsRow(icon: String, title: String, sub: String, last: Boolean,
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(softFill()), contentAlignment = Alignment.Center) { Glyph(icon, 22.dp, cs.primary) }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
-            Txt(title, T.body.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
-            Txt(sub, T.small, muted = true, maxLines = 1)
+            Txt(title, T.body.copy(fontWeight = FontWeight.SemiBold))
+            Txt(sub, T.small, muted = true)
         }
         Glyph("chevr", 22.dp)
     }
@@ -140,7 +140,7 @@ private fun InfoRow(label: String, value: String, last: Boolean = false) {
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Txt(label, T.body, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(12.dp))
-        Txt(value, T.small, muted = true, maxLines = 2)
+        Txt(value, T.small.copy(textAlign = androidx.compose.ui.text.style.TextAlign.End), muted = true, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
     }
     if (!last) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(1.dp).background(MaterialTheme.colorScheme.outline))
 }
@@ -210,7 +210,7 @@ fun funLine(id: String, o: JSONObject): Pair<String, String>? {
     return when (id) {
         "water" -> out.takeIf { it > 0 }?.let { val ml = it / 1000 * 2; ("≈ " + (if (ml < 1000) "${ml.toInt()} ml" else "%.1f L".format(java.util.Locale.US, ml / 1000))) to "A rough guess: about 2 ml per 1,000 tokens written" }
         "energy" -> out.takeIf { it > 0 }?.let { val wh = it / 1000 * 0.3; ("≈ " + (if (wh < 1000) "%.0f Wh".format(java.util.Locale.US, wh) else "%.1f kWh".format(java.util.Locale.US, wh / 1000))) to "About ${"%.1f".format(java.util.Locale.US, wh / 15)} phone charges" }
-        "coffee" -> t.optDouble("cost", 0.0).takeIf { it > 0 }?.let { "≈ ${"%.0f".format(java.util.Locale.US, it / 4)} cups" to "At API prices of \$${"%,.0f".format(java.util.Locale.US, it)}, a coffee at \$4" }
+        "coffee" -> t.optDouble("cost", 0.0).takeIf { it > 0 }?.let { "≈ ${"%.0f".format(java.util.Locale.US, it / 4)} cups" to "At API prices of ${money(it)}, a coffee at \$4" }
         "words" -> out.takeIf { it > 0 }?.let { val w = it * 0.75; ("≈ " + fmtN(w) + " words") to "About ${"%,.0f".format(java.util.Locale.US, w / 300)} book pages" }
         "streak" -> t.optInt("currentStreak", 0).let { "$it day${if (it == 1) "" else "s"}" to "Best streak: ${t.optInt("longestStreak", 0)} days" }
         "favorite" -> o.optString("favorite").takeIf { it.isNotBlank() }?.let { it to "Did most of your work" }
@@ -227,7 +227,7 @@ fun funLine(id: String, o: JSONObject): Pair<String, String>? {
         "bottles" -> out.takeIf { it > 0 }?.let { val b = it / 1000 * 2 / 500; "≈ ${"%.1f".format(java.util.Locale.US, b)} bottles" to "Of half a litre each" }
         "pizza" -> t.optDouble("cost", 0.0).takeIf { it > 0 }?.let { "≈ ${"%.1f".format(java.util.Locale.US, it / 15)} pizzas" to "At \$15 a pizza" }
         "perprompt" -> if (t.optInt("prompts", 0) > 0 && t.optDouble("cost", 0.0) > 0) "\$${"%.2f".format(java.util.Locale.US, t.optDouble("cost", 0.0) / t.optInt("prompts", 1))}" to "Per prompt, on average, at API prices" else null
-        "cache" -> t.optDouble("cacheSaved", 0.0).takeIf { it > 0 }?.let { "\$${"%,.0f".format(java.util.Locale.US, it)}" to "Saved by caching, at API prices" }
+        "cache" -> t.optDouble("cacheSaved", 0.0).takeIf { it > 0 }?.let { money(it) to "Saved by caching, at API prices" }
         else -> null
     }
 }
@@ -247,7 +247,7 @@ fun FunFactsCard(raw: JSONObject?, period: String = "last 30 days") {
                     Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(softFill()), contentAlignment = Alignment.Center) { Glyph(f.icon, 18.dp, MaterialTheme.colorScheme.primary) }
                     Spacer(Modifier.height(8.dp))
                     Txt(v.first, T.h2.copy(fontSize = 20.sp))
-                    Txt(f.title, T.small.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
+                    Txt(f.title, T.small.copy(fontWeight = FontWeight.SemiBold))
                     Txt(v.second, T.small.copy(fontSize = 12.sp, lineHeight = 16.sp), muted = true)
                 }
             }
@@ -276,13 +276,13 @@ fun FullDashboard(raw: JSONObject?, period: String = "last 30 days") {
     if (models.isNotEmpty()) Card {
         Label("By model")
         val top = models.maxOf { it.optDouble("cost", 0.0) }.coerceAtLeast(0.0001)
-        models.take(6).forEach { m -> DashBar(m.optString("label", m.optString("model")), m.optDouble("cost", 0.0) / top, "\$" + "%,.2f".format(m.optDouble("cost", 0.0))) }
+        models.take(6).forEach { m -> DashBar(m.optString("label", m.optString("model")), m.optDouble("cost", 0.0) / top, money(m.optDouble("cost", 0.0))) }
     }
     val projects = raw.optJSONArray("projects")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty().filter { it.optDouble("cost", 0.0) > 0 }
     if (projects.isNotEmpty()) Card {
         Label("By project")
         val top = projects.maxOf { it.optDouble("cost", 0.0) }.coerceAtLeast(0.0001)
-        projects.take(6).forEach { p -> DashBar(p.optString("cwd").trimEnd('/').substringAfterLast('/').ifEmpty { "Other" }, p.optDouble("cost", 0.0) / top, "\$" + "%,.2f".format(p.optDouble("cost", 0.0))) }
+        projects.take(6).forEach { p -> DashBar(p.optString("cwd").trimEnd('/').substringAfterLast('/').ifEmpty { "Other" }, p.optDouble("cost", 0.0) / top, money(p.optDouble("cost", 0.0))) }
     }
     val tools = raw.optJSONObject("tools")?.let { o -> o.keys().asSequence().map { it to o.optInt(it) }.toList() }.orEmpty().sortedByDescending { it.second }
     if (tools.isNotEmpty()) Card {
@@ -291,7 +291,7 @@ fun FullDashboard(raw: JSONObject?, period: String = "last 30 days") {
         tools.take(6).forEach { (n, v) -> DashBar(n, v.toDouble() / top, v.toString()) }
     }
     val saved = t.optDouble("cacheSaved", 0.0)
-    if (saved > 0) Card { Label("Caching"); Txt("Saved you about \$" + "%,.0f".format(saved) + " at API prices.", T.body) }
+    if (saved > 0) Card { Label("Caching"); Spacer(Modifier.height(8.dp)); Txt("Saved you about ${money(saved)} at API prices.", T.body) }
 }
 
 @Composable
@@ -306,7 +306,7 @@ private fun DashTile(label: String, value: String, sub: String, modifier: Modifi
 @Composable
 private fun DashBar(label: String, frac: Double, value: String) {
     Spacer(Modifier.height(10.dp))
-    Row { Txt(label, T.body, modifier = Modifier.weight(1f), maxLines = 1); Spacer(Modifier.width(8.dp)); Txt(value, T.body, muted = true) }
+    Row { Txt(label, T.body, modifier = Modifier.weight(1f)); Spacer(Modifier.width(8.dp)); Txt(value, T.body, muted = true) }
     Meter((frac * 100).toFloat().coerceIn(1f, 100f), height = 5.dp)
 }
 

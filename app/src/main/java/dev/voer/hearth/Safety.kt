@@ -49,7 +49,7 @@ fun SafetyCard() {
         if (err.isNotBlank()) { Spacer(Modifier.height(8.dp)); Txt(err, T.small, color = MaterialTheme.colorScheme.primary) }
         val d = data
         if (d == null) { Spacer(Modifier.height(10.dp)); Skeleton(56.dp, radius = 14.dp); return@Card }
-        Row2("Plain language", "Claude explains in everyday words, without jargon or code unless you ask.") { Switch(d.optBoolean("plain", false), { call(JSONObject().put("plain", it)) }) }
+        Row2("Plain language", "Claude explains in everyday words, without jargon or code unless you ask.") { Switch(d.optBoolean("plain", false), { Store.plainSent(c); call(JSONObject().put("plain", it)) }) }
         Row2("A plan with every task", "Claude makes a checklist before it starts on a task (not for a question); you follow it in the chat and on your watch. Off: start a message with /plan to get one anyway.") { Switch(d.optBoolean("plans", true), { call(JSONObject().put("plans", it)) }) }
         if (d.has("improve")) {
             val cur = d.optString("improve", "button")
@@ -161,7 +161,7 @@ fun RecapCard() {
         Txt("You used Claude on ${r.optInt("activeDays")} days: ${r.optInt("prompts")} prompts in ${r.optInt("sessions")} chats.", T.body)
         val b = r.optJSONObject("busiest")
         if (b != null) Txt("Busiest day: " + runCatching { java.time.LocalDate.parse(b.getString("date")).format(java.time.format.DateTimeFormatter.ofPattern("EEEE")) }.getOrDefault(b.optString("date")) + (if (r.optString("favorite").isNotBlank()) " · mostly ${r.optString("favorite")}" else ""), T.small, muted = true)
-        Txt("Worth about \$${"%,.0f".format(r.optDouble("cost"))} at API prices." + (if (r.optInt("streak") > 1) " Streak: ${r.optInt("streak")} days." else ""), T.small, muted = true)
+        Txt("Would cost about ${money(r.optDouble("cost", 0.0))} via the API, included in your plan." + (if (r.optInt("streak") > 1) " Streak: ${r.optInt("streak")} days." else ""), T.small, muted = true)
     }
 }
 
@@ -201,10 +201,10 @@ fun ProjectLine(m: Machine, cwd: String) {
     var line by remember(cwd) { mutableStateOf("") }
     LaunchedEffect(cwd) {
         line = runCatching { withContext(Dispatchers.IO) { JSONObject(Relay.get(m, "/projects/summary?cwd=" + java.net.URLEncoder.encode(cwd, "UTF-8"))) } }.getOrNull()?.let { o ->
-            listOfNotNull("${o.optInt("chats")} chats", "$%.2f".format(o.optDouble("cost")) + " so far", if (o.isNull("changed")) null else "${o.optInt("changed")} changed file${if (o.optInt("changed") == 1) "" else "s"}", o.optString("branch").takeIf { it.isNotBlank() && !it.startsWith("No commits") }).joinToString(" · ")
+            listOfNotNull("${o.optInt("chats")} chats", money(o.optDouble("cost", 0.0)) + " so far", if (o.isNull("changed")) null else "${o.optInt("changed")} changed file${if (o.optInt("changed") == 1) "" else "s"}", o.optString("branch").takeIf { it.isNotBlank() && !it.startsWith("No commits") }).joinToString(" · ")
         } ?: ""
     }
-    if (line.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) { Glyph("home", 16.dp); Spacer(Modifier.width(8.dp)); Txt(line, T.small, muted = true) }
+    if (line.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) { Glyph("home", 16.dp); Spacer(Modifier.width(8.dp)); Txt(line, T.small, muted = true, modifier = Modifier.weight(1f)) }
 }
 
 /** One-tap tools for Claude: Memory, up-to-date docs, GitHub and more. */

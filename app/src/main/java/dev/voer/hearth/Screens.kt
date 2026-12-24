@@ -12,6 +12,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.role
 import androidx.compose.foundation.text.BasicTextField
@@ -24,10 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.unit.Dp
@@ -43,7 +43,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
@@ -221,119 +220,89 @@ private fun CostBars(days: List<Double>) {
     }
 }
 
-/** The whole week as one slider: a bar from 0 to 100% of the limit cut into days. The handle between two days moves how much the day on its left gets, the days still to come
- *  share the rest evenly and follow while you drag. The solid part of a day is what is already used. */
+/** The seven days of the week that is running, each once. The day the week resets on has two pieces (after the last reset and before the next one): they are one column here.
+ *  First what the column shows, second the day a plan is saved for. */
+private fun weekDays(days: List<PlanDay>): List<Pair<PlanDay, PlanDay>> {
+    val first = days.firstOrNull { it.start }; val last = days.lastOrNull()
+    if (first == null || last == null || first === last || first.wd != last.wd) return days.map { it to it }
+    val now = first.state == "today"
+    val both = last.copy(used = first.used + last.used, planned = first.planned + last.planned, state = if (now) "today" else last.state) to last
+    val rest = days.filter { it !== first && it !== last }.map { it to it }
+    return if (now) listOf(both) + rest else rest + both
+}
+
+private val FULL_DAYS = listOf("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
+private fun wholePct(v: Double) = if (v > 0 && v < 1) "<1%" else "${Math.round(v)}%"
+
+/** The week as seven equal columns: the name of the day, a bar for what was used, an outline for what is planned, and the percentage. Tap a day that is still to come to plan it.
+ *  Nothing here listens to a drag, so a swipe that starts on it scrolls the page. */
 @Composable
-private fun WeekSlider(p: WeekPlan, onPin: (PlanDay, Double) -> Unit, onTap: (PlanDay) -> Unit) {
+private fun WeekColumns(p: WeekPlan, onTap: (PlanDay) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val base = remember(p) { groupsOf(p.segs, p.targets, p.r) }
-    var live by remember(p) { mutableStateOf<Groups?>(null) }
-    var drag by remember(p) { mutableIntStateOf(-1) }
-    var tip by remember(p) { mutableStateOf("") }
-    val res = live ?: base
-    val days = res.days
+    val days = remember(p) { weekDays(p.days) }
+    if (days.isEmpty()) return
+    val top = days.maxOf { maxOf(it.first.planned, it.first.used) }.coerceAtLeast(5.0)
     val dens = LocalDensity.current
-    val baseDays by rememberUpdatedState(base.days)
-    var wPx by remember { mutableFloatStateOf(0f) }
-    // every day keeps its label under its own piece of the bar; labels that would touch step down to the next line
-    val rows = remember(days.map { it.planned }, wPx) {
-        val gap = with(dens) { 46.dp.toPx() }; val last = floatArrayOf(-1e9f, -1e9f, -1e9f); var at = 0.0
-        days.map { d -> val c = ((at + d.planned / 2) / 100.0 * wPx).toFloat(); at += d.planned; var r = 0; while (r < 2 && c - last[r] < gap) r++; last[r] = c; r }
-    }
-    val rowH = 34.dp
-    val rowsAt by rememberUpdatedState(rows)
-    val txt = cs.onSurfaceVariant; val ink = cs.onSurface
-    Column {
-        Canvas(Modifier.fillMaxWidth().height(110.dp + rowH * ((rows.maxOrNull() ?: 0))).onSizeChanged { wPx = it.width.toFloat() }
-            .pointerInput(p) {
-                detectTapGestures { pos ->
-                    val w = size.width.toFloat(); val pct = pos.x / w * 100f
-                    if (pos.y > 70.dp.toPx()) {
-                        val row = ((pos.y - 70.dp.toPx()) / rowH.toPx()).toInt().coerceIn(0, 2); var a2 = 0.0; var best: PlanDay? = null; var bd = Float.MAX_VALUE
-                        baseDays.forEachIndexed { i, d -> val cx = ((a2 + d.planned / 2) / 100.0 * w).toFloat(); a2 += d.planned; if (rowsAt.getOrNull(i) == row && kotlin.math.abs(pos.x - cx) < bd) { bd = kotlin.math.abs(pos.x - cx); best = d } }
-                        best?.let { if ((it.state != "past" && !it.start)) onTap(it) }; return@detectTapGestures
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = 4.dp
+        val colW = (maxWidth - gap * (days.size - 1)) / days.size
+        /** As large as the phone's text setting asks for, but never wider than the column. */
+        fun fit(ems: Float) = with(dens) { minOf(12.sp.toPx(), (colW - 2.dp).toPx() / ems).toSp() }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            days.forEach { (d, plan) ->
+                val today = d.state == "today"; val past = d.state == "past"
+                val shown = wholePct(if (past || today) d.used else d.planned)
+                val ink = if (today && Fx.m3) cs.onSecondaryContainer else cs.onSurface
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (today) softFill() else Color.Transparent)
+                    .let { m -> if (plan.state != "past" && !plan.start) m.clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Plan ${FULL_DAYS[d.wd]}") { onTap(plan) } else m }
+                    .clearAndSetSemantics { contentDescription = FULL_DAYS[d.wd] + (if (today) ", today" else "") + ": " + (if (past) "used ${wholePct(d.used)}" else if (today) "used ${wholePct(d.used)}, planned ${wholePct(d.planned)}" else "planned ${wholePct(d.planned)}") + (if (d.fixed) ", chosen by you" else "")
+                        if (plan.state != "past" && !plan.start) { role = androidx.compose.ui.semantics.Role.Button; onClick("Plan ${FULL_DAYS[d.wd]}") { onTap(plan); true } } }
+                    .padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(d.name, style = T.label.copy(fontSize = fit(2.2f), letterSpacing = 0.sp, fontWeight = if (today) FontWeight.Bold else FontWeight.Medium), color = if (today) ink else cs.onSurfaceVariant, maxLines = 1, softWrap = false)
+                    Spacer(Modifier.height(8.dp))
+                    Canvas(Modifier.fillMaxWidth().padding(horizontal = 6.dp).height(88.dp)) {
+                        val rad = CornerRadius(6.dp.toPx()); val line = 1.5.dp.toPx()
+                        val ph = (size.height * (d.planned / top).toFloat()).coerceIn(0f, size.height); val uh = (size.height * (d.used / top).toFloat()).coerceIn(0f, size.height)
+                        if (uh > 0f) { val h = uh.coerceAtLeast(3.dp.toPx()); drawRoundRect(cs.primary, Offset(0f, size.height - h), Size(size.width, h), CornerRadius(minOf(rad.x, h / 2))) }
+                        if (!past && ph > line * 2) drawRoundRect(if (d.fixed) cs.primary else cs.outlineVariant, Offset(line / 2, size.height - ph + line / 2), Size(size.width - line, ph - line), CornerRadius(minOf(rad.x, ph / 2)), style = Stroke(line))
+                        else if (uh <= 0f) drawLine(cs.outlineVariant, Offset(0f, size.height - line / 2), Offset(size.width, size.height - line / 2), line, StrokeCap.Round)
                     }
-                    var at = 0.0
-                    baseDays.forEach { d -> if (pct >= at && pct < at + d.planned) { if ((d.state != "past" && !d.start)) onTap(d); return@detectTapGestures }; at += d.planned }
-                }
-            }
-            .pointerInput(p) {
-                var k = -1; var before = 0.0; var d0: PlanDay? = null; var value = 0.0
-                detectDragGestures(
-                    onDragStart = { pos ->
-                        val w = size.width.toFloat(); var at = 0.0; var best = -1; var bestDist = 30.dp.toPx()
-                        baseDays.forEachIndexed { i, d -> at += d.planned; if (i < baseDays.size - 1 && (d.state != "past" && !d.start)) { val dist = kotlin.math.abs(pos.x - (at / 100.0 * w).toFloat()); if (dist < bestDist) { bestDist = dist; best = i } } }
-                        k = best
-                        if (k >= 0) { d0 = baseDays[k]; before = baseDays.take(k).sumOf { it.planned }; drag = k; value = d0!!.planned }
-                    },
-                    onDrag = { change, _ ->
-                        val d = d0
-                        if (k >= 0 && d != null) {
-                            change.consume()
-                            val x = (change.position.x / size.width.toFloat() * 100.0).coerceIn(0.0, 100.0)
-                            value = Math.round(maxOf(d.used, minOf(100.0 - before, x - before)) * 2) / 2.0
-                            live = groupsOf(p.segs, p.targets + (d.wd to value), p.r)
-                            tip = "${d.name} ${if (value % 1.0 == 0.0) value.toInt().toString() else value.toString()}%"
-                        }
-                    },
-                    onDragEnd = { val d = d0; if (k >= 0 && d != null) onPin(d, value); k = -1; d0 = null; drag = -1 },
-                    onDragCancel = { k = -1; d0 = null; drag = -1; live = null },
-                )
-            }) {
-            val w = size.width; val top = 26.dp.toPx(); val hh = 44.dp.toPx(); val rad = 16.dp.toPx()
-            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textAlign = android.graphics.Paint.Align.CENTER }
-            fun argb(c: androidx.compose.ui.graphics.Color) = android.graphics.Color.argb((c.alpha * 255).toInt(), (c.red * 255).toInt(), (c.green * 255).toInt(), (c.blue * 255).toInt())
-            val clip = androidx.compose.ui.graphics.Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, top, w, top + hh, CornerRadius(rad))) }
-            clipPath(clip) {
-                drawRect(cs.outline.copy(alpha = .55f), Offset(0f, top), Size(w, hh))
-                var at = 0.0
-                days.forEachIndexed { i, d ->
-                    val x0 = (at / 100.0 * w).toFloat(); val sw = (d.planned / 100.0 * w).toFloat()
-                    drawRect(cs.primary.copy(alpha = if (d.fixed) .30f else .20f), Offset(x0, top), Size(sw, hh))
-                    val uw = if (d.planned > 0) (d.used / d.planned * sw).toFloat().coerceAtMost(sw) else 0f
-                    if (uw > 0f) drawRect(cs.primary, Offset(x0, top), Size(uw, hh))
-                    if (d.state == "today") drawRect(cs.primary.copy(alpha = .75f), Offset(x0, top), Size(sw, hh), style = Stroke(2.dp.toPx()))
-                    if (i > 0) drawRect(cs.surfaceVariant, Offset(x0 - 1.dp.toPx(), top), Size(2.dp.toPx(), hh))
-                    at += d.planned
-                }
-            }
-            var at = 0.0
-            days.forEachIndexed { i, d ->
-                val x0 = (at / 100.0 * w).toFloat(); val sw = (d.planned / 100.0 * w).toFloat()
-                run {
-                    val cx = x0 + sw / 2; val ly = rows.getOrElse(i) { 0 } * rowH.toPx()
-                    paint.textSize = 11.sp.toPx(); paint.color = argb(if (d.state == "today") cs.primary else txt); paint.isFakeBoldText = d.state == "today"
-                    drawContext.canvas.nativeCanvas.drawText(d.name + if (d.fixed) "•" else "", cx, top + hh + 16.dp.toPx() + ly, paint)
-                    paint.color = argb(ink); paint.isFakeBoldText = true
-                    val v = if (d.state == "past") d.used else d.planned
-                    drawContext.canvas.nativeCanvas.drawText((if (v >= 10 || v == 0.0) v.toInt().toString() else v.toString()) + "%", cx, top + hh + 31.dp.toPx() + ly, paint)
-                }
-                at += d.planned
-                if (i < days.size - 1 && (d.state != "past" && !d.start)) {
-                    val kx = (at / 100.0 * w).toFloat(); val kw = 22.dp.toPx(); val kh = 44.dp.toPx(); val active = drag == i
-                    val r = androidx.compose.ui.geometry.RoundRect(kx - kw / 2, top + hh / 2 - kh / 2, kx + kw / 2, top + hh / 2 + kh / 2, CornerRadius(12.dp.toPx()))
-                    drawRoundRect(androidx.compose.ui.graphics.Color.Black.copy(alpha = .12f), Offset(r.left, r.top + 2.dp.toPx()), Size(kw, kh), CornerRadius(12.dp.toPx()))
-                    drawRoundRect(cs.surfaceVariant, Offset(r.left, r.top), Size(kw, kh), CornerRadius(12.dp.toPx()))
-                    drawRoundRect(if (d.fixed || active) cs.primary else cs.outline, Offset(r.left, r.top), Size(kw, kh), CornerRadius(12.dp.toPx()), style = Stroke(1.5.dp.toPx()))
-                    val gc = if (d.fixed || active) cs.primary else txt
-                    drawLine(gc, Offset(kx - 3.dp.toPx(), top + hh / 2 - 8.dp.toPx()), Offset(kx - 3.dp.toPx(), top + hh / 2 + 8.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
-                    drawLine(gc, Offset(kx + 3.dp.toPx(), top + hh / 2 - 8.dp.toPx()), Offset(kx + 3.dp.toPx(), top + hh / 2 + 8.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
-                    if (active && tip.isNotEmpty()) {
-                        paint.textSize = 12.sp.toPx(); paint.isFakeBoldText = true
-                        val tw = paint.measureText(tip) + 18.dp.toPx(); val tx = kx.coerceIn(tw / 2, w - tw / 2)
-                        drawRoundRect(ink, Offset(tx - tw / 2, 0f), Size(tw, 22.dp.toPx()), CornerRadius(8.dp.toPx()))
-                        paint.color = argb(cs.surfaceVariant); drawContext.canvas.nativeCanvas.drawText(tip, tx, 15.dp.toPx(), paint)
-                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(shown, style = T.label.copy(fontSize = fit(if (shown.length > 3) 2.8f else 2.2f), letterSpacing = 0.sp, fontWeight = FontWeight.Bold), color = ink, maxLines = 1, softWrap = false)
                 }
             }
         }
-        val head = listOfNotNull(
-            "${p.left.toInt()}% left" + (if (res.autoDays > 0) " · the ${res.autoDays} day${if (res.autoDays > 1) "s" else ""} without a pin share it evenly, ${res.autoEach}% each" else ""),
-            if (res.over) "Your pins are more than what is left, so they are scaled down" else if (res.leftover > 0) "${res.leftover}% is not planned on any day" else null,
-            if (p.unknown > 0) "${p.unknown.toInt()}% was used before Hearth started watching this week" else null,
-        ).joinToString(". ") + "."
-        Txt(head, T.small, muted = true)
     }
+}
+
+/** What the bars mean, in words next to a small sample. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WeekLegend(chosen: Boolean) {
+    val cs = MaterialTheme.colorScheme
+    @Composable fun item(text: String, box: Modifier) = Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).then(box)); Spacer(Modifier.width(8.dp)); Txt(text, T.small, muted = true) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        item("Used", Modifier.background(cs.primary))
+        item("Planned", Modifier.border(1.5.dp, cs.outlineVariant, RoundedCornerShape(3.dp)))
+        if (chosen) item("Planned by you", Modifier.border(1.5.dp, cs.primary, RoundedCornerShape(3.dp)))
+    }
+}
+
+/** "You used 61% this week. 39% left until Sunday." and, only when it matters, what else there is to know. */
+private fun weekSentence(p: WeekPlan, resetsAt: Long?): String {
+    val left = Math.round(p.left).toInt().coerceIn(0, 100)
+    val now = System.currentTimeMillis()
+    val at = resetsAt?.takeIf { it > now }?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()) }
+    val until = when {
+        at == null -> p.days.lastOrNull()?.let { FULL_DAYS[it.wd] } ?: "the reset"
+        at.toLocalDate() == java.time.LocalDate.now() -> "later today"
+        else -> at.dayOfWeek.getDisplayName(JTextStyle.FULL, Locale.ENGLISH)
+    }
+    return listOfNotNull(
+        "You used ${100 - left}% this week. $left% left until $until.",
+        if (p.over) "The days you planned add up to more than what is left, so they were made smaller." else if (p.leftover >= 1) "${Math.round(p.leftover)}% is not planned on any day." else null,
+        if (p.unknown >= 1) "${Math.round(p.unknown)}% was used before Hearth started watching this week." else null,
+    ).joinToString(" ")
 }
 
 @Composable
@@ -360,26 +329,44 @@ private fun WeekPlanCard() {
         }
     }
     Card {
-        Txt("Your week, day by day", T.body.copy(fontWeight = FontWeight.SemiBold))
+        Txt("Your week", T.body.copy(fontWeight = FontWeight.SemiBold))
         val p = plan
         if (p == null) { Txt(err ?: "Loading…", T.small, muted = true, modifier = Modifier.padding(top = 8.dp)); return@Card }
         if (p.unavailable != null) { Txt(p.unavailable, T.small, muted = true, modifier = Modifier.padding(top = 8.dp)); return@Card }
-        Txt("Drag to plan your week, or tap a day.", T.small, muted = true)
-        Spacer(Modifier.height(10.dp))
-        WeekSlider(p, onPin = { d, v -> save(d, v) }, onTap = { sel = it })
         Spacer(Modifier.height(4.dp))
-        err?.let { Txt(it, T.small, color = cs.error) }
+        Txt(weekSentence(p, Ui.usage?.week?.resetsAt), T.body)
+        Spacer(Modifier.height(16.dp))
+        WeekColumns(p) { sel = it }
+        Spacer(Modifier.height(8.dp))
+        WeekLegend(p.days.any { it.fixed })
+        Spacer(Modifier.height(8.dp))
+        Txt("Tap a day that is still to come to plan it.", T.small, muted = true)
+        err?.let { Spacer(Modifier.height(8.dp)); Txt(it, T.small, color = cs.error) }
     }
     sel?.let { d ->
-        var text by remember(d.wd) { mutableStateOf(((d.target ?: Math.round(d.planned).toDouble())).let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() }) }
-        val full = listOf("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")[d.wd]
+        val least = Math.ceil(d.used).toInt().coerceIn(0, 100)   // a day cannot get less than what it already used
+        var want by remember(d.wd) { mutableIntStateOf(Math.round(d.target ?: d.planned).toInt().coerceIn(least, 100)) }
+        fun step(by: Int) { val next = if (by > 0) (want / 5 + 1) * 5 else ((want + 4) / 5 - 1) * 5; want = next.coerceIn(least, 100) }   // to the next multiple of five
+        @Composable fun round(glyph: String, desc: String, on: Boolean, press: () -> Unit) =
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).border(1.dp, if (on) cs.outlineVariant else cs.outline, RoundedCornerShape(50)).clickable(enabled = on, role = androidx.compose.ui.semantics.Role.Button, onClick = press), contentAlignment = Alignment.Center) { Glyph(glyph, 24.dp, if (on) cs.primary else cs.onSurfaceVariant, desc) }
         androidx.compose.material3.AlertDialog(
-        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            containerColor = cs.surfaceVariant,
             onDismissRequest = { sel = null },
-            title = { Txt(full, T.h2) },
-            text = { Column { Txt("Share of the whole week for this day (percent).", T.small, muted = true); Spacer(Modifier.height(8.dp)); Field(text, { text = it.filter { ch -> ch.isDigit() || ch == '.' }.take(5) }, "e.g. 20", number = true) } },
-            confirmButton = { TextAction("Pin") { text.toDoubleOrNull()?.takeIf { it in 0.0..100.0 }?.let { save(d, it) } } },
-            dismissButton = { Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) { if (d.fixed) TextAction("Share evenly") { save(d, null) }; TextAction("Close") { sel = null } } },
+            title = { Txt("Plan ${FULL_DAYS[d.wd]}", T.h2) },
+            text = { Column {
+                Txt("How much of your week may ${FULL_DAYS[d.wd]} use?" + (if (d.used >= 1) " It already used ${wholePct(d.used)}." else ""), T.body)
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    round("minus", "Less", want > least) { step(-1) }
+                    Txt("$want%", T.title.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), modifier = Modifier.weight(1f).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
+                    round("plus", "More", want < 100) { step(1) }
+                }
+                Spacer(Modifier.height(16.dp))
+                if (d.fixed) TextAction("Automatic") { save(d, null) }
+                Txt(if (d.fixed) "Automatic shares what is left evenly over the days." else "Now automatic: what is left is shared evenly over the days.", T.small, muted = true)
+            } },
+            confirmButton = { TextAction("Save") { save(d, want.toDouble()) } },
+            dismissButton = { TextAction("Cancel") { sel = null } },
         )
     }
 }
@@ -410,7 +397,8 @@ fun NowScreen() {
             listOfNotNull(ldt.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")), Ui.profile?.plan?.takeIf { it.isNotEmpty() }?.let { "Claude $it" }).joinToString(" · ")) {
             TextAction(if (Ui.busy) "Updating…" else "Refresh") { scope.launch { Ui.refresh(c, ask = true) } }
         }
-        Ui.error?.let {
+        val offline = !phoneOnline()   // then the banner at the top says it, and nothing here blames the computer
+        Ui.error?.takeIf { e -> !offline && !(e.startsWith("No usage data yet") && (u != null || (cost?.total ?: 0.0) > 0)) }?.let {   // never "no data" above real numbers
             Card { Txt(it, T.small, color = MaterialTheme.colorScheme.primary) }
         }
         var crash by remember { mutableStateOf(Store.crash(c)) }
@@ -419,12 +407,12 @@ fun NowScreen() {
             Spacer(Modifier.height(4.dp))
             Txt("Sorry about that. Send the details, and it gets fixed.", T.small, muted = true)
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionRow {
                 TextAction("Report") { Ui.supportDraft = "Hearth closed by itself.\n\nPhone app: ${Updates.current(c)} · Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL}\n\n$crash"; Ui.openSupport = true; Ui.tab = 3; Store.setCrash(c, ""); crash = "" }
                 TextAction("Close") { Store.setCrash(c, ""); crash = "" }
             }
         }
-        ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp), scroll = true) {   // one row that scrolls sideways
             HOME_RANGES.forEach { (v, l) -> Chip(l, range == v) { range = v; Store.setHomeRange(c, v) } }
         }
         LaunchedEffect(Unit) { if (Toys.holiday() != null && Store.holidayShown(c) != java.time.LocalDate.now().toString()) { Store.setHolidayShown(c, java.time.LocalDate.now().toString()); Ui.burst++ } }
@@ -437,12 +425,12 @@ fun NowScreen() {
             Ring(s?.at(now)?.toFloat() ?: 0f, onClay = true)
             Spacer(Modifier.width(18.dp))
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Txt("SESSION LIMIT", T.label, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = .8f))
+                Txt("SESSION LIMIT", T.label, color = MaterialTheme.colorScheme.onPrimary)
                 if (s == null) Txt("No data yet", T.body, color = MaterialTheme.colorScheme.onPrimary) else {
                     val r = s.resetsAt
                     Txt(if (r != null && r > now) "Resets in ${dur(r - now)}" else "Fresh window", T.body.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onPrimary)
                     val pc = pace(s, SESSION_MS, now)
-                    paceWord(s, pc)?.let { w -> Txt(if (pc?.hitsAt != null) "$w · limit in ${dur(pc.hitsAt - now)}" else w, T.small, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = .85f)) }
+                    paceWord(s, pc)?.let { w -> Txt(if (pc?.hitsAt != null) "$w · limit in ${dur(pc.hitsAt - now)}" else w, T.small, color = MaterialTheme.colorScheme.onPrimary) }
                 }
             }
         }
@@ -451,8 +439,8 @@ fun NowScreen() {
             val wr = w?.resetsAt
             val weekShown by androidx.compose.animation.core.animateIntAsState(w?.at(now)?.toInt() ?: 0, androidx.compose.animation.core.tween(700, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "week")   // the number counts to its new value
             Tile("Week", if (w == null) "–" else "$weekShown%", if (wr != null && wr > now) "resets in ${dur(wr - now)}" else null, Modifier.weight(1f).fillMaxHeight())
-            val apiShown by androidx.compose.animation.core.animateIntAsState(cost?.total?.toInt() ?: 0, androidx.compose.animation.core.tween(800, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "api")
-            Tile("API value", cost?.let { "$" + "%,d".format(apiShown) } ?: "–", rangeLabel(range), Modifier.weight(1f).fillMaxHeight())
+            val apiShown by androidx.compose.animation.core.animateFloatAsState(cost?.total?.toFloat() ?: 0f, androidx.compose.animation.core.tween(800, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "api")
+            Tile("Would cost via API", cost?.let { cc -> money(if (apiShown == cc.total.toFloat()) cc.total else apiShown.toDouble()) } ?: "–", "${rangeLabel(range)}, included in your plan", Modifier.weight(1f).fillMaxHeight())
         }
         WeekPlanCard()
         FunFactsCard(cost?.raw, rangeLabel(range))
@@ -488,7 +476,7 @@ fun NowScreen() {
         Row(Modifier.fillMaxWidth().panel(RoundedCornerShape(18.dp)).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(if (ok) androidx.compose.ui.graphics.Color(0xFF4CAF7D) else MaterialTheme.colorScheme.onSurfaceVariant))
             Spacer(Modifier.width(10.dp))
-            Txt(if (u == null) "Waiting for the first numbers" else if (ok) "Online · updated ${ago(u.at, now)}" else "Can't reach your computer right now", T.small, muted = true)
+            Txt(if (u == null) "Waiting for the first numbers" else if (ok) "Online · updated ${ago(u.at, now)}" else if (offline) "Your phone is offline" else "Can't reach your computer right now", T.small, muted = true)
         }
         if (u != null) Txt("Same limits as /usage in Claude Code.", T.small, muted = true)
     }
@@ -531,7 +519,7 @@ fun Chart(data: List<Sample>, from: Long, to: Long, modifier: Modifier = Modifie
     }
 }
 
-fun modelName(id: String): String? = Regex("(opus|sonnet|haiku)-(\\d+)(?:-(\\d{1,2}))?(?!\\d)", RegexOption.IGNORE_CASE).find(id)?.let { m ->
+fun modelName(id: String): String? = Regex("(opus|sonnet|haiku|fable)-(\\d+)(?:-(\\d{1,2}))?(?!\\d)", RegexOption.IGNORE_CASE).find(id)?.let { m ->
     m.groupValues[1].replaceFirstChar { it.uppercase() } + " " + m.groupValues[2] + (m.groupValues[3].takeIf { it.isNotEmpty() }?.let { ".$it" } ?: "") }
 fun tokensShort(n: Long) = when { n >= 1_000_000 -> "%.1fM".format(n / 1e6); n >= 1_000 -> "${n / 1000}k"; else -> n.toString() }
 
@@ -553,30 +541,41 @@ fun HistoryScreen() {
         }
     }
     Screen {
-        Header("History", "Every chat, every computer")
+        Header("History", "Every chat on every computer. The amount is what a chat would cost via the API; it is included in your plan.")
         ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("All", "This week", "Costliest").forEachIndexed { i, s -> Chip(s, filter == i) { filter = i } }
+            listOf("All", "This week", "Costliest", "Pinned").forEachIndexed { i, s -> Chip(s, filter == i) { filter = i } }
         }
         val startToday = java.time.LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val shown = chats.filter { filter != 1 || it.mtime >= now - 7 * 86_400_000L }.let { l -> if (filter == 2) l.sortedByDescending { it.tokens }.take(30) else l.sortedByDescending { it.mtime } }.take(80)
-        val groups = shown.groupBy { when { filter == 2 -> "Costliest"; it.mtime >= startToday -> "Today"; it.mtime >= startToday - 86_400_000L -> "Yesterday"; it.mtime >= now - 7 * 86_400_000L -> "This week"; else -> "Earlier" } }
+        val shown = remember(chats, filter, now, Ui.chatPrefsRev) {
+            when (filter) {
+                1 -> chats.filter { it.mtime >= now - 7 * 86_400_000L }.sortedByDescending { it.mtime }
+                2 -> chats.sortedWith(compareByDescending<Sess> { it.cost }.thenByDescending { it.tokens }).take(30)
+                3 -> chats.filter { Store.pinned(c, it.id) }.sortedByDescending { it.mtime }
+                else -> chats.sortedByDescending { it.mtime }
+            }.take(80)
+        }
+        val groups = shown.groupBy { when { filter == 2 -> "Costliest"; filter == 3 -> "Pinned"; it.mtime >= startToday -> "Today"; it.mtime >= startToday - 86_400_000L -> "Yesterday"; it.mtime >= now - 7 * 86_400_000L -> "This week"; else -> "Earlier" } }
         groups.forEach { (g, items) ->
             Label(g)
             items.forEach { x ->
-                val work = x.running || x.busy
-                val shape = RoundedCornerShape(18.dp)
-                Row(Modifier.fillMaxWidth().panel(shape).padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(9.dp).clip(RoundedCornerShape(50)).background(if (work) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline))
-                    Spacer(Modifier.width(14.dp))
+                Row(Modifier.fillMaxWidth().panel(RoundedCornerShape(18.dp)).padding(16.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(x.title, style = T.body.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        Txt(listOfNotNull(x.cwd.trimEnd('/').substringAfterLast('/').ifEmpty { null }, modelName(x.model), if (work) "working now" else dur(now - x.mtime) + " ago").joinToString(" · "), T.small.copy(fontSize = 13.sp), muted = true)
+                        Txt(Store.chatName(c, x.id).ifBlank { x.title }, T.body.copy(fontWeight = FontWeight.SemiBold), maxLines = 2)
+                        Spacer(Modifier.height(4.dp))
+                        Txt(listOfNotNull(x.cwd.trimEnd('/').substringAfterLast('/').ifEmpty { null }, modelName(x.model), if (x.running || x.busy) "working now" else age(now - x.mtime)).joinToString(" · "), T.small, muted = true)
                     }
-                    if (x.tokens > 0) Txt(tokensShort(x.tokens), T.small, muted = true)
+                    if (x.tokens > 0) {
+                        Spacer(Modifier.width(16.dp))
+                        Column(horizontalAlignment = Alignment.End) {
+                            if (x.cost > 0) Txt(money(x.cost), T.small.copy(fontWeight = FontWeight.SemiBold))
+                            Txt(tokensShort(x.tokens) + " tokens", T.small, muted = true)
+                        }
+                    }
                 }
             }
         }
         if (chats.isEmpty()) Txt("No chats yet. Start one from the Chats tab: pick a project and write what you want done.", T.small, muted = true)
+        else if (shown.isEmpty()) Txt(if (filter == 3) "No pinned chats. Press and hold a chat in the Chats tab to pin it." else "No chats this week.", T.small, muted = true)
         Spacer(Modifier.height(6.dp))
         Txt("Limits over time", T.h2)
         Txt("Sampled every time the app or a widget refreshes", T.small, muted = true)
@@ -599,9 +598,9 @@ fun HistoryScreen() {
         if (data.isNotEmpty()) {
             var hits = 0
             data.zipWithNext { p, n -> if (p.s < 90 && n.s >= 90) hits++ }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                listOf("Peak session" to "${data.maxOf { it.s }.toInt()}%", "Peak week" to "${data.maxOf { it.w }.toInt()}%", "Hit 90%+" to "$hits×").forEach { (k, v) ->
-                    Card(Modifier.weight(1f)) { Label(k); Spacer(Modifier.height(6.dp)); Txt(v, T.h2) }
+            Card {
+                listOf("Highest session" to "${data.maxOf { it.s }.toInt()}%", "Highest week" to "${data.maxOf { it.w }.toInt()}%", "Went over 90%" to (if (hits == 1) "once" else "$hits times")).forEach { (k, v) ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) { Txt(k, T.body, modifier = Modifier.weight(1f)); Spacer(Modifier.width(16.dp)); Txt(v, T.body.copy(fontWeight = FontWeight.SemiBold)) }
                 }
             }
             val zone = ZoneId.systemDefault()
@@ -655,7 +654,7 @@ fun WidgetsScreen() {
                 Spacer(Modifier.height(12.dp))
                 Preview(cfg, s, Ui.usage)
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                ActionRow {
                     TextAction("Customize") { c.startActivity(Intent(c, WidgetConfigActivity::class.java).putExtra("shape", s.name)) }
                     TextAction("Add to home screen") { pin(c, s) }
                 }
@@ -762,7 +761,7 @@ private fun SkillsCard() {
             (if (all) l else l.filter { it.src == "yours" || it.src == "your Claude account" }.ifEmpty { l }.take(8)).forEach { k ->
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(end = 8.dp)) { Txt("/" + k.name, T.body); Txt(k.src + if (k.desc.isNotEmpty()) " · " + k.desc else "", T.small, muted = true) }
-                    if (k.own) TextAction("Remove") { val m = machine() ?: return@TextAction; scope.launch { runCatching { withContext(Dispatchers.IO) { Shares.postJson(m, "/tools/skills/remove", org.json.JSONObject().put("name", k.name)) } }.onSuccess { load() }.onFailure { msg = it.message ?: "Couldn't remove" } } }
+                    if (k.own) TextAction("Remove", danger = true) { val m = machine() ?: return@TextAction; scope.launch { runCatching { withContext(Dispatchers.IO) { Shares.postJson(m, "/tools/skills/remove", org.json.JSONObject().put("name", k.name)) } }.onSuccess { load() }.onFailure { msg = it.message ?: "Couldn't remove" } } }
                 }
             }
             if (l.size > 8 && !all) { Spacer(Modifier.height(6.dp)); TextAction("Show all ${l.size}") { all = true } }
@@ -846,7 +845,7 @@ private fun ApiKeysCard() {
         fresh?.let { k ->
             Txt("Copy your key now. It is shown only once.", T.body.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.primary)
             Txt(k, T.small.copy(fontFamily = FontFamily.Monospace), modifier = Modifier.padding(vertical = 6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            ActionRow {
                 TextAction("Copy") { (c.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Hearth key", k)); msg = "Key copied" }
                 TextAction("Done") { fresh = null }
             }
@@ -856,15 +855,16 @@ private fun ApiKeysCard() {
         if (keys == null || keys.length() == 0) Txt("No keys yet. Make one to let an app of yours use Claude through this server.", T.small, muted = true)
         else for (i in 0 until keys.length()) {
             val k = keys.getJSONObject(i); val id = k.getString("id")
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                Column {
                     Txt(k.getString("name"), T.body)
                     val ms = k.getJSONArray("models"); val lim = k.optInt("perDay")
                     Txt(k.getString("kind") + " · …" + k.getString("ends") + " · " + (0 until ms.length()).joinToString("/") { ms.getString(it) } + (if (k.optLong("expiresAt") > 0) " · until " + java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT).format(java.util.Date(k.getLong("expiresAt"))) else "") + (if (lim > 0) " · ${k.optInt("usedToday")}/$lim today" else " · ${k.optInt("usedToday")} today") + (if (k.optDouble("weekStopPct") > 0) " · stops at ${k.optInt("weekStopPct")}% week" else "") + (if (k.optInt("sessionStopPct") > 0) " · ${k.optInt("sessionStopPct")}% session" else "") + (if (k.optString("session", "none") != "none") " · remembers" else "") + (if (k.optBoolean("revoked")) " · revoked" else ""), T.small, muted = true)
                 }
-                if (!k.optBoolean("revoked")) TextAction("Revoke") { post("/admin/apikeys/revoke", JSONObject().put("id", id)) }
-                Spacer(Modifier.width(12.dp))
-                TextAction("Delete") { post("/admin/apikeys/delete", JSONObject().put("id", id)) }
+                ActionRow {
+                    if (!k.optBoolean("revoked")) TextAction("Revoke") { post("/admin/apikeys/revoke", JSONObject().put("id", id)) }
+                    TextAction("Delete", danger = true) { post("/admin/apikeys/delete", JSONObject().put("id", id)) }
+                }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -931,7 +931,7 @@ private fun PermissionsCard() {
         v.rules.forEach { r ->
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
                 Txt(r.label, T.small.copy(fontFamily = FontFamily.Monospace), modifier = Modifier.weight(1f))
-                TextAction("Remove") { save(org.json.JSONObject().put("removeRule", r.id)) }
+                TextAction("Remove", danger = true) { save(org.json.JSONObject().put("removeRule", r.id)) }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -968,7 +968,7 @@ private fun MemoryCard() {
         Txt("${i.availableMb} MB free of ${i.totalMb} MB. Using ${i.usedMb} MB now. " + (if (want != null) "Limit for $cur%: about $want MB." else "No limit of its own."), T.small, muted = true)
         if (picked != null && picked != i.pct) {
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            ActionRow {
                 Button(if (i.canRestart) "Save and restart" else "Save") {
                     val m = machine() ?: return@Button; val v = picked ?: return@Button
                     scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.setMemory(m, v, i.canRestart) } }.onSuccess { info = i.copy(pct = v); picked = null; msg = "" }.onFailure { msg = it.message ?: "Couldn't save" } }
@@ -1026,12 +1026,10 @@ fun SettingsScreen() {
             var sIcon by remember { mutableStateOf(Store.statusIcon(c)) }
             Row2("Live usage in the status bar", "Off: the live usage only shows when you pull the notification bar down. Messages from Claude always ring.") { Switch(sIcon, { sIcon = it; Store.setStatusIcon(c, it) }) }
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            ActionRow {
                 TextAction("Background access") {
                     runCatching { c.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + c.packageName))) }
                 }
-                }
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 TextAction("Test call") {
                     Calls.ring(c, Store.machines(c).firstOrNull() ?: Machine("test", "", 47601, ""),
                         CallEvent(System.currentTimeMillis(), "permission", "", "Test session", "", "Bash: npm test", 0, "", "test"))
@@ -1042,11 +1040,11 @@ fun SettingsScreen() {
             }
             Spacer(Modifier.height(6.dp))
         }
-        Fold("bell", "Alerts") {
+        Fold("gauge", "Alerts") {
             Spacer(Modifier.height(10.dp))
             Txt("Notify when usage crosses", T.body)
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp), multi = true) {
                 listOf(50, 75, 90, 100).forEach { v ->
                     Chip("$v%", v in thr) {
                         thr = if (v in thr) thr - v else thr + v
@@ -1090,7 +1088,7 @@ fun SettingsScreen() {
                 Chip("Hearth", !Fx.m3) { Fx.m3 = false; Store.setM3(c, false) }
                 Chip("Material 3", Fx.m3) { Fx.m3 = true; Store.setM3(c, true) }
             }
-            Txt("Material 3 is Google's design: tonal cards, round buttons and the standard navigation bar." + (if (Build.VERSION.SDK_INT >= 31) " With System colors it takes your wallpaper colors." else ""), T.small, muted = true)
+            Txt("Material 3 is Google's design: tonal cards, round buttons and a floating bar at the bottom." + (if (Build.VERSION.SDK_INT >= 31) " With System colors it takes your wallpaper colors." else ""), T.small, muted = true)
             Spacer(Modifier.height(6.dp))
             Row2(if (Fx.m3) "Frosted glass dock" else "Frosted glass", if (Fx.m3) "The floating bar at the bottom turns to frosted glass: the page shows through it, blurred. Turn off if the app feels slow." else "See-through panels. Turn off if the app feels slow.") { Switch(Fx.glass, { Fx.glass = it; Store.setGlass(c, it) }) }
             Row2("Animations", "Fades, slides and bounces. Off is the lightest.") { Switch(Fx.motion, { Fx.motion = it; Store.setMotion(c, it) }) }
@@ -1098,7 +1096,7 @@ fun SettingsScreen() {
         }
         Card { Row2("Simple view in chats", "Hides the tool and command details, so a chat only shows the conversation.") { var on by remember { mutableStateOf(Store.simpleView(c)) }; Switch(on, { on = it; Store.setSimpleView(c, it) }) } }
         Card { Row2("Full dashboard on Home", "Show everything the computer dashboard shows: totals, models, projects, tools and more, below the Home cards.") { var on by remember { mutableStateOf(Store.fullDashboard(c)) }; Switch(on, { on = it; Store.setFullDashboard(c, it) }) } }
-        Column(Modifier.appear().fillMaxWidth().panel(RoundedCornerShape(20.dp)).padding(horizontal = 18.dp, vertical = 6.dp)) {
+        Column(Modifier.appear().fillMaxWidth().panel(RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(Modifier.fillMaxWidth().clickable { sub = "widgets" }.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {   // looks like the folding cards, but opens its own page
                 Glyph("widget", 18.dp); Spacer(Modifier.width(8.dp)); Label("Widgets", Modifier.weight(1f))
                 Box(Modifier.size(48.dp), contentAlignment = Alignment.CenterEnd) { Glyph("chevr", 22.dp) }
@@ -1141,7 +1139,7 @@ fun SettingsScreen() {
             Spacer(Modifier.height(10.dp))
         }
                 }
-                "mods" -> ModsCard()
+                "mods" -> ModsCard { page = "updates" }
                 "routines" -> RoutinesPage()
                 "server" -> {
         SyncCard()
@@ -1163,10 +1161,12 @@ fun SettingsScreen() {
         PermissionsCard()
                 }
                 "help" -> {
-        Card { Head("tour", "Help", "The tour lights up each part and explains it. Setup walks you through connecting a server or computer again.") { TextAction("Tour") { Tour.start() }; TextAction("Setup") { Store.setOnboarded(c, false); Ui.tourRev++ } } }
+        Card { Head("tour", "Help", "The tour lights up each part and explains it. Setup walks you through connecting a server or computer again.")
+            ActionRow { TextAction("Tour") { Tour.start() }; TextAction("Setup") { Store.setOnboarded(c, false); Ui.tourRev++ } } }
         Card {
-            Head("support", "Support", "Found a bug, have a question or an idea? Write to us. We answer by email.") { Spacer(Modifier.width(6.dp)); Button("Contact", Modifier) { support = true } }
-            Spacer(Modifier.height(10.dp))
+            Head("support", "Support", "Found a bug, have a question or an idea? Write to us. We answer by email.")
+            Button("Contact", Modifier.fillMaxWidth()) { support = true }
+            Spacer(Modifier.height(16.dp))
             val warn = RoundedCornerShape(12.dp)
             Column(Modifier.fillMaxWidth().clip(warn).background(MaterialTheme.colorScheme.primary.copy(alpha = .10f)).border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .35f), warn).padding(12.dp)) {
                 Txt("No reply? Email hearth.support1@gmail.com and say what you did and saw.", T.small)

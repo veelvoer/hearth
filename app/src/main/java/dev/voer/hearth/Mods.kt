@@ -83,13 +83,14 @@ object PhoneMods {
 private fun Color.compositeOver(bg: Color): Color { val a = alpha; return Color(red * a + bg.red * (1 - a), green * a + bg.green * (1 - a), blue * a + bg.blue * (1 - a)) }
 
 @Composable
-fun ModsCard() {
+fun ModsCard(openUpdates: () -> Unit) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     val hub = remember { Store.machines(c).let { l -> l.firstOrNull { it.secure } ?: l.firstOrNull() } }
     var mods by remember { mutableStateOf<List<ModInfo>?>(null) }
     var problems by remember { mutableStateOf<List<String>>(emptyList()) }
     var err by remember { mutableStateOf("") }
+    var tooOld by remember { mutableStateOf(false) }   // the server does not know mods: nothing on this page can work before an update
     var paste by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf<String?>(null) }
     var selecting by remember { mutableStateOf(false) }
@@ -98,13 +99,20 @@ fun ModsCard() {
     var editing by remember { mutableStateOf<Pair<ModInfo, String>?>(null) }
     var editErr by remember { mutableStateOf("") }
     var editAsk by remember { mutableStateOf("") }
-    fun load() { if (hub == null) return; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.mods(hub) } }.onSuccess { (l, raw, pr) -> mods = l; problems = pr; err = "" ; PhoneMods.refresh(c) }.onFailure { err = "This server is too old for mods. Update it first." } } }
+    fun load() { if (hub == null) return; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.mods(hub) } }.onSuccess { (l, raw, pr) -> mods = l; problems = pr; err = ""; tooOld = false; withContext(Dispatchers.IO) { PhoneMods.refresh(c) } }.onFailure { tooOld = it is ApiException && it.code == 404; err = friendlyError(it, hub.name).substringBefore(" Your message") } } }
     LaunchedEffect(hub?.host) { load() }
     val file = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u -> if (u != null) scope.launch { val t = withContext(Dispatchers.IO) { runCatching { c.contentResolver.openInputStream(u)?.bufferedReader()?.readText() }.getOrNull() }; if (t != null) confirm = t else err = "Could not read that file." } }
     Card {
         Head("sparkle", "Mods", "A mod is one small file that changes how Hearth looks or works. On the phone a mod can change the accent colour, the page and card colours, the text colour and size, dark or light, the corners and the animations; the rest of a mod works in the computer app. They live on your server.")
         if (hub == null) { Txt("Connect a server first.", T.small, muted = true); return@Card }
+        if (tooOld) {
+            Txt("${hub.name} is too old for mods. Update it, and this page works.", T.body)
+            Spacer(Modifier.height(16.dp))
+            Button("Open Updates", Modifier.fillMaxWidth(), openUpdates)
+            return@Card
+        }
         if (err.isNotBlank()) Txt(err, T.small, color = MaterialTheme.colorScheme.primary)
+        if (mods == null && err.isNotBlank()) { TextAction("Try again") { err = ""; load() }; return@Card }
         val l = mods
         if (l == null) { Spacer(Modifier.height(8.dp)); Skeleton(48.dp, radius = 14.dp) }
         else if (l.isEmpty()) Txt("No mods yet. Ask the mod maker below, or add one from a friend.", T.small, muted = true)
@@ -162,7 +170,7 @@ fun ModsCard() {
                 confirmButton = { TextAction("Save") { val t = text; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.modSave(hub, m.id, t) } }.onSuccess { editing = null; load() }.onFailure { editErr = it.message ?: "Could not save." } } } },
                 dismissButton = { TextAction("Cancel") { editing = null } })
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(16.dp))
         ModMaker(hub, makerInput, { makerInput = it }) { load() }
     }
 }
@@ -176,8 +184,9 @@ private fun ModMaker(hub: Machine, input: String, setInput: (String) -> Unit, ch
     val log = remember { mutableStateListOf<Pair<Boolean, String>>() }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
-    Label("Mod maker (AI)")
+    Label("Mod maker (AI)"); Spacer(Modifier.height(4.dp))
     Txt("Say what you want changed: “make the accent blue”, “bigger text”. It writes a mod; you can switch it off any time.", T.small, muted = true)
+    Spacer(Modifier.height(8.dp))
     Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         log.forEach { (me, t) -> Txt(t, T.body.copy(fontWeight = if (me) FontWeight.SemiBold else FontWeight.Normal), muted = !me) }
         if (busy) Txt(status.ifBlank { "Working…" }, T.small, muted = true)
