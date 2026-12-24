@@ -461,7 +461,7 @@ object Relay {
             val t = o.optString("t")
             if (t == "session" && o.optString("id").isNotEmpty()) chat = o.optString("id")
             if (t == "end" || t == "fail") finished = true
-            val payload = when (t) { "session" -> o.optString("id"); "prefs" -> o.optString("call"); "queued" -> if (o.optBoolean("approval")) "approval:" + o.optString("to") else if (o.optBoolean("auto")) "auto:" + o.optString("to") else if (o.optBoolean("online")) "now" else "later"; "tool" -> o.optString("name") + "\u0000" + (o.optJSONObject("input")?.let { i -> listOf("command", "file_path", "pattern", "path", "url").firstNotNullOfOrNull { k -> i.optString(k).takeIf { v -> v.isNotBlank() } } }.orEmpty()) + "\u0000" + o.optString("id")
+            val payload = when (t) { "session" -> o.optString("id"); "prefs" -> o.optString("call"); "queued" -> if (o.optBoolean("approval")) "approval:" + o.optString("to") else if (o.optBoolean("auto")) "auto:" + o.optString("to") else if (o.optBoolean("online")) "now" else "later"; "tool" -> o.optString("name") + "\u0000" + (o.optJSONObject("input")?.let { i -> listOf("command", "file_path", "pattern", "path", "url").firstNotNullOfOrNull { k -> i.optString(k).takeIf { v -> v.isNotBlank() } } }.orEmpty()) + "\u0000" + o.optString("id") + "\u0000" + (o.optJSONObject("input")?.optString("description").orEmpty())
                 "result" -> o.optString("id") + "\u0000" + o.optString("text"); else -> o.optString("text") }
             onEvent(t, payload, o.optBoolean("error"))
         }

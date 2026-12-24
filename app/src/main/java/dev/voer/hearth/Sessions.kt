@@ -561,6 +561,10 @@ fun ComputersCard() {
     var adding by remember { mutableStateOf(false) }
     var manual by remember { mutableStateOf(false) }
     fun commit(l: List<Machine>) { machines = l; Store.saveMachines(c, l); Ui.machinesRev++; CallService.sync(c) }
+    var dropPc by remember { mutableStateOf<Machine?>(null) }
+    dropPc?.let { mm -> androidx.compose.material3.AlertDialog(onDismissRequest = { dropPc = null }, containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        title = { Txt("Remove ${mm.name}?", T.h2) }, text = { Txt("This phone forgets it. The chats stay on that computer, and you can connect it again later.", T.body) },
+        confirmButton = { TextAction("Remove", danger = true) { dropPc = null; commit(machines - mm) } }, dismissButton = { TextAction("Cancel") { dropPc = null } }) }
     Card(Modifier.tourTarget("computers")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Head("server", "Computers and servers", "The computers and servers this phone talks to. Chats run on whichever you pick. Add one by tapping Connect next to a computer on your Wi-Fi, or with a server address and 6-digit code.", Modifier.weight(1f))
@@ -569,7 +573,7 @@ fun ComputersCard() {
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) { Txt(mm.name, T.body); Txt(if (mm.secure) "Server · ${mm.host}" else "Computer · ${mm.host}", T.small, muted = true) }
-                androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterEnd) { TextAction("Remove") { commit(machines - mm) } }
+                androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterEnd) { TextAction("Remove", danger = true) { dropPc = mm } }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -584,7 +588,7 @@ fun ComputersCard() {
             if (manual) AddComputer(null, flat = true) { r ->
                 if (r != null) { if (machines.isEmpty()) Store.setCallMe(c, true); commit(machines.filter { !(it.host == r.host && it.port == r.port) } + r); Toast.makeText(c, "Connected to ${r.name}", Toast.LENGTH_SHORT).show(); adding = false }
                 manual = false
-            } else Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) { TextAction("Enter the address myself") { manual = true }; TextAction("Cancel") { adding = false } }
+            } else ActionRow { TextAction("Enter the address myself") { manual = true }; TextAction("Cancel") { adding = false } }
         } else androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterStart) { TextAction("Add") { adding = true } }
     }
 }
@@ -724,7 +728,7 @@ private fun NewSession(machines: List<Machine>, back: () -> Unit, start: (Machin
                     Txt("Claude works in its own copy of the project on a new branch, so several chats can work at once. Merge it when done.", T.small, muted = true)
                 }
                 Spacer(Modifier.width(10.dp))
-                androidx.compose.material3.Switch(separate, { separate = it; wtProj = null })
+                Switch(separate, { separate = it; wtProj = null })
             }
             if (separate) { Spacer(Modifier.height(10.dp)); Field(wtBranch, { wtBranch = it }, "Branch name (optional)", mono = true) }
         }
@@ -852,7 +856,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
             title = { Txt("Remove ${w.branch}?", T.h2) },
             text = { androidx.compose.foundation.text.selection.DisableSelection { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Txt("This chat's copy of the project is deleted. The chat itself stays, but it can no longer change files." + (if (w.dirty) " It has uncommitted changes: they are thrown away." else "") + (if (w.ahead > 0 && dropBranch) " Its ${w.ahead} commit${if (w.ahead == 1) " is" else "s are"} not merged into ${w.base} yet and go with the branch." else ""), T.body)
-                Row(verticalAlignment = Alignment.CenterVertically) { androidx.compose.material3.Switch(dropBranch, { dropBranch = it }); Spacer(Modifier.width(10.dp)); Txt("Delete the branch too", T.small) }
+                Row(verticalAlignment = Alignment.CenterVertically) { Switch(dropBranch, { dropBranch = it }); Spacer(Modifier.width(10.dp)); Txt("Delete the branch too", T.small) }
             } } },
             confirmButton = { TextAction(if (w.dirty) "Remove and discard" else "Remove", danger = true) { removeAsk = false; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.removeWorktree(m, sess.cwd, w.path, dropBranch, w.dirty) } }.onSuccess { wtMsg = if (it.optBoolean("branchDeleted")) "Removed the folder and the branch ${w.branch}." else "Removed the folder. The branch ${w.branch} is kept."; wt = null }.onFailure { wtMsg = friendlyError(it, m.name) } } } },
             dismissButton = { TextAction("Cancel") { removeAsk = false } })
@@ -965,9 +969,9 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
                             "prefs" -> call = tx
                             "queued" -> err = if (tx.startsWith("approval:")) "Sent to ${tx.substringAfter(":")}. They have to approve it first, and may change it." else if (tx.startsWith("auto:")) "It runs at once: ${tx.substringAfter(":")} gave you full permission." else if (tx == "now") "Sent to your laptop. It runs there now. Progress appears here in a few seconds." else "Queued. It runs on your laptop as soon as it is online."
                             "delta" -> { val l = parts.lastOrNull(); if (l != null && !l.tool) parts[parts.size - 1] = Part(false, l.text + tx, at = l.at) else parts.add(Part(false, tx)) }
-                            "tool" -> { val f = tx.split('\u0000'); parts.add(Part(true, name = f.getOrElse(0) { "" }, detail = f.getOrElse(1) { "" }, id = f.getOrElse(2) { "" })) }
+                            "tool" -> { val f = tx.split('\u0000'); parts.add(Part(true, name = f.getOrElse(0) { "" }, detail = f.getOrElse(1) { "" }, id = f.getOrElse(2) { "" }, text = f.getOrElse(3) { "" })) }
                             "result" -> { val f = tx.split('\u0000', limit = 2); val i = parts.indexOfFirst { it.tool && it.id == f[0] }
-                                if (i >= 0) parts[i] = Part(true, name = parts[i].name, detail = parts[i].detail, id = parts[i].id, result = f.getOrElse(1) { "" }, err = e, at = parts[i].at) }
+                                if (i >= 0) parts[i] = Part(true, text = parts[i].text, name = parts[i].name, detail = parts[i].detail, id = parts[i].id, result = f.getOrElse(1) { "" }, err = e, at = parts[i].at) }
                             "done" -> if (e) err = tx.ifBlank { "Claude reported an error." }
                         }
                     }
@@ -1078,7 +1082,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
                 }
             }
             if (sess.id.isNotEmpty() && sharedChat) { IconAction("people", "Shared chat settings", Alignment.CenterEnd, 40.dp) { optionsOpen = true } }
-            if (sess.id.isNotEmpty() && !guest) { IconAction("phone", "Talk", Alignment.CenterEnd, 40.dp) { voice = true } }
+            if (sess.id.isNotEmpty() && !guest) { IconAction("call", "Talk", Alignment.CenterEnd, 40.dp) { voice = true } }
             // the model pill above the typing bar opens the same options; this button only stands in while an approval card hides that pill
             if (!guest && asks.any { it.kind == "permission" || (it.kind == "request" && it.forMember.isEmpty()) }) { IconAction("sliders", "Options", Alignment.CenterEnd, 40.dp) { options = true } }
         }
@@ -1144,7 +1148,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
                 spots[idx]?.forEach { DecisionLine(it) }
               }
             }
-            itemsIndexed(parts) { _, p -> if (p.tool) { if (!Store.simpleView(c) && !planTool(p.name, p.detail)) ToolCard(Ask.byTool(p.name, p.detail), p.name, p.detail, p.result, p.err, p.at) } else Column { MarkdownText(p.text); Txt(clock(c, p.at), T.small.copy(fontSize = 12.sp), muted = true) } }
+            itemsIndexed(parts) { _, p -> if (p.tool) { if (!Store.simpleView(c) && !planTool(p.name, p.detail)) ToolCard(p.text.ifBlank { Ask.byTool(p.name, p.detail) }, p.name, p.detail, p.result, p.err, p.at) } else Column { MarkdownText(p.text); Txt(clock(c, p.at), T.small.copy(fontSize = 12.sp), muted = true) } }
             spots[Int.MAX_VALUE]?.let { l -> item("decided") { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { l.forEach { DecisionLine(it) } } } }
             queued.forEachIndexed { qi, q -> item("q$qi") { Column {
                 Txt("Queued · " + q.take(80), T.small, muted = true)
