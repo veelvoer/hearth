@@ -58,7 +58,7 @@ fun Head(icon: String, title: String, tip: String? = null, modifier: Modifier = 
     Row(modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {   // at least 40dp, so the text under a heading never touches it
         Glyph(icon, 18.dp); Spacer(Modifier.width(8.dp)); Label(title, Modifier.weight(1f))
         androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterEnd) {   // everything at the right end hugs the right edge
-            if (tip != null) InfoDot(title, tip)
+            if (tip != null) { InfoDot(title, tip); Spacer(Modifier.width(8.dp)) }
             trailing()
         }
     }

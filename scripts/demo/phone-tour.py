@@ -129,7 +129,7 @@ def light():
     tab('Chats'); tap('Why is the export so slow', False, 2); time.sleep(2); shot('86-light-chat'); sh('shell', 'cmd', 'uimode', 'night', 'yes'); time.sleep(2)
 def offline():
     sh('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable'); time.sleep(12); tab('Chats'); shot('90-offline-chats'); check('chats stay in the list without internet', bool(find('Fix login form', False))); tap('Why is the export so slow', False, 2, must=False); time.sleep(3); shot('92-offline-chat'); check('a chat opened before can be read without internet', see('progress bar', 5)); tab('Home'); shot('91-offline-home'); sh('shell', 'cmd', 'connectivity', 'airplane-mode', 'disable'); time.sleep(10)
-sh('shell', 'cmd', 'uimode', 'night', 'yes'); sh('shell', 'pm', 'grant', PKG, 'android.permission.POST_NOTIFICATIONS'); sh('logcat', '-c')
+sh('shell', 'cmd', 'uimode', 'night', 'yes'); sh('shell', 'pm', 'grant', PKG, 'android.permission.POST_NOTIFICATIONS'); sh('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1'); sh('logcat', '-c')   # the emulator's own home screen sometimes hangs and would cover the app; crashes of Hearth are still found in the log
 for f in (first, chats, chat, approve, new, homes, settings, big, light, offline): print('==', f.__name__, flush=True); section(f.__name__, f)
 log = sh('logcat', '-d', '-b', 'crash').decode('utf8', 'replace'); mine = PKG in log
 if mine: open(f'{OUT}/crash.txt', 'w').write(log); fail('the app crashed, see crash.txt')
