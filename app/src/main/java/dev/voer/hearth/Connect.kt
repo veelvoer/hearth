@@ -24,6 +24,20 @@ fun FindComputers(flat: Boolean = false, onConnected: (List<Machine>) -> Unit) {
     var msg by remember { mutableStateOf("") }
     fun scan() { scope.launch { scanning = true; msg = ""; found = withContext(Dispatchers.IO) { Relay.discover(appC, thorough = true) }; scanning = false } }
     LaunchedEffect(Unit) { scan() }
+    // Wi-Fi that comes on (or changes) while this screen is open: look again by itself
+    DisposableEffect(Unit) {
+        val cm = appC.getSystemService(android.net.ConnectivityManager::class.java)
+        fun wifi(n: android.net.Network) = cm.getNetworkCapabilities(n)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+        @Suppress("DEPRECATION") val had = runCatching { cm.allNetworks.filter { wifi(it) }.toSet() }.getOrDefault(emptySet())
+        val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                if (network in had) return
+                scope.launch { kotlinx.coroutines.delay(800); while (scanning) kotlinx.coroutines.delay(200); if (found.isNullOrEmpty()) scan() }
+            }
+        }
+        runCatching { cm.registerNetworkCallback(android.net.NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).build(), cb) }
+        onDispose { runCatching { cm.unregisterNetworkCallback(cb) } }
+    }
     fun ask(m: Machine) {
         scope.launch {
             waiting = m; msg = ""
