@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::UnboundedSender;
 
+/// Modes in which Claude asks before it runs a command: the only ones for a chat a limited key started.
+pub const SAFE_MODES: [&str; 3] = ["plan", "manual", "acceptEdits"];
 pub const MODES: [&str; 6] = ["acceptEdits", "auto", "plan", "manual", "dontAsk", "bypassPermissions"];
 pub const ASK_PROMPT: &str = "When you need the user to choose between options or make a decision, call the mcp__meter__ask_user tool (2-4 short options) instead of writing the options in your reply, then continue with their answer.";
 pub const BUGS_PROMPT: &str = "The user keeps a list of bugs and requests that came in as support mail. When they ask you to fix the bugs (or look at the list), call mcp__meter__bug_list (it shows the support mails on the list and everything else on the user's Google Tasks list), work through the open items one by one in the right project, and call mcp__meter__bug_fixed with the item's id after you did it: that checks it off. Never email anyone about them.";
@@ -180,6 +182,7 @@ impl Relay {
     /// What a device sends (mode, model, effort: present, even empty = the default) is kept for the chat; what it leaves out comes from the chat.
     pub fn sync_run_prefs(&self, sid: &str, b: &mut Value) {
         let p = self.get_prefs(sid);
+        if limited_now() && !b.s("mode").is_empty() && !SAFE_MODES.contains(&b.s("mode").as_str()) { set(b, "mode", json!("acceptEdits")); }
         let mut keep = serde_json::Map::new();
         for k in ["mode", "model", "effort"] {
             match b.get(k) {
@@ -538,8 +541,8 @@ pub fn limited_denied(method: &str, parts: &[String]) -> bool {
     let p0 = parts.first().map(|s| s.as_str()).unwrap_or(""); let p2 = parts.get(2).map(|s| s.as_str()).unwrap_or("");
     let write = method != "GET";
     matches!(p0, "admin" | "mods" | "mcp" | "pair" | "sync" | "rooms-sync" | "agent" | "keys" | "inbox" | "support")
-        || (write && matches!(p0, "mcp-servers" | "tools" | "fs" | "shares" | "computers" | "projects" | "upload"))
-        || (p0 == "sessions" && matches!(p2, "import" | "share"))
+        || (write && matches!(p0, "mcp-servers" | "tools" | "fs" | "shares" | "computers" | "projects" | "routines" | "memory" | "templates"))
+        || (p0 == "sessions" && (matches!(p2, "import" | "share") || (write && matches!(p2, "auto" | "root" | "workflow" | "delete" | "restore"))))
 }
 
 impl Relay {

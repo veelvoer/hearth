@@ -144,8 +144,10 @@ function start(opts) {
   };
   /** What a limited key may not do: anything that changes the server, its tools, its keys or who can reach it. */
   const limitedDenied = (method, p) => ['admin', 'mods', 'mcp', 'pair', 'sync', 'rooms-sync', 'agent', 'keys', 'inbox', 'support'].includes(p[0])
-    || (method !== 'GET' && ['mcp-servers', 'tools', 'fs', 'shares', 'computers', 'projects', 'upload'].includes(p[0]))
-    || (p[0] === 'sessions' && ['import', 'share'].includes(p[2]));
+    || (method !== 'GET' && ['mcp-servers', 'tools', 'fs', 'shares', 'computers', 'projects', 'routines', 'memory', 'templates'].includes(p[0]))
+    || (p[0] === 'sessions' && (['import', 'share'].includes(p[2]) || (method !== 'GET' && ['auto', 'root', 'workflow', 'delete', 'restore'].includes(p[2]))));
+  /** Modes in which Claude may run commands without asking the owner: not for a chat a limited key started. */
+  const SAFE_MODES = ['plan', 'manual', 'acceptEdits'];
   const keysHttp = (method, id, name, scope, action) => {
     const list = Array.isArray(readCfg().keys) ? readCfg().keys : [];
     const pub = (l) => l.map((k) => ({ id: k.id, name: k.name, scope: k.scope === 'device' ? 'device' : 'limited', created: k.created, lastSeen: k.lastSeen || null, lastIp: k.lastIp || null }));
@@ -270,6 +272,7 @@ function start(opts) {
   /** Mode, model and effort of a chat live here, so every device uses the same: what a device sends is kept, what it leaves out comes from the chat. */
   const syncRunPrefs = (sid, b) => {
     const p = getPrefs(sid), keep = {};
+    if (limitedNow() && b.mode && !SAFE_MODES.includes(b.mode)) b.mode = 'acceptEdits';
     for (const k of ['mode', 'model', 'effort']) {
       const v = b[k];
       if (typeof v === 'string') { const ok = k === 'mode' ? MODES.includes(v) : k === 'model' ? models.validModel(v) : models.validEffort(v); if (ok && (p[k] || '') !== v) keep[k] = v; }
@@ -483,7 +486,7 @@ function start(opts) {
       // allowed for good, or this chat is on Full auto: no question
       if (tool === 'Bash') { const cmd = String((h.tool_input || {}).command || ''); const dr = denyRules().find((r) => cmd.includes(r.prefix)); if (dr) { logDecision({ tool, text: cmd.slice(0, 120), result: 'denied by your rule', rule: dr.label, chat: sid }); return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: 'Blocked by a rule you made in Hearth: "' + dr.label + '"' } } }; } }
       if (tool === 'Bash' && perms.anyMatch(allowRules(), tool, h.tool_input)) { logDecision({ tool, text: String((h.tool_input || {}).command || '').slice(0, 120), result: 'allowed by your rule', chat: sid }); return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } }; }
-      if (getPrefs(sid).auto === true && bypassOk()) { logDecision({ tool, text: describe(tool, h.tool_input), result: 'allowed (Full auto)', chat: sid }); return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } }; }
+      if (getPrefs(sid).auto === true && bypassOk() && !(job && job.limited)) { logDecision({ tool, text: describe(tool, h.tool_input), result: 'allowed (Full auto)', chat: sid }); return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } }; }
       // the same prompt can reach us twice (a hook in your Claude settings plus the one added for this run): share one question
       const key = sid + '|' + tool + '|' + JSON.stringify(h.tool_input || {});
       let shared = pendingByKey.get(key);
@@ -598,6 +601,8 @@ function start(opts) {
     let mode = MODES.includes(body.mode) ? body.mode : (publicMode ? 'auto' : 'acceptEdits');
     if (sidParam !== 'new' && getPrefs(sidParam).auto === true && bypassOk()) mode = 'bypassPermissions';   // a chat that is on Full auto stays on it, whatever the app sent (some models cannot judge by themselves in Auto and would ask)
     if (mode === 'bypassPermissions' && !bypassOk()) mode = 'auto';
+    const limitedRun = limitedNow() || body.limited === true;   // with a limited key every command waits for the owner's yes
+    if (limitedRun && !SAFE_MODES.includes(mode)) mode = 'acceptEdits';
     const settingsFile = path.join(dir, 'run-settings.json');
     const hookCmd = `curl -s -m ${Math.round(JOB_PERMISSION_WAIT_MS / 1000)} -X POST -H "Content-Type: application/json" --data-binary @- http://127.0.0.1:${port}/hook`;
     fs.mkdirSync(dir, { recursive: true });
@@ -666,7 +671,7 @@ function start(opts) {
     child.stdin.on('error', () => {});   // Claude may exit before it has read the prompt: that is the run's problem, it must never take the whole server down
     child.stdout.on('error', () => {});
     child.stdin.end(String(body.text || ''));  // the prompt goes in on stdin, never on the command line
-    const job = { onDone: [], key, sid: sidParam === 'new' ? '' : sidParam, child, events: [], listeners: new Set(), done: false, started: Date.now(), cwd, text: '', error: false, wantCall: null, wantKind: kind === 'talk' && sidParam === 'new' ? 'talk' : null, wantRoot: asRoot, rootLaunch, bugs: bugsOn, resumeBody: { mode: body.mode, model: body.model }, wantAuto: asRoot && body.mode === 'bypassPermissions' && bypassOk() };
+    const job = { onDone: [], limited: limitedRun, key, sid: sidParam === 'new' ? '' : sidParam, child, events: [], listeners: new Set(), done: false, started: Date.now(), cwd, text: '', error: false, wantCall: null, wantKind: kind === 'talk' && sidParam === 'new' ? 'talk' : null, wantRoot: asRoot, rootLaunch, bugs: bugsOn, resumeBody: { ...(limitedRun ? { limited: true } : {}), mode: body.mode, model: body.model }, wantAuto: asRoot && body.mode === 'bypassPermissions' && bypassOk() };
     jobs.set(key, job);
     if (agentSync) agentSync.kick('job-start');
     // "call me when it's done" typed into the chat sets the call preference for this chat
@@ -1466,6 +1471,7 @@ function start(opts) {
             return json(res, 200, { text: (on ? `The laptop (${on}) is online now.` : 'The laptop is offline; queued tasks run when it is next opened.') + (mine.length ? '\nWaiting tasks:\n' + mine.join('\n') : '\nNo tasks are waiting.') });
           }
           if (!job || !job.sid) return json(res, 200, { text: 'This only works inside a chat.' });
+          if (job.limited) return json(res, 200, { text: 'This chat was started with a limited key, so it cannot use the other computers.' });
           const relp = root ? path.relative(root, job.cwd) : '';
           work.push({ id: crypto.randomBytes(6).toString('hex'), session: job.sid, rel: relp, text: (root ? String(q.task || '').split(root).join(chathub.MARK) : String(q.task || '')).slice(0, 8000), mode: 'auto', model: '', call: getPrefs(job.sid).call, created: Date.now(), afterJob: job.key, fromServer: true, target: q.tool === 'run_on_computer' ? chosen : undefined });
           saveWork(); setTimeout(wake, 500);
@@ -1755,6 +1761,7 @@ function start(opts) {
           return json(res, 200, { path: dest, moved: true });
         }
         if (parts[0] === 'away') { writeCfg({ away: !!b.on }); return json(res, 200, { ok: true }); }
+        if (parts[0] === 'decision' && b.behavior !== 'deny' && limitedNow()) return json(res, 403, { error: 'This key is limited: the owner has to allow this on their own device.' });
         if ((parts[0] === 'answer' || parts[0] === 'decision') && !pending.has(b.req) && remotePending.has(b.req)) {
           const r = remotePending.get(b.req); remotePending.delete(b.req);
           const list = answersFor.get(r.name) || []; list.push({ req: b.req, value: parts[0] === 'answer' ? String(b.answer || '').slice(0, 2000) : b.behavior }); answersFor.set(r.name, list);
@@ -1925,7 +1932,9 @@ function start(opts) {
         if (parts[0] === 'sessions' && parts[2] === 'send') {
           const sidr = parts[1];
           if (sidr !== 'new') syncRunPrefs(sidr, b);
+          delete b.limited; if (limitedNow()) b.run = 'vps';   // a limited key never reaches your other computers
           const away = sidr !== 'new' && hubSync ? hubSync.findElsewhere(sidr) : null;
+          if (away && limitedNow()) return json(res, 403, { error: 'This key is limited: this chat runs on another computer.' });
           if (away) {   // this chat's files only exist on one of your computers: hand the message to it
             work.push({ id: crypto.randomBytes(6).toString('hex'), session: sidr, cwd: away.cwd, target: away.machine, text: String(b.text || '').slice(0, 20000), mode: MODES.includes(b.mode) ? b.mode : 'auto', model: b.model || '', effort: b.effort || '', call: getPrefs(sidr).call, kind: getPrefs(sidr).kind, created: Date.now() });
             saveWork(); wake();

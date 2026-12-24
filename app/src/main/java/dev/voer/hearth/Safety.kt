@@ -248,7 +248,7 @@ fun LimitedKeysCard() {
     fun load() { if (hub == null) return; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.limitedKeys(hub) } }.onSuccess { list = it; err = "" }.onFailure { err = if (it is ApiException && it.code == 404) "Your server does not know limited keys yet. Update it in Settings, Updates." else friendlyError(it, hub.name) } } }
     LaunchedEffect(Unit) { load() }
     val cs = MaterialTheme.colorScheme
-    Fold("key", "Limited keys", "A key for another device or person: it can chat in your projects, but cannot switch on Full auto, open folders outside the projects, install tools, or make keys. Your own key keeps every right.") {
+    Fold("key", "Limited keys", "A key for another device or person: it can chat in your projects, but cannot switch on Full auto, open folders outside the projects, install tools, or make keys. Commands wait until you allow them here. Your own key keeps every right.") {
         Spacer(Modifier.height(8.dp))
         if (hub == null) Txt("Connect a server first.", T.small, muted = true)
         if (err.isNotBlank()) Txt(err, T.small, color = cs.error)

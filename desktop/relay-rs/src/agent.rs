@@ -119,6 +119,7 @@ pub async fn hub_tool(r: &Arc<Relay>, q: &Value, job: Option<Arc<crate::jobs::Jo
         return json!({"text": format!("{}{}", match &on { Some(n) => format!("The laptop ({n}) is online now."), None => "The laptop is offline; queued tasks run when it is next opened.".into() }, if mine.is_empty() { "\nNo tasks are waiting.".to_string() } else { format!("\nWaiting tasks:\n{}", mine.join("\n")) })});
     }
     let Some(job) = job.filter(|j| !j.sid().is_empty()) else { return json!({"text": "This only works inside a chat."}) };
+    if job.resume_body.t("limited") { return json!({"text": "This chat was started with a limited key, so it cannot use the other computers."}); }
     let sid = job.sid();
     let relp = r.root.as_ref().map(|root| relative(root, &job.cwd)).unwrap_or_default();
     let task = q.s("task");

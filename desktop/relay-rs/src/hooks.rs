@@ -46,7 +46,7 @@ impl Relay {
                     return decision("allow", None);
                 }
             }
-            if self.get_prefs(&sid).get("auto") == Some(&Value::Bool(true)) && self.bypass_ok() {
+            if self.get_prefs(&sid).get("auto") == Some(&Value::Bool(true)) && self.bypass_ok() && !self.job(&sid).map(|j| j.resume_body.t("limited")).unwrap_or(false) {
                 self.log_decision(json!({"tool": tool, "text": describe(&tool, &input), "result": "allowed (Full auto)", "chat": sid}));
                 return decision("allow", None);
             }

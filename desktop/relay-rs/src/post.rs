@@ -283,6 +283,7 @@ impl Relay {
             _ => {}
         }
         // answers and decisions for questions that live on a linked laptop
+        if p0 == "decision" && b.s("behavior") != "deny" && limited_now() { return j(403, json!({"error": "This key is limited: the owner has to allow this on their own device."})); }
         if (p0 == "answer" || p0 == "decision") && !self.pending.lock().unwrap().contains_key(&b.s("req")) {
             let rp = { let mut h = self.hub.lock().unwrap(); h.remote_events.remove(&b.s("req")); h.remote_pending.remove(&b.s("req")) };
             if let Some((name, session)) = rp {
@@ -594,6 +595,11 @@ impl Relay {
         // the run settings of a chat (mode, model, effort) live here, so every device uses the same: what a device sends is kept
         // for the chat, and a device that sends none of them (the watch, "continue" from a notification) gets the chat's own
         if sidr != "new" { self.sync_run_prefs(sidr, &mut b); }
+        set(&mut b, "limited", json!(false));
+        if limited_now() {   // a limited key never reaches your other computers
+            set(&mut b, "run", json!("vps"));
+            if sidr != "new" && self.hub_sync.as_ref().and_then(|h| h.find_elsewhere_v(sidr)).is_some() { return j(403, json!({"error": "This key is limited: this chat runs on another computer."})); }
+        }
         // "always improve": every prompt gets more structure before it runs (not slash commands, voice turns or very short ones)
         if self.improve_mode() == "auto" && !b.t("brief") && !b.t("oneOff") {
             let t = b.s("text"); let tt = t.trim();

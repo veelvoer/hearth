@@ -58,7 +58,9 @@ You do not need a rented server. In the tutorial choose **On this computer**. Yo
 
 **Can I reach my home computer from outside without Tailscale?** Yes, with a small server of your own (any VPS, installed with one command, see [SERVER.md](SERVER.md)). Your home computer then links *out* to that server, so no ports are opened at home and no VPN app is needed: the phone talks to your server over HTTPS, and the server hands the work to the computer you pick (*Runs on* in a new chat). The server is yours, so nobody else sees your chats. What Hearth does not have (yet) is end-to-end encryption between phone and computer: the server you run can read what passes through it.
 
-**Can another device or person use my Claude without full rights?** Make a **limited key** (*Settings → Limited keys*): it can chat in your projects but cannot change the server, switch on Full auto, or open folders outside the projects.Opening a port on your router also works, but it is not encrypted, so Tailscale is the safer choice.
+**Can another device or person use my Claude without full rights?** Make a **limited key** (*Settings → Limited keys*): it can chat in your projects but cannot change the server, switch on Full auto, or open folders outside the projects. Commands wait until you allow them on your own device.
+
+Opening a port on your router also works, but it is not encrypted, so Tailscale is the safer choice.
 
 ## General
 

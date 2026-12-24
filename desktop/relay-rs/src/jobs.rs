@@ -102,6 +102,8 @@ impl Relay {
         let mut mode = if MODES.contains(&bmode.as_str()) { bmode.clone() } else if self.o.public_mode { "auto".into() } else { "acceptEdits".into() };
         if sid_param != "new" && self.get_prefs(sid_param).get("auto") == Some(&Value::Bool(true)) && self.bypass_ok() { mode = "bypassPermissions".into(); }
         if mode == "bypassPermissions" && !self.bypass_ok() { mode = "auto".into(); }
+        let limited = limited_now() || body.t("limited");   // with a limited key every command waits for the owner's yes
+        if limited && !SAFE_MODES.contains(&mode.as_str()) { mode = "acceptEdits".into(); }
         let settings_file = self.dir.join("run-settings.json");
         let wait_s = JOB_PERMISSION_WAIT_MS / 1000;
         let hook_cmd = format!("curl -s -m {wait_s} -X POST -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:{}/hook", self.o.port);
@@ -203,7 +205,7 @@ impl Relay {
         if let Some(k) = self.api_key() { cmd.env("ANTHROPIC_API_KEY", k); }   // through sudo too: --preserve-env below, never on the command line
         cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
         let mut child = match cmd.spawn() { Ok(c) => c, Err(e) => return Err((500, format!("Could not start Claude: {e}"))) };
-        let job = Arc::new(Job { key: key.clone(), cwd: cwd.clone(), started: now_ms(), root_launch, bugs: bugs_on, resume_body: json!({"mode": body.g("mode"), "model": body.g("model"), "fresh": body.t("fresh")}), pid: Mutex::new(child.id()), st: Mutex::new(JobState {
+        let job = Arc::new(Job { key: key.clone(), cwd: cwd.clone(), started: now_ms(), root_launch, bugs: bugs_on, resume_body: json!({"mode": body.g("mode"), "model": body.g("model"), "fresh": body.t("fresh"), "limited": limited}), pid: Mutex::new(child.id()), st: Mutex::new(JobState {
             sid: if sid_param == "new" { String::new() } else { sid_param.into() }, want_kind: if is_mod && sid_param == "new" { "mod".into() } else if kind == "talk" && sid_param == "new" { "talk".into() } else { String::new() },
             want_root: as_root, want_auto: as_root && bmode == "bypassPermissions" && self.bypass_ok(),
             want_run: if sid_param == "new" { let mut w = serde_json::Map::new(); for k in ["mode", "model", "effort"] { if let Some(Value::String(v)) = body.get(k) { if !v.is_empty() { w.insert(k.into(), json!(v)); } } } if body.g("mcp").is_array() { w.insert("mcp".into(), body.g("mcp").clone()); } Value::Object(w) } else { Value::Null }, ..Default::default() }) });
