@@ -303,8 +303,8 @@ fun SessionsScreen() {
     }) { v ->
     when (v) {
         is View.Home -> Home(machines, guests, { machines = it; Store.saveMachines(c, it); CallService.sync(c) }, { view = View.New }, { m -> view = View.Chat(m, Sess("", "New talk", "", 0, false, kind = "talk")) }, { joinOpen = true }) { m, s -> view = View.Chat(m, s) }
-        is View.New -> NewSession(machines, { view = View.Home }) { m, path, kind, asRoot -> view = View.Chat(m, Sess("", if (kind == "talk") "New talk" else "New session", path, 0, false, kind = kind, root = asRoot)) }
-        is View.Chat -> Chat(v.m, v.s, v.voice, onClear = { view = View.Chat(v.m, Sess("", "New session", v.s.cwd, 0, false, kind = v.s.kind, root = v.s.root)) }) { view = View.Home }
+        is View.New -> NewSession(machines, { view = View.Home }) { m, path, kind, asRoot -> view = View.Chat(m, Sess("", if (kind == "talk") "New talk" else "New chat", path, 0, false, kind = kind, root = asRoot)) }
+        is View.Chat -> Chat(v.m, v.s, v.voice, onClear = { view = View.Chat(v.m, Sess("", "New chat", v.s.cwd, 0, false, kind = v.s.kind, root = v.s.root)) }) { view = View.Home }
     }
     }
 }
@@ -371,7 +371,7 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
             if (machines.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceVariant).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(50))
                     .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Talk") { talk(machines.firstOrNull { it.secure } ?: machines.first()) }, contentAlignment = Alignment.Center) { Glyph("mic", 22.dp) }
-                if (!Fx.m3) Box(Modifier.size(48.dp).tourTarget("new").clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "New chat") { newSession() }, contentAlignment = Alignment.Center) {
+                if (!Fx.m3) Box(Modifier.size(48.dp).tourTarget("new").clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "New chat") { newSession() }.semantics { contentDescription = "New chat" }, contentAlignment = Alignment.Center) {
                     Glyph("plus", 24.dp, MaterialTheme.colorScheme.onPrimary)
                 }
             }
@@ -426,7 +426,7 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
         val needCount = merged.count { (mm, s) -> needs(mm, s) }
         LaunchedEffect(needCount) { if (needCount == 0) onlyNeeds = false }   // everything answered: back to all chats
         val needsOn = onlyNeeds && needCount > 0
-        ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp), scroll = true) {
             Chip("All", !onlyWorking && !onlyShared && !needsOn) { onlyWorking = false; onlyShared = false; onlyNeeds = false }
             if (needCount > 0) Chip("Needs you ($needCount)", needsOn) { onlyNeeds = true; onlyWorking = false; onlyShared = false }
             Chip("Working", onlyWorking) { onlyWorking = true; onlyShared = false; onlyNeeds = false }
@@ -679,7 +679,7 @@ private fun NewSession(machines: List<Machine>, back: () -> Unit, start: (Machin
     }
     if (browse) { FolderBrowser(m, root ?: "", onPick = { browse = false; pick(it) }, onClose = { browse = false }); return }
     Screen {
-        Header("New session") { TextAction("Back", back) }
+        Header("New chat") { TextAction("Back", back) }
         ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Chip("Coding", !talk) { talk = false }
             Chip("Talk", talk) { talk = true }

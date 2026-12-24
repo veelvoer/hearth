@@ -195,7 +195,7 @@ private fun Main() {
                 // the floating dock: the four places, and on Chats the add button that grows out of it
                 FloatingDock(tabs.mapIndexed { i, s -> s to listOf("chat", "home", "history", "gear")[i] }, listOf(Tap.Wiggle, Tap.Bounce, Tap.Rewind, Tap.Turn), tab, { Ui.tab = it },
                     showAdd = tab == 0 && Ui.hasMachines, addLabel = "New chat", onAdd = { Ui.startNew = true },
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp).tourTarget("tabs"), addModifier = Modifier.tourTarget("new"), glass = Fx.glass, settling = transition.isRunning)
+                    modifier = Modifier.fillMaxWidth().then(if (Fx.glass) Modifier else Modifier.background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to MaterialTheme.colorScheme.background.copy(alpha = 0f), .3f to MaterialTheme.colorScheme.background.copy(alpha = .94f), 1f to MaterialTheme.colorScheme.background))).padding(top = 28.dp, bottom = 16.dp).tourTarget("tabs"), addModifier = Modifier.tourTarget("new"), glass = Fx.glass, settling = transition.isRunning)
             } }
         } }
         if (!Ui.chatOpen) {
