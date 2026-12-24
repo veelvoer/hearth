@@ -29,3 +29,21 @@ Six made-up reviewers (retired bookkeeper 68, senior developer, product designer
 
 ## Must stay (they liked it)
 The welcome page, the exact command on the approval card, "Claude is done" messages with the result, the big session ring with "Resets in", the grouped settings list, chat text that grows with the system size, status in words, the per-answer token line on desktop.
+
+## Second round (the same six, on the new version)
+| | before | after |
+|---|---|---|
+| First impression | 6.3 | 7.7 |
+| Easy to understand | 4.5 | 6.3 |
+| Looks | 6.0 | 7.3 |
+| Would keep it | 5.0 | 6.7 |
+
+Fixed after that round: risky commands no longer have an inviting "Allow", "On pace" next to "Limit in…", "working" while Claude waits for you, search showing a chat twice, controls touching each other, the faint effort choice and letter tiles, ideas that did not fit a project, the desktop at half a screen.
+
+## Next (not done)
+1. Phone: "+" opens a text box at once, project and branch after that.
+2. Settings: an "Advanced" page for MCP, API keys and limited keys; Lock Hearth and Plain language up front.
+3. Code: colours in code blocks, a diff in the chat for every edit, exit code and output of commands.
+4. "Claude is logged out": a button that helps to log in.
+5. A compact chat list with the model on each row.
+6. The Material 3 look keeps its floating bar; two reviewers prefer a fixed one.

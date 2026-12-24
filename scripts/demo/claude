@@ -15,9 +15,10 @@ let text = ''; process.stdin.on('data', (d) => { text += d; }); process.stdin.on
   save('user', text.trim());
   let answer = 'Done. I added the search box above the list. It filters while you type and says so when nothing matches.\n\n- `src/search.js` holds the filter\n- 3 new tests, all passing';
   if (/slow/i.test(text)) await sleep(20000);
-  if (/ask permission/i.test(text) && arg('--settings')) {
+  const risky = /ask risky/i.test(text);
+  if (/ask permission|ask risky/i.test(text) && arg('--settings')) {
     const hook = JSON.parse(fs.readFileSync(arg('--settings'), 'utf8')).hooks.PermissionRequest[0].hooks[0].command;
-    const r = await new Promise((res) => { const c = cp.spawn('sh', ['-c', hook]); let o = ''; c.stdout.on('data', (d) => { o += d; }); c.on('close', () => res(o)); c.stdin.end(JSON.stringify({ hook_event_name: 'PermissionRequest', session_id: sid, tool_name: 'Bash', tool_input: { command: 'npm install --save-dev vitest', description: 'Install the test runner' }, cwd: process.cwd() })); });
+    const r = await new Promise((res) => { const c = cp.spawn('sh', ['-c', hook]); let o = ''; c.stdout.on('data', (d) => { o += d; }); c.on('close', () => res(o)); c.stdin.end(JSON.stringify({ hook_event_name: 'PermissionRequest', session_id: sid, tool_name: 'Bash', tool_input: risky ? { command: 'rm -rf build old-notes', description: 'Remove the old build folder' } : { command: 'npm install --save-dev vitest', description: 'Install the test runner' }, cwd: process.cwd() })); });
     answer = /"allow"/.test(r) ? 'Installed vitest and ran the tests: 14 passed.' : 'I did not install anything. The tests can also run with the built-in runner, shall I use that?';
   }
   for (const w of answer.match(/\S+\s*/g)) { out({ type: 'stream_event', session_id: sid, event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: w } } }); await sleep(25); }

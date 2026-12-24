@@ -51,7 +51,7 @@ impl App {
         ui.set_max_height(ui.max_rect().height() - App::DOCK_H);
         let (asks, failed): (std::collections::HashSet<String>, std::collections::HashSet<String>) = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); (st.asks.iter().map(|a| a.session.clone()).collect(), st.failed.clone()) };
         let mut needs_only = !self.val("needs_only").is_empty();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let mut names = vec!["All chats".to_string(), crate::settings::hostname()]; for m in self.machines() { names.push(s_str(&m, "name")); }
             let cur = if self.chat_filter.is_empty() { "All chats".to_string() } else { self.chat_filter.clone() };
             let items: Vec<(String, bool)> = names.iter().map(|n| (n.clone(), *n == cur)).collect();
