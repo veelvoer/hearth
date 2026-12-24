@@ -11,6 +11,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,19 +82,33 @@ object Models {
 
     fun effortName(cat: ModelCatalog, id: String): String = cat.efforts.firstOrNull { it.id == id }?.name ?: id.replaceFirstChar { it.uppercase() }
 
-    /** What the chip in the typing bar says: "Opus 5.5 · High". */
-    fun label(m: Machine, model: String, effort: String): String { val cat = catalog(m); return modelName(cat, model) + if (effort.isNotEmpty()) " · " + effortName(cat, effort) else "" }
+    /** The exact model behind "Opus (latest)": the newest one of that family. */
+    fun latestName(cat: ModelCatalog, alias: String): String = cat.families.firstOrNull { it.family == alias }?.models?.firstOrNull()?.name ?: modelName(cat, alias).removeSuffix(" (latest)")
+
+    fun modeName(mode: String): String = when (mode) { "acceptEdits" -> "Edits"; "plan" -> "Plan only"; "manual" -> "Ask me"; "bypassPermissions" -> "Full auto"; else -> "Auto" }
+
+    /** What the pill in the typing bar says, always all three: "Opus 5.6 · High · Edits". [last] is the model of the last answer: that is what "Default" turned out to be. */
+    fun label(m: Machine, model: String, effort: String, mode: String, last: String): String {
+        val cat = catalog(m)
+        val name = if (model.isEmpty()) (if (last.isBlank()) "Default model" else modelName(cat, last)) else if (cat.aliases.any { it.id == model }) latestName(cat, model) else modelName(cat, model)
+        return listOf(name, if (effort.isEmpty()) "Default effort" else effortName(cat, effort), modeName(mode)).joinToString(" · ")
+    }
 }
+
+/** A quiet raised surface in the app's own colours. The Hearth look has no Material 3 container colours of its own (they would come out purple). */
+@Composable
+fun raisedFill(): Color = if (Fx.m3 || systemColors()) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant
 
 /** The compact chip above the typing bar that opens the model sheet. */
 @Composable
 fun ModelChip(text: String, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Row(Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(50)).background(cs.surfaceContainerHigh).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model and options", onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
+    val shape = RoundedCornerShape(22.dp)
+    Row(Modifier.heightIn(min = 44.dp).clip(shape).background(raisedFill()).let { if (Fx.m3) it else it.border(1.dp, cs.outline, shape) }.clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model and options", onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Glyph("sliders", 16.dp, cs.primary)
-        Spacer(Modifier.width(6.dp))
-        Text(text, style = T.small.copy(fontWeight = FontWeight.Medium), color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = T.small.copy(fontWeight = FontWeight.Medium), color = cs.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Spacer(Modifier.width(4.dp))
         Glyph("chevd", 14.dp, cs.onSurfaceVariant)
     }
@@ -107,11 +125,29 @@ private fun FamilyHead(name: String, note: String) {
 @Composable
 private fun ModelRow(o: ModelOpt, sel: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (sel) cs.secondaryContainer.copy(alpha = .55f) else Color.Transparent)
-        .clickable(role = androidx.compose.ui.semantics.Role.RadioButton, onClick = onClick).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        androidx.compose.material3.RadioButton(sel, null)
-        Txt(o.name, T.body.copy(fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal), modifier = Modifier.weight(1f), maxLines = 1)
-        if (o.note.isNotBlank()) Txt(o.note, T.small, muted = true, maxLines = 1)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (sel) softFill() else Color.Transparent)
+        .semantics { selected = sel }.clickable(role = androidx.compose.ui.semantics.Role.RadioButton, onClick = onClick).padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.material3.RadioButton(sel, null, colors = androidx.compose.material3.RadioButtonDefaults.colors(selectedColor = cs.primary, unselectedColor = cs.onSurfaceVariant))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+            Txt(o.name, T.body.copy(fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal))
+            if (o.note.isNotBlank()) Txt(o.note, T.small, muted = true)
+        }
+    }
+}
+
+/** Fast, Balanced or Smartest: a big card with one plain line; the chosen one has a coloured edge and says so. */
+@Composable
+private fun BigChoice(name: String, model: String, line: String, sel: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(16.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(shape).background(if (sel) softFill() else Color.Transparent).border(if (sel) 2.dp else 1.dp, if (sel) cs.primary else cs.outlineVariant, shape)
+        .semantics { selected = sel }.clickable(role = androidx.compose.ui.semantics.Role.RadioButton, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Txt(name, T.body.copy(fontWeight = FontWeight.SemiBold))
+            Txt("$model. $line", T.small, muted = true)
+        }
+        if (sel) { Spacer(Modifier.width(12.dp)); Glyph("check", 20.dp, cs.primary); Spacer(Modifier.width(4.dp)); Txt("Chosen", T.small.copy(fontWeight = FontWeight.Medium), color = cs.primary) }
     }
 }
 
@@ -119,44 +155,58 @@ private fun ModelRow(o: ModelOpt, sel: Boolean, onClick: () -> Unit) {
 private fun EffortRow(efforts: List<ModelOpt>, value: String, onPick: (String) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(50)
-    Row(Modifier.fillMaxWidth().height(44.dp).clip(shape).border(1.dp, cs.outlineVariant, shape)) {
+    Row(Modifier.fillMaxWidth().height(48.dp).clip(shape).border(1.dp, cs.outlineVariant, shape)) {
         efforts.forEachIndexed { i, e ->
             val sel = e.id == value
             if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(cs.outlineVariant))
-            Box(Modifier.weight(1f).fillMaxHeight().background(if (sel) cs.secondaryContainer else Color.Transparent)
+            Box(Modifier.weight(1f).fillMaxHeight().background(if (sel) softFill() else Color.Transparent)
                 .semantics { contentDescription = "Effort " + e.name; selected = sel }
                 .clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { onPick(e.id) }.padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {
-                Text(if (e.id == "xhigh") "X-High" else e.name, style = T.label, color = if (sel) cs.onSecondaryContainer else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Clip)
+                Text(if (e.id == "xhigh") "X-High" else e.name, style = T.label, color = if (sel) cs.onSurface else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Clip)
             }
         }
     }
 }
 
-/** One sheet for model, effort and the chat's other options; the same in a chat and in a new chat. [showModel] is false for talk chats (they have no model choice). */
+/** One sheet for the permission mode ([top]), model, effort and the chat's other options ([more]); the same in a chat and in a new chat. [showModel] is false for talk chats (they have no model choice). [last]: the model of the last answer. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun ModelSheet(m: Machine, model: String, effort: String, showModel: Boolean, onModel: (String) -> Unit, onEffort: (String) -> Unit, onDismiss: () -> Unit, more: @Composable ColumnScope.() -> Unit = {}) {
+fun ModelSheet(m: Machine, model: String, effort: String, showModel: Boolean, last: String = "", onModel: (String) -> Unit, onEffort: (String) -> Unit, onDismiss: () -> Unit, top: @Composable ColumnScope.() -> Unit = {}, more: @Composable ColumnScope.() -> Unit = {}) {
     val cs = MaterialTheme.colorScheme
     LaunchedEffect(m.host, m.port) { Models.load(m) }
     val cat = Models.catalog(m)
     val state = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = cs.surfaceVariant, contentColor = cs.onSurface) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            Txt("Chat options", T.h2, color = cs.onSurface, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+            top()
             if (showModel) {
-                Txt("Model", T.h2, color = cs.onSurface, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
-                ChipRow(scroll = true) { cat.aliases.forEach { a -> Chip(a.name, model == a.id) { onModel(a.id) } } }
-                cat.aliases.firstOrNull { it.id == model }?.note?.takeIf { it.isNotBlank() }?.let { Txt(it, T.small, muted = true, modifier = Modifier.padding(start = 4.dp, top = 6.dp)) }
-                if (!cat.exact) Txt("Update the server to pick exact models.", T.small, muted = true, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
-                cat.families.forEach { f ->
-                    FamilyHead(f.name, f.note)
-                    f.models.forEach { o -> ModelRow(o, model == o.id) { onModel(o.id) } }
+                Txt("Model", T.h2, color = cs.onSurface, modifier = Modifier.padding(start = 4.dp, top = 20.dp, bottom = 10.dp))
+                val big = listOf(Triple("haiku", "Fast", "Quick answers, least usage"), Triple("sonnet", "Balanced", "Good for everyday work"), Triple("opus", "Smartest", "Best for hard work, uses more"))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { big.forEach { (id, name, line) -> BigChoice(name, Models.latestName(cat, id), line, model == id) { onModel(id) } } }
+                Spacer(Modifier.height(8.dp))
+                ModelRow(ModelOpt("", "Default", "What Claude Code uses" + if (last.isNotBlank()) ". The last answer came from ${Models.modelName(cat, last)}" else ""), model.isEmpty()) { onModel("") }
+                val exact = model.isNotEmpty() && big.none { it.first == model }
+                var all by remember { mutableStateOf(exact) }   // an exact model is chosen: its list is open, so you see it
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = if (all) "Fold the list" else "Show every model") { all = !all }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Txt("All models", T.body.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f))
+                    if (exact) { Txt(Models.modelName(cat, model), T.small.copy(fontWeight = FontWeight.Medium), color = cs.primary); Spacer(Modifier.width(8.dp)) }
+                    Glyph(if (all) "chevu" else "chevd", 20.dp)
                 }
-                // other ids this computer has seen, plus the chat's own model when the list does not know it
-                val known = (cat.aliases + cat.families.flatMap { it.models }).map { it.id }.toSet()
-                val others = ((if (cat.exact) cat.extra else emptyList()) + (if (model !in known) listOf(ModelOpt(model, Models.pretty(model))) else emptyList())).filter { it.id !in known }.distinctBy { it.id }
-                if (others.isNotEmpty()) {
-                    FamilyHead("Other", "Seen on this computer")
-                    others.forEach { o -> ModelRow(o, model == o.id) { onModel(o.id) } }
+                if (all) {
+                    if (!cat.exact) Txt("Update the server to pick exact models.", T.small, muted = true, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+                    cat.aliases.filter { a -> a.id.isNotEmpty() && big.none { it.first == a.id } }.forEach { a -> ModelRow(a, model == a.id) { onModel(a.id) } }
+                    cat.families.forEach { f ->
+                        FamilyHead(f.name, f.note)
+                        f.models.forEach { o -> ModelRow(o, model == o.id) { onModel(o.id) } }
+                    }
+                    // other ids this computer has seen, plus the chat's own model when the list does not know it
+                    val known = (cat.aliases + cat.families.flatMap { it.models }).map { it.id }.toSet()
+                    val others = ((if (cat.exact) cat.extra else emptyList()) + (if (model !in known) listOf(ModelOpt(model, Models.pretty(model))) else emptyList())).filter { it.id !in known }.distinctBy { it.id }
+                    if (others.isNotEmpty()) {
+                        FamilyHead("Other", "Seen on this computer")
+                        others.forEach { o -> ModelRow(o, model == o.id) { onModel(o.id) } }
+                    }
                 }
                 Txt("Effort", T.h2, color = cs.onSurface, modifier = Modifier.padding(start = 4.dp, top = 24.dp, bottom = 10.dp))
                 EffortRow(cat.efforts, effort, onEffort)
@@ -166,7 +216,7 @@ fun ModelSheet(m: Machine, model: String, effort: String, showModel: Boolean, on
                 androidx.compose.material3.HorizontalDivider(color = cs.outlineVariant)
                 Spacer(Modifier.height(12.dp))
             }
-            Txt("Chat options", T.h2, color = cs.onSurface, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+            if (!showModel) Spacer(Modifier.height(12.dp)) else Txt("Other options", T.h2, color = cs.onSurface, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { more() }
         }
     }

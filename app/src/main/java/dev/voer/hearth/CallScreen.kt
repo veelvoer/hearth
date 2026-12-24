@@ -78,7 +78,7 @@ private fun RoundButton(label: String, on: Boolean, big: Boolean = false, danger
 }
 
 @Composable
-fun CallScreen(m: Machine, s: Sess, mode: String, onClose: () -> Unit) {
+fun CallScreen(m: Machine, s: Sess, mode: String, compact: Boolean = false, onClose: () -> Unit) {   // compact: an approval card is under it and needs the room
     val c = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -115,21 +115,23 @@ fun CallScreen(m: Machine, s: Sess, mode: String, onClose: () -> Unit) {
             Txt(mmss(if (CallSession.startedAt == 0L) 0 else now - CallSession.startedAt), T.small.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), muted = true)
         }
         Spacer(Modifier.weight(1f))
-        Box(Modifier.size(240.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(if (compact) 88.dp else 240.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
                 val base = size.minDimension * .3f
                 drawCircle(cs.primary.copy(alpha = .10f + ring * .12f), base * (1.35f + ring * .45f))
                 drawCircle(cs.primary.copy(alpha = .16f + ring * .16f), base * (1.1f + ring * .25f))
             }
-            Box(Modifier.graphicsLayer { val sc = 1f + ring * .12f; scaleX = sc; scaleY = sc }) { Spark(110.dp) }
+            Box(Modifier.graphicsLayer { val sc = 1f + ring * .12f; scaleX = sc; scaleY = sc }) { Spark(if (compact) 40.dp else 110.dp) }
         }
-        Spacer(Modifier.height(18.dp))
-        Txt("Claude", T.title)
-        Txt(s.title, T.small, muted = true, modifier = Modifier.padding(top = 2.dp))
+        if (!compact) {
+            Spacer(Modifier.height(18.dp))
+            Txt("Claude", T.title)
+            Txt(s.title, T.small, muted = true, modifier = Modifier.padding(top = 2.dp))
+        }
         Spacer(Modifier.height(10.dp))
         Txt(status, T.body, muted = true)
         CallSession.error?.let { Spacer(Modifier.height(6.dp)); Txt(it, T.small, color = cs.primary, modifier = Modifier.padding(horizontal = 12.dp)) }
-        if (CallSession.captions) {
+        if (CallSession.captions && !compact) {
             Spacer(Modifier.height(14.dp))
             Column(Modifier.fillMaxWidth().heightIn(max = 150.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 CallSession.lines.takeLast(3).forEach { (you, t) -> Txt(t, T.small, muted = you, modifier = Modifier.fillMaxWidth()) }
@@ -150,7 +152,7 @@ fun CallScreen(m: Machine, s: Sess, mode: String, onClose: () -> Unit) {
                 Txt("CC", T.small.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = if (CallSession.captions) cs.onPrimary else cs.onSurface)
             }
         }
-        Spacer(Modifier.height(26.dp))
+        Spacer(Modifier.height(if (compact) 10.dp else 26.dp))
         RoundButton("End", on = false, big = true, danger = true, onClick = { CallSession.end(); onClose() }) {
             Canvas(Modifier.size(32.dp)) { hangUpIcon(Color.White) }
         }

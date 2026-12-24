@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -164,17 +165,39 @@ private fun MdTable(rows: List<List<String>>) {
     }
 }
 
-/** Under a message: its time and a small Copy button for the whole message (press and hold on the text to select part of it). */
+private fun copyText(c: android.content.Context, text: String) {
+    (c.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Hearth", text))
+    Toast.makeText(c, "Copied", Toast.LENGTH_SHORT).show()
+}
+
+/** A quiet icon under an answer: small and grey, but as easy to hit as any other button. */
 @Composable
-private fun MsgFoot(ts: Long, text: String, modifier: Modifier = Modifier) {
+private fun SmallAction(glyph: String, desc: String, onClick: () -> Unit) =
+    Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = desc, onClick = onClick).semantics { contentDescription = desc }, contentAlignment = Alignment.Center) { Glyph(glyph, 18.dp) }
+
+/** Under an answer of Claude: its time and Copy; the newest one can also be read aloud and shared. */
+@Composable
+private fun AnswerFoot(ts: Long, text: String, speaker: ReadAloud? = null) {
     val c = LocalContext.current
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        if (ts > 0) Txt(clock(ts), T.small.copy(fontSize = 12.sp), muted = true)
-        if (text.isNotBlank()) IconAction("copy", "Copy message", Alignment.Center, 32.dp) {
-            (c.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Hearth", text))
-            Toast.makeText(c, "Copied", Toast.LENGTH_SHORT).show()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (ts > 0) Txt(clock(c, ts), T.small.copy(fontSize = 12.sp), muted = true)
+        if (text.isNotBlank()) SmallAction("copy", "Copy") { copyText(c, text) }
+        if (speaker != null) {
+            SmallAction(if (speaker.speaking) "stop" else "volume", if (speaker.speaking) "Stop reading" else "Read aloud") { speaker.toggle(text) }
+            SmallAction("share", "Share") { c.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text), null)) }
         }
     }
+}
+
+/** A message a person wrote. Press and hold copies all of it, so it needs no button. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun PersonBubble(shape: RoundedCornerShape, copy: String, content: @Composable () -> Unit) {
+    val c = LocalContext.current
+    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Box(Modifier.widthIn(max = 320.dp).clip(shape).background(softFill())
+        .combinedClickable(interactionSource = src, indication = null, onLongClickLabel = "Copy message", onLongClick = { copyText(c, copy) }, onClick = {})
+        .padding(horizontal = 14.dp, vertical = 11.dp)) { androidx.compose.foundation.text.selection.DisableSelection { content() } }
 }
 
 /** Claude's plan before it builds: read it, then approve it (Claude starts working) or just reply to change it. */
@@ -195,25 +218,47 @@ private fun PlanCard(plan: String, active: Boolean, onApprove: () -> Unit) {
     }
 }
 
+/** One step of Claude: what it does in words; tap it for the exact command and what came out. */
 @Composable
-private fun ToolCard(name: String, detail: String, result: String?, err: Boolean, at: Long = 0) {
+private fun ToolCard(title: String, name: String, detail: String, result: String?, err: Boolean, at: Long = 0) {
+    val c = LocalContext.current
     var open by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(cs.surfaceVariant).border(1.dp, cs.outline, RoundedCornerShape(12.dp))
-        .clickable { open = !open }.padding(horizontal = 12.dp, vertical = 9.dp)) {
+        .clickable(onClickLabel = if (open) "Hide the command" else "Show the command") { open = !open }.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.Center) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Txt(name.ifEmpty { "Tool" }, T.small.copy(fontWeight = FontWeight.SemiBold), color = cs.primary)
-            Spacer(Modifier.width(10.dp))
-            Text(detail, style = T.small.copy(fontFamily = FontFamily.Monospace), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(title, style = T.small.copy(fontWeight = FontWeight.Medium), color = cs.onSurface, maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
-            if (at > 0) { Txt(clock(at), T.small.copy(fontSize = 12.sp), muted = true); Spacer(Modifier.width(8.dp)) }
-            Txt(if (result == null) "…" else if (err) "✗" else "✓", T.small, color = if (err) cs.error else cs.onSurfaceVariant)
+            if (at > 0) { Txt(clock(c, at), T.small.copy(fontSize = 12.sp), muted = true); Spacer(Modifier.width(8.dp)) }
+            Txt(if (result == null) "…" else if (err) "Failed" else "✓", T.small, color = if (err) cs.error else cs.onSurfaceVariant)
         }
         if (open) {
-            if (detail.isNotEmpty()) { Spacer(Modifier.height(6.dp)); Txt(detail, T.small.copy(fontFamily = FontFamily.Monospace)) }
-            if (!result.isNullOrEmpty()) { Spacer(Modifier.height(6.dp)); Txt(result.take(1500), T.small.copy(fontFamily = FontFamily.Monospace), muted = true) }
+            val mono = T.small.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp)
+            Spacer(Modifier.height(6.dp)); Txt(Ask.toolName(name).ifEmpty { "Tool" }, T.small.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold), muted = true)
+            if (detail.isNotEmpty()) { Spacer(Modifier.height(4.dp)); Txt(detail, mono) }
+            if (!result.isNullOrEmpty()) { Spacer(Modifier.height(6.dp)); Txt(result.take(1500), mono, color = cs.onSurfaceVariant) }
         }
     }
+}
+
+/** What stays behind in the chat after an approval: "You allowed: npm install …  08:41". */
+@Composable
+private fun DecisionLine(d: Decision) {
+    val c = LocalContext.current
+    val what = d.text.substringAfter(": ", Ask.toolName(d.text)).replace(Regex("\\s+"), " ").trim().let { if (it.startsWith("/") && !it.contains(' ')) short(it) else it }.let { if (it.length > 60) it.take(60).trimEnd() + " …" else it }
+    val said = when (d.result) { "allowed by you" -> "You allowed"; "denied by you" -> "You did not allow"; else -> "No answer in time, so not allowed" }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Glyph(if (d.result == "allowed by you") "check" else "x", 14.dp)
+        Spacer(Modifier.width(6.dp))
+        Txt("$said: $what  ${clock(c, d.at)}", T.small.copy(fontSize = 12.sp, lineHeight = 17.sp), muted = true, modifier = Modifier.weight(1f))
+    }
+}
+
+/** Where each decision belongs: after the message with this number. [live]: when the steps of the run that goes on now began; those come after all messages (Int.MAX_VALUE). -1: older than what is shown. */
+private fun decisionSpots(msgs: List<Msg>, all: List<Decision>, live: Long?): Map<Int, List<Decision>> = if (all.isEmpty()) emptyMap() else all.groupBy { d ->
+    if (live != null && d.at >= live - 2_000) Int.MAX_VALUE
+    else if (msgs.none { it.ts > 0 }) msgs.size - 1
+    else msgs.indexOfLast { it.ts in 1L..d.at }
 }
 
 // ───────────────────────── navigation ─────────────────────────
@@ -270,6 +315,8 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
     // the last known lists show at once (also when you come back from a chat or open the app); the fresh ones replace them
     val lists = remember { mutableStateMapOf<String, List<Sess>?>().apply { putAll(SessCache.all(c)) } }
     val errs = remember { mutableStateMapOf<String, String>() }
+    val waiting = remember { mutableStateMapOf<String, Set<String>>() }   // per computer: the chats where a permission or a question waits for you
+    val online = rememberPhoneOnline()
     val now by tick()
     val current by rememberUpdatedState(machines)
     LaunchedEffect(Unit) {
@@ -282,11 +329,13 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
     }
     var refreshing by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(machines, guests, refreshTick) {
+    LaunchedEffect(machines, guests, refreshTick, online) {   // the phone is back on a network: ask at once
         while (true) {
             // every computer is asked at the same time and shows up as soon as it answers; a computer that is off must not hold the others back
             (machines + guests).map { mm -> launch { val k = mm.host + "|" + mm.token.take(8); runCatching { withContext(Dispatchers.IO) { Relay.sessions(mm) } }.onSuccess { SessCache.put(c, k, it) }.onSuccess { errs.remove(k) }.onFailure { errs[k] = friendlyError(it, mm.name).replace(" Your message is back in the box.", "").replace(" Your message is back in the box: try again in a moment.", " Try again in a moment.").replace(" Your message is back in the box: try again.", "") }
                 .fold({ lists[k] = it }, { e -> if ((e is ApiException && e.code in listOf(401, 403, 404)) || !lists.containsKey(k)) lists[k] = null }) } }.forEach { it.join() }   // no connection: the last known list stays, so you can still read
+            machines.forEach { mm -> launch { val k = mm.host + "|" + mm.token.take(8); runCatching { withContext(Dispatchers.IO) { CallApi.pending(mm) } }
+                .onSuccess { l -> waiting[k] = l.filter { it.session.isNotEmpty() && (it.kind == "permission" || it.kind == "question" || (it.kind == "request" && it.forMember.isEmpty())) }.map { it.session }.toSet() }.onFailure { waiting.remove(k) } } }
             (machines.firstOrNull { it.secure } ?: machines.firstOrNull())?.let { hm ->   // pins and names live on the server, so the phone and the computer agree
                 runCatching { withContext(Dispatchers.IO) {
                     val t = Relay.chatTags(hm)
@@ -305,6 +354,7 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
     }
     var onlyWorking by remember { mutableStateOf(false) }
     var onlyShared by remember { mutableStateOf(false) }
+    var onlyNeeds by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var delChat by remember { mutableStateOf<Pair<Machine, Sess>?>(null) }
     var actChat by remember { mutableStateOf<Pair<Machine, Sess>?>(null) }
@@ -346,7 +396,7 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
                 text = { androidx.compose.foundation.text.selection.DisableSelection { Column {
                     TextAction(if (isPinned) "Unpin" else "Pin") { setPin(sx.id, !isPinned); actChat = null }
                     TextAction("Rename") { renChat = sx; actChat = null }
-                    if (own) TextAction("Delete") { delChat = mm to sx; actChat = null }
+                    if (own) TextAction("Delete", danger = true) { delChat = mm to sx; actChat = null }
                 } } },
                 confirmButton = { TextAction("Close") { actChat = null } })
         }
@@ -360,51 +410,70 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
         }
         delChat?.let { (mm, sx) -> androidx.compose.material3.AlertDialog(onDismissRequest = { delChat = null }, containerColor = MaterialTheme.colorScheme.surfaceVariant,
             title = { Txt("Delete this chat?", T.h2) }, text = { androidx.compose.foundation.text.selection.DisableSelection { Txt("\"${sx.title}\" goes to the trash on the server for 30 days.", T.body) } },
-            confirmButton = { TextAction("Delete") { delChat = null; scope.launch { runCatching { withContext(Dispatchers.IO) { Shares.postJson(mm, "/sessions/${sx.id}/delete", JSONObject()) } }.onSuccess { val k = mm.host + "|" + mm.token.take(8); lists[k] = lists[k]?.filter { it.id != sx.id } }.onFailure { delErr = it.message ?: "Couldn't delete it" } } } },
+            confirmButton = { TextAction("Delete", danger = true) { delChat = null; scope.launch { runCatching { withContext(Dispatchers.IO) { Shares.postJson(mm, "/sessions/${sx.id}/delete", JSONObject()) } }.onSuccess { MsgCache.drop(c, sx.id); val k = mm.host + "|" + mm.token.take(8); lists[k] = lists[k]?.filter { it.id != sx.id } }.onFailure { delErr = it.message ?: "Couldn't delete it" } } } },
             dismissButton = { TextAction("Cancel") { delChat = null } }) }
         delErr?.let { Txt(it, T.small, color = MaterialTheme.colorScheme.error) }
-        ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Chip("All", !onlyWorking && !onlyShared) { onlyWorking = false; onlyShared = false }; Chip("Working", onlyWorking) { onlyWorking = true; onlyShared = false }; Chip("Shared", onlyShared) { onlyShared = true; onlyWorking = false } }
         fun key(mm: Machine) = mm.host + "|" + mm.token.take(8)
-        val offline = machines.filter { errs.containsKey(key(it)) }
-        // a computer that is off is normal: one quiet line; only the server (which holds every chat) gets the full explanation and a restart button
-        val offPcs = offline.filter { !it.secure }; val offSrv = offline.filter { it.secure }
-        if (offPcs.isNotEmpty()) Txt("Offline: " + offPcs.joinToString { it.name }, T.small, muted = true)
-        if (offSrv.isNotEmpty()) Txt(offSrv.joinToString { it.name } + " can't load chats right now" + (offSrv.mapNotNull { errs[key(it)] }.firstOrNull()?.let { " ($it)" } ?: "") + ". It tries again on its own, and a stuck server restarts itself within a couple of minutes.", T.small, muted = true)
-        if (offline.isNotEmpty()) { val srv = offline.firstOrNull { it.secure }; if (srv != null) { TextAction("Restart ${srv.name}") { scope.launch { delErr = (Updates.restartServer(srv, false) ?: "Restarting… it is back in a few seconds.") } } } }
         // the server holds every chat, so its list is the list (same as on the desktop app); other computers only fill in what it lacks
         val hub = machines.firstOrNull { it.secure && lists[key(it)] != null }
-        val all = (machines + guests).flatMap { mm -> (lists[key(mm)] ?: emptyList()).map { mm to it } }
+        val merged = (machines + guests).flatMap { mm -> (lists[key(mm)] ?: emptyList()).map { mm to it } }
             .groupBy { (mm, s) -> if (mm.guest) mm.share + ":" + s.id else s.id }.values.map { g ->
                 g.firstOrNull { (mm, _) -> mm === hub } ?: g.reduce { a, b -> if (a.second.running != b.second.running) (if (a.second.running) a else b) else if (b.second.mtime > a.second.mtime + 2500) b else a }
             }.sortedByDescending { (_, s) -> s.mtime }
             .map { (mm, s) -> mm to (Store.chatName(c, s.id).takeIf { it.isNotBlank() }?.let { n -> s.copy(title = n) } ?: s) }
-            .filter { (mm, s) -> (if (onlyShared) (mm.guest || s.shared > 0) else onlyWorking || !(mm.guest || s.shared > 0)) && (!onlyWorking || s.running || s.busy) && (query.isBlank() || (s.title + " " + folder(s.cwd)).contains(query.trim(), ignoreCase = true)) }
+        val needIds = waiting.values.flatten().toSet()
+        fun needs(mm: Machine, s: Sess) = !mm.guest && s.id in needIds
+        val needCount = merged.count { (mm, s) -> needs(mm, s) }
+        LaunchedEffect(needCount) { if (needCount == 0) onlyNeeds = false }   // everything answered: back to all chats
+        val needsOn = onlyNeeds && needCount > 0
+        ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip("All", !onlyWorking && !onlyShared && !needsOn) { onlyWorking = false; onlyShared = false; onlyNeeds = false }
+            if (needCount > 0) Chip("Needs you ($needCount)", needsOn) { onlyNeeds = true; onlyWorking = false; onlyShared = false }
+            Chip("Working", onlyWorking) { onlyWorking = true; onlyShared = false; onlyNeeds = false }
+            Chip("Shared", onlyShared) { onlyShared = true; onlyWorking = false; onlyNeeds = false }
+        }
+        val offline = machines.filter { errs.containsKey(key(it)) }
+        val cachedAt = (if (online) offline else machines).maxOfOrNull { SessCache.at(key(it)) } ?: 0L
+        val from = if (cachedAt > 0 && lists.values.any { !it.isNullOrEmpty() }) " These are the chats from ${clock(c, cachedAt)}." else ""
+        if (!online) Txt("Your phone is offline.$from", T.small)
+        else {   // a computer that is off is normal: one quiet line; only the server (which holds every chat) gets the full explanation and a restart button
+            val offPcs = offline.filter { !it.secure }; val offSrv = offline.filter { it.secure }
+            if (offPcs.isNotEmpty()) Txt("Can't reach " + offPcs.joinToString { it.name } + ". It may be off." + (if (offSrv.isEmpty()) from else ""), T.small, muted = true)
+            if (offSrv.isNotEmpty()) {
+                val why = offSrv.mapNotNull { errs[key(it)] }.firstOrNull { !it.startsWith("Can't reach") }
+                Txt("Can't reach " + offSrv.joinToString { it.name } + " right now" + (if (why != null) " ($why)" else "") + ".$from It tries again by itself.", T.small, muted = true)
+                val srv = offSrv.first()
+                TextAction("Restart ${srv.name}") { scope.launch { delErr = (Updates.restartServer(srv, false) ?: "Restarting… it is back in a few seconds.") } }
+            }
+        }
+        val all = merged.filter { (mm, s) -> (if (needsOn) needs(mm, s) else if (onlyShared) (mm.guest || s.shared > 0) else onlyWorking || needs(mm, s) || !(mm.guest || s.shared > 0)) && (!onlyWorking || s.running || s.busy) && (query.isBlank() || (s.title + " " + folder(s.cwd)).contains(query.trim(), ignoreCase = true)) }
         if (all.isEmpty() && lists.size < machines.size + guests.size && query.isBlank()) { Skeleton(76.dp); Skeleton(76.dp); Skeleton(76.dp) }   // the list has its shape while it loads
         if (all.isEmpty() && hits.isEmpty() && offline.size < machines.size && lists.size == machines.size + guests.size) EmptyState(if (query.isNotBlank()) "No chat matches" else if (onlyWorking) "Nothing is running" else if (onlyShared) "No shared chats yet" else "No chats yet", if (query.isNotBlank() || onlyWorking || onlyShared) null else "Tap the plus to start one.")
         if (onlyShared && query.isBlank()) androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterStart) { TextAction("Join a shared chat") { join() } }
         if (hits.isNotEmpty()) { Label("In messages"); hits.forEach { (mm, s, snip) -> Card(Modifier.pressable { open(mm, s) }) { androidx.compose.foundation.text.selection.DisableSelection { Txt(Store.chatName(c, s.id).ifBlank { s.title }, T.body.copy(fontWeight = FontWeight.SemiBold)); Spacer(Modifier.height(2.dp)); Txt(snip, T.small, muted = true) } } } }
-        // same as the desktop: "Pinned" on top, then Today / Yesterday / This week / Older
-        val pinnedPart = all.filter { (_, s) -> prefsRev >= 0 && Store.pinned(c, s.id) }
-        val restPart = all.filter { (_, s) -> !(prefsRev >= 0 && Store.pinned(c, s.id)) }.take(60)
+        // what waits for you comes first, then the same as the desktop: "Pinned", then Today / Yesterday / This week / Older
+        val needPart = all.filter { (mm, s) -> needs(mm, s) }
+        val pinnedPart = all.filter { (mm, s) -> !needs(mm, s) && prefsRev >= 0 && Store.pinned(c, s.id) }
+        val restPart = all.filter { (mm, s) -> !needs(mm, s) && !(prefsRev >= 0 && Store.pinned(c, s.id)) }.take(60)
         val day0 = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
         fun dayHead(t: Long) = if (t >= day0) "Today" else if (t >= day0 - 86_400_000L) "Yesterday" else if (t >= day0 - 6 * 86_400_000L) "This week" else "Older"
         val heads = query.isBlank()
         var lastHead = ""
-        (pinnedPart + restPart).forEachIndexed { i, (mm, s) -> val isPinned = i < pinnedPart.size
-            val hd = if (isPinned) "Pinned" else dayHead(s.mtime)
+        (needPart + pinnedPart + restPart).forEachIndexed { i, (mm, s) -> val need = i < needPart.size; val isPinned = prefsRev >= 0 && Store.pinned(c, s.id)
+            val hd = if (need) "Needs you" else if (isPinned) "Pinned" else dayHead(s.mtime)
             if (heads && hd != lastHead) { lastHead = hd; androidx.compose.runtime.key("head:" + hd) { Label(hd, Modifier.padding(start = 6.dp, top = if (i == 0) 2.dp else 10.dp)) } }
             androidx.compose.runtime.key(if (mm.guest) mm.share + ":" + s.id else s.id) { Box((if (i == 0) Modifier.tourTarget("list") else Modifier).glide()) { val own = !(mm.guest || s.shared > 0)
             SwipeRow(   // Material 3: swipe right to pin, left to delete (it still asks first)
                 start = SwipeAction("pin", if (isPinned) "Unpin" else "Pin", { MaterialTheme.colorScheme.secondaryContainer }, { MaterialTheme.colorScheme.onSecondaryContainer }) { setPin(s.id, !isPinned) },
                 end = if (own) SwipeAction("trash", "Delete", { MaterialTheme.colorScheme.errorContainer }, { MaterialTheme.colorScheme.onErrorContainer }) { delChat = mm to s } else null,
-                shape = RoundedCornerShape(20.dp)) { SessionCard(s, if (mm.guest) "shared by " + mm.label else if (s.shared > 0) (if (s.shared > 0) "shared with ${s.shared}" else "shared") else s.elsewhere.ifBlank { null }?.let { "only on $it" }, now, onLong = { actChat = mm to s }, pinned = isPinned) { open(mm, s) } } } } }
+                shape = RoundedCornerShape(20.dp)) { SessionCard(s, if (mm.guest) "shared by " + mm.label else if (s.shared > 0) (if (s.shared > 0) "shared with ${s.shared}" else "shared") else s.elsewhere.ifBlank { null }?.let { "only on $it" }, now, onLong = { actChat = mm to s }, pinned = isPinned, needsYou = need) { open(mm, s) } } } } }
     }
     }
     }
 }
 
 @Composable
-private fun SessionCard(s: Sess, machine: String?, now: Long, onLong: (() -> Unit)? = null, pinned: Boolean = false, onClick: () -> Unit) {
+private fun SessionCard(s: Sess, machine: String?, now: Long, onLong: (() -> Unit)? = null, pinned: Boolean = false, needsYou: Boolean = false, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val working = s.running || s.busy
     val dark = cs.background.luminance() < .5f
@@ -421,10 +490,19 @@ private fun SessionCard(s: Sess, machine: String?, now: Long, onLong: (() -> Uni
                 if (pinned) { Glyph("pin", 14.dp, cs.primary.copy(alpha = .75f), desc = "Pinned"); Spacer(Modifier.width(6.dp)) }
                 Text(s.title, style = T.body.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), color = cs.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (working) { Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(cs.primary)); Spacer(Modifier.width(6.dp)) }
-                Txt(listOfNotNull(if (working) "Working" else if (s.interrupted) "Interrupted, tap to see your message" else null, name, machine, if (working) null else age(now - s.mtime)).joinToString(" · "),
-                    T.small.copy(fontSize = 12.sp, fontWeight = if (working) FontWeight.SemiBold else FontWeight.Normal), muted = !working, color = if (working) cs.primary else Color.Unspecified)
+            // the state in words, and only when it matters. "Failed" is what the server knows for sure: the run broke off before it was saved
+            val state = if (needsYou) "Needs you" else if (working) "Working" else if (s.interrupted) "Failed" else null
+            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (needsYou) {
+                    Box(Modifier.clip(RoundedCornerShape(50)).background(cs.primary).padding(horizontal = 8.dp, vertical = 2.dp)) { Txt("Needs you", T.small.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold), color = cs.onPrimary, maxLines = 1) }
+                    Spacer(Modifier.width(8.dp))
+                } else if (state != null) {
+                    if (working) { Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(cs.primary)); Spacer(Modifier.width(6.dp)) }
+                    Txt(state, T.small.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold), color = if (working) cs.primary else cs.error, maxLines = 1)
+                    Spacer(Modifier.width(6.dp))
+                }
+                Txt((if (state != null && !needsYou) "· " else "") + listOfNotNull(if (state == "Failed") "tap to see your message" else null, name, machine, if (working) null else age(now - s.mtime)).joinToString(" · "),
+                    T.small.copy(fontSize = 12.sp), muted = true, modifier = Modifier.weight(1f))
             }
         }
     }
@@ -560,7 +638,7 @@ private fun NewSession(machines: List<Machine>, back: () -> Unit, start: (Machin
     delProj?.let { pr -> androidx.compose.material3.AlertDialog(onDismissRequest = { delProj = null; delText = "" }, containerColor = MaterialTheme.colorScheme.surfaceVariant,
         title = { Txt("Delete project ${pr.name}?", T.h2) },
         text = { androidx.compose.foundation.text.selection.DisableSelection { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Txt("Its files and all its chats go to the trash on the server for 30 days. Type the project name to confirm.", T.body); Field(delText, { delText = it }, pr.name) } } },
-        confirmButton = { TextAction("Delete") {
+        confirmButton = { TextAction("Delete", danger = true) {
             if (!delText.trim().equals(pr.name, ignoreCase = true)) { delMsg = "The name did not match. Nothing was deleted."; delProj = null; delText = ""; return@TextAction }
             val mm = sel; delProj = null; delText = ""
             scope.launch { runCatching { withContext(Dispatchers.IO) { Shares.postJson(mm, "/projects/delete", JSONObject().put("cwd", pr.path)) } }.onSuccess { projects = projects?.filter { it.path != pr.path }; delMsg = "Deleted ${pr.name}. You can bring it back from the desktop app (trash, 30 days)." }.onFailure { delMsg = it.message ?: "Couldn't delete it" } } } },
@@ -693,25 +771,7 @@ private fun NewSession(machines: List<Machine>, back: () -> Unit, start: (Machin
 
 private class Part(val tool: Boolean, val text: String = "", val name: String = "", val detail: String = "", val id: String = "", val result: String? = null, val err: Boolean = false, val at: Long = System.currentTimeMillis())
 
-/** When something happened: just the time today, with the weekday this week, else the date. */
-private fun clock(ms: Long): String {
-    if (ms <= 0) return ""
-    val t = java.util.Calendar.getInstance().apply { timeInMillis = ms }; val n = java.util.Calendar.getInstance()
-    val hm = String.format("%02d:%02d", t.get(java.util.Calendar.HOUR_OF_DAY), t.get(java.util.Calendar.MINUTE))
-    val days = (n.timeInMillis - ms) / 86_400_000L
-    return if (t.get(java.util.Calendar.DAY_OF_YEAR) == n.get(java.util.Calendar.DAY_OF_YEAR) && t.get(java.util.Calendar.YEAR) == n.get(java.util.Calendar.YEAR)) hm
-    else if (days < 6) t.getDisplayName(java.util.Calendar.DAY_OF_WEEK, java.util.Calendar.SHORT, java.util.Locale.getDefault()) + " " + hm
-    else java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT).format(java.util.Date(ms)) + " " + hm
-}
-
 private fun sess0Shared(s: Sess) = s.shared >= 0
-
-/** The last few chats' messages stay in memory, so opening one again shows it at once while the fresh copy loads. */
-private object MsgCache {
-    private val m = object : LinkedHashMap<String, List<Msg>>(16, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, List<Msg>>) = size > 12 }
-    @Synchronized fun get(id: String): List<Msg>? = if (id.isEmpty()) null else m[id]
-    @Synchronized fun put(id: String, l: List<Msg>) { if (id.isNotEmpty()) m[id] = l }
-}
 
 @Composable
 private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () -> Unit = {}, back: () -> Unit) {
@@ -719,6 +779,8 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
     val scope = rememberCoroutineScope()
     var sess by remember { mutableStateOf(s0) }
     val msgs = remember { mutableStateListOf<Msg>().also { l -> MsgCache.get(s0.id)?.let { l.addAll(it) } } }   // a chat you looked at a moment ago opens at once, then catches up
+    LaunchedEffect(Unit) { if (msgs.isEmpty() && s0.id.isNotEmpty()) withContext(Dispatchers.IO) { MsgCache.load(c, s0.id) }?.let { l -> if (msgs.isEmpty()) msgs.addAll(l) } }   // an older one comes from the phone's own copy, also without a connection
+    val online = rememberPhoneOnline()
     val settled = remember { mutableIntStateOf(-1) }   // how many messages were there when the chat opened: later ones glide in
     val unsent = remember { mutableStateListOf<Pair<String, Long>>() }   // sent, but not in the computer's copy of the chat yet: they stay visible until they show up
     val parts = remember { mutableStateListOf<Part>() }
@@ -757,6 +819,9 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
     LaunchedEffect(m.host) { if (!m.guest) improveOn = withContext(Dispatchers.IO) { Relay.improveMode(m) } == "button" }
     fun pushRun() { if (sess.id.isNotEmpty() && !m.guest) scope.launch(Dispatchers.IO) { runCatching { Relay.setRunSettings(m, sess.id, mode, model, effort) } } }
     var asks by remember { mutableStateOf<List<CallEvent>>(emptyList()) }
+    val decidedHere = remember { mutableStateListOf<Decision>() }   // what you answered during this visit
+    var decidedLog by remember { mutableStateOf<List<Decision>>(emptyList()) }   // the server's own log, which also knows what you answered elsewhere
+    var lastModel by remember { mutableStateOf(s0.model) }   // the model of the last answer: what "Default" turned out to be
     if (changesOpen) ChangesDialog(m, sess.id, sess.cwd, onUndo = { changesOpen = false; undoAsk = true }, onClose = { changesOpen = false })
     if (undoAsk) androidx.compose.material3.AlertDialog(onDismissRequest = { undoAsk = false }, containerColor = MaterialTheme.colorScheme.surfaceVariant,
         title = { Txt("Undo the last run?", T.h2) },
@@ -766,7 +831,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
     if (delAsk) androidx.compose.material3.AlertDialog(onDismissRequest = { delAsk = false }, containerColor = MaterialTheme.colorScheme.surfaceVariant,
         title = { Txt("Delete this chat?", T.h2) },
         text = { androidx.compose.foundation.text.selection.DisableSelection { Txt("\"${sess.title}\" goes to the trash on the server for 30 days. You can restore it from the desktop app.", T.body) } },
-        confirmButton = { TextAction("Delete") { delAsk = false; scope.launch { runCatching { withContext(Dispatchers.IO) { Shares.postJson(m, "/sessions/${sess.id}/delete", JSONObject()) } }.onSuccess { back() }.onFailure { err = it.message ?: "Couldn't delete it" } } } },
+        confirmButton = { TextAction("Delete", danger = true) { delAsk = false; scope.launch { runCatching { withContext(Dispatchers.IO) { Shares.postJson(m, "/sessions/${sess.id}/delete", JSONObject()) } }.onSuccess { MsgCache.drop(c, sess.id); back() }.onFailure { err = it.message ?: "Couldn't delete it" } } } },
         dismissButton = { TextAction("Cancel") { delAsk = false } })
     // a chat on its own branch (its folder is under .hearth-worktrees): merge it back, or remove it
     val onBranch = sess.cwd.contains("/.hearth-worktrees/") && !m.guest
@@ -789,7 +854,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
                 Txt("This chat's copy of the project is deleted. The chat itself stays, but it can no longer change files." + (if (w.dirty) " It has uncommitted changes: they are thrown away." else "") + (if (w.ahead > 0 && dropBranch) " Its ${w.ahead} commit${if (w.ahead == 1) " is" else "s are"} not merged into ${w.base} yet and go with the branch." else ""), T.body)
                 Row(verticalAlignment = Alignment.CenterVertically) { androidx.compose.material3.Switch(dropBranch, { dropBranch = it }); Spacer(Modifier.width(10.dp)); Txt("Delete the branch too", T.small) }
             } } },
-            confirmButton = { TextAction(if (w.dirty) "Remove and discard" else "Remove") { removeAsk = false; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.removeWorktree(m, sess.cwd, w.path, dropBranch, w.dirty) } }.onSuccess { wtMsg = if (it.optBoolean("branchDeleted")) "Removed the folder and the branch ${w.branch}." else "Removed the folder. The branch ${w.branch} is kept."; wt = null }.onFailure { wtMsg = friendlyError(it, m.name) } } } },
+            confirmButton = { TextAction(if (w.dirty) "Remove and discard" else "Remove", danger = true) { removeAsk = false; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.removeWorktree(m, sess.cwd, w.path, dropBranch, w.dirty) } }.onSuccess { wtMsg = if (it.optBoolean("branchDeleted")) "Removed the folder and the branch ${w.branch}." else "Removed the folder. The branch ${w.branch} is kept."; wt = null }.onFailure { wtMsg = friendlyError(it, m.name) } } } },
             dismissButton = { TextAction("Cancel") { removeAsk = false } })
     }
     wtMsg?.let { msg -> androidx.compose.material3.AlertDialog(onDismissRequest = { wtMsg = null }, containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -840,16 +905,16 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
 
     suspend fun reload() {
         if (sess.id.isEmpty()) return
-        runCatching { withContext(Dispatchers.IO) { Relay.messages(m, sess.id) } }
+        runCatching { withContext(Dispatchers.IO) { chatMessages(m, sess.id) } }
             .onSuccess { raw ->
                 val norm = { t: String -> t.replace(Regex("\\s+"), " ").trim() }
                 val seen = raw.filter { x -> x.role == "user" }.takeLast(40).map { x -> norm(x.text) }
                 unsent.removeAll { u -> val t = norm(u.first); System.currentTimeMillis() - u.second > 30 * 60_000 || seen.any { x -> x == t || (t.length > 24 && (x.contains(t) || (t.contains(x) && x.length > 24))) } }
                 val it = raw + unsent.map { u -> Msg("user", u.first) }
                 if (input.isBlank() && raw.any { x -> x.role == "meta" && x.text.contains("interrupted before it could be saved") }) raw.firstOrNull { x -> x.role == "user" }?.let { x -> input = x.text }   // an interrupted run: the prompt is already in the box, one tap sends it again
-                MsgCache.put(sess.id, raw)
+                MsgCache.put(sess.id, raw); val sid = sess.id; scope.launch(Dispatchers.IO) { MsgCache.save(c, sid) }
                 if (it.size != msgs.size || it.lastOrNull()?.text != msgs.lastOrNull()?.text || it.lastOrNull()?.result != msgs.lastOrNull()?.result) { msgs.clear(); msgs.addAll(it) }; if (settled.intValue < 0) settled.intValue = msgs.size; err = null }
-            .onFailure { if (!sending) err = friendlyError(it, m.name).replace(" Your message is back in the box.", "").replace(" Your message is back in the box: try again in a moment.", " Try again in a moment.").replace(" Your message is back in the box: try again.", "") }   // while Claude is running, a failed look at the chat is not an error: the run itself says when it is over
+            .onFailure { if (!sending) err = if (!phoneOnline(c)) null else friendlyError(it, m.name).replace(" Your message is back in the box.", "").replace(" Your message is back in the box: try again in a moment.", " Try again in a moment.").replace(" Your message is back in the box: try again.", "") }   // while Claude is running, a failed look at the chat is not an error: the run itself says when it is over
     }
     LaunchedEffect(sess.id) {
         // the messages come first and on their own: the small extras load beside them instead of in front of them
@@ -859,7 +924,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
         }
         var round = 0
         while (sess.id.isNotEmpty()) {
-            launch { runCatching { withContext(Dispatchers.IO) { Relay.pending(m) } }.onSuccess { l -> asks = l.filter { it.session == sess.id && (it.kind == "question" || it.kind == "permission" || it.kind == "request" || it.kind == "limit") } } }
+            launch { runCatching { withContext(Dispatchers.IO) { CallApi.pending(m) } }.onSuccess { l -> asks = l.filter { it.session == sess.id && (it.kind == "question" || it.kind == "permission" || it.kind == "request" || it.kind == "limit") } } }
             launch {
                 val w = withContext(Dispatchers.IO) { Relay.working(m, sess.id) }
                 if (w != null) serverBusy = w
@@ -978,8 +1043,25 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
     LaunchedEffect(serverBusy, sending, queued.size) { if (!serverBusy && !sending && queued.isNotEmpty()) doSend(queued.removeAt(0)) }
     fun setCall(v: String) { val nv = if (call == v) "off" else v; call = nv; if (sess.id.isNotEmpty()) scope.launch(Dispatchers.IO) { runCatching { Relay.setPrefs(m, sess.id, nv) } } }
 
-    if (voice && sess.id.isNotEmpty()) { CallScreen(m, sess, mode) { voice = false; scope.launch { reload() } }; return }
+    fun answered(a: CallEvent, b: String?) {   // null: someone else had already answered it
+        asks = asks.filter { it.req != a.req }
+        if (b != null) decidedHere.add(Decision(System.currentTimeMillis(), a.text, if (b == "deny") "denied by you" else "allowed by you"))
+    }
+    LaunchedEffect(sess.id, asks.size, sending || serverBusy) { if (sess.id.isNotEmpty() && !guest) runCatching { withContext(Dispatchers.IO) { chatDecisions(m, sess.id) } }.onSuccess { decidedLog = it } }
+    if (voice && sess.id.isNotEmpty()) {
+        val p = asks.firstOrNull { it.kind == "permission" }   // an approval that comes in during the call is asked right there
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f)) { CallScreen(m, sess, mode, compact = p != null) { voice = false; scope.launch { reload() } } }
+            if (p != null) { PermDock(m, p, true) { b -> answered(p, b) }; Spacer(Modifier.height(12.dp)) }
+        }
+        return
+    }
     val working = sending || serverBusy
+    var ranHere by remember { mutableStateOf(false) }
+    LaunchedEffect(sess.id, working) {   // after a run (or when the list did not say): which model answered
+        if (working) ranHere = true
+        else if (sess.id.isNotEmpty() && !guest && (ranHere || lastModel.isEmpty())) { ranHere = false; runCatching { withContext(Dispatchers.IO) { Relay.sessions(m) } }.getOrNull()?.firstOrNull { it.id == sess.id }?.model?.takeIf { it.isNotBlank() }?.let { lastModel = it } }
+    }
     val speaker = remember { ReadAloud(ctx) }
     DisposableEffect(Unit) { onDispose { speaker.shutdown() } }
     var wasWorking by remember { mutableStateOf(false) }
@@ -996,18 +1078,21 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
                 }
             }
             if (sess.id.isNotEmpty() && sharedChat) { IconAction("people", "Shared chat settings", Alignment.CenterEnd, 40.dp) { optionsOpen = true } }
-            if (sess.id.isNotEmpty() && !guest) { IconAction("mic", "Talk", Alignment.CenterEnd, 40.dp) { voice = true } }
+            if (sess.id.isNotEmpty() && !guest) { IconAction("phone", "Talk", Alignment.CenterEnd, 40.dp) { voice = true } }
             // the model pill above the typing bar opens the same options; this button only stands in while an approval card hides that pill
             if (!guest && asks.any { it.kind == "permission" || (it.kind == "request" && it.forMember.isEmpty()) }) { IconAction("sliders", "Options", Alignment.CenterEnd, 40.dp) { options = true } }
         }
         // model, effort and the chat's other options live in one sheet, opened from the chip above the typing bar or the sliders button
-        if (options) ModelSheet(m, model, effort, showModel = sess.kind != "talk",
+        if (options) ModelSheet(m, model, effort, showModel = sess.kind != "talk", last = lastModel,
             onModel = { v -> model = v; Store.setChatModel(appCtx, sess.id, v); pushRun() },
             onEffort = { v -> effort = v; Store.setChatEffort(appCtx, sess.id, v); pushRun() },
-            onDismiss = { options = false }) {
+            onDismiss = { options = false },
+            top = {
+                Pick("Permissions", listOf("Auto" to "auto", "Edits" to "acceptEdits", "Plan only" to "plan", "Ask me" to "manual", "Full auto" to "bypassPermissions"), mode) { v -> mode = v; Store.setChatMode(appCtx, sess.id, v); pushRun(); if (sess.id.isNotEmpty()) scope.launch(Dispatchers.IO) { runCatching { Relay.setAuto(m, sess.id, v == "bypassPermissions") }.onFailure { err = it.message ?: "Couldn't change Full auto" } } }
+                Txt(when (mode) { "acceptEdits" -> "Changes files by itself, asks before it runs a command."; "plan" -> "Only reads and makes a plan, changes nothing."; "manual" -> "Asks you before every change and command."; "bypassPermissions" -> "Full auto: no questions asked."; else -> "Works by itself and asks you when something looks risky." },
+                    T.small, muted = mode != "bypassPermissions", color = if (mode == "bypassPermissions") cs.primary else Color.Unspecified, modifier = Modifier.padding(horizontal = 4.dp))
+            }) {
             ProjectLine(m, sess.cwd)
-            Pick("Permissions", listOf("Auto" to "auto", "Edits" to "acceptEdits", "Plan only" to "plan", "Ask me" to "manual", "Full auto" to "bypassPermissions"), mode) { v -> mode = v; Store.setChatMode(appCtx, sess.id, v); pushRun(); if (sess.id.isNotEmpty()) scope.launch(Dispatchers.IO) { runCatching { Relay.setAuto(m, sess.id, v == "bypassPermissions") }.onFailure { err = it.message ?: "Couldn't change Full auto" } } }
-            if (mode == "bypassPermissions") Txt("Full auto: no questions asked.", T.small, color = cs.primary)
             if (m.secure) {
                 var pcs by remember { mutableStateOf<List<Computer>>(emptyList()) }
                 LaunchedEffect(options) { runCatching { withContext(Dispatchers.IO) { Relay.computers(m) } }.onSuccess { pcs = it.filter { x -> x.kind == "computer" } } }
@@ -1023,43 +1108,44 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
                 TextAction("Undo this run") { options = false; undoAsk = true }   // puts the project folder back the way it was before the last run
                 wt?.let { w ->
                     if (w.base.isNotEmpty()) TextAction("Merge into ${w.base}") { options = false; wtRev++; mergeAsk = true }
-                    TextAction("Remove branch…") { options = false; removeAsk = true }
+                    TextAction("Remove branch…", danger = true) { options = false; removeAsk = true }
                 }
-                TextAction("Delete this chat…") { options = false; delAsk = true }   // far from the send button and asks first, so it cannot happen by accident
+                TextAction("Delete this chat…", danger = true) { options = false; delAsk = true }   // far from the send button and asks first, so it cannot happen by accident
                 }
             }
         }
+        if (!online) { val at = MsgCache.at(sess.id)
+            Txt("Your phone is offline." + (if (msgs.isNotEmpty() && at > 0) " These are the messages from ${clock(c, at)}." else if (msgs.isEmpty() && sess.id.isNotEmpty()) " This chat is not saved on your phone yet." else ""), T.small, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
+        val decided = decidedLog + decidedHere.filter { h -> decidedLog.none { it.text == h.text && it.result == h.result && kotlin.math.abs(it.at - h.at) < 120_000 } }
+        val spots = decisionSpots(msgs, decided, parts.firstOrNull()?.at)
         androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f).clipToBounds()) {   // press and hold on any text to select and copy it
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = list, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
             if (msgs.isEmpty() && parts.isEmpty() && sess.id.isEmpty()) item { Txt(if (sess.kind == "talk") "What's on your mind?" else "What should we build in ${folder(sess.cwd)}?", T.title, modifier = Modifier.padding(top = 24.dp)) }
             if (msgs.isEmpty() && parts.isEmpty() && sess.id.isEmpty() && !guest && sess.kind != "talk") item { StartIdeas(input) { input = it } }
             itemsIndexed(msgs) { idx, msg ->
-              Box((if (settled.intValue in 0..idx) Modifier.appear() else Modifier).animateItem()) {
+              Column((if (settled.intValue in 0..idx) Modifier.appear() else Modifier).animateItem(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (msg.role) {
-                    "user" -> if (msg.own) Column(Modifier.fillMaxWidth()) { Txt(msg.name, T.small.copy(fontSize = 12.sp), muted = true); Box(Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(18.dp)).background(softFill()).padding(horizontal = 14.dp, vertical = 11.dp)) { Txt(msg.text, T.body) }; MsgFoot(msg.ts, msg.text) } else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    "user" -> if (msg.own) Column(Modifier.fillMaxWidth()) { Txt(msg.name, T.small.copy(fontSize = 12.sp), muted = true); PersonBubble(RoundedCornerShape(18.dp), msg.text) { Txt(msg.text, T.body) }; if (msg.ts > 0) Txt(clock(c, msg.ts), T.small.copy(fontSize = 12.sp), muted = true, modifier = Modifier.padding(top = 2.dp, start = 4.dp)) } else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                         Column(horizontalAlignment = Alignment.End) {
                         val (said, att) = splitAttachments(msg.text)
-                        Box(Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp)).background(softFill()).padding(horizontal = 14.dp, vertical = 11.dp)) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { AttachedRow(att); if (said.isNotBlank()) Txt(said, T.body) } }
-                        MsgFoot(msg.ts, said.ifBlank { msg.text }, Modifier.padding(top = 2.dp, end = 4.dp))
+                        PersonBubble(RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp), said.ifBlank { msg.text }) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { AttachedRow(att); if (said.isNotBlank()) Txt(said, T.body) } }
+                        if (msg.ts > 0) Txt(clock(c, msg.ts), T.small.copy(fontSize = 12.sp), muted = true, modifier = Modifier.padding(top = 2.dp, end = 4.dp))
                         }
                     }
                     "tool" -> if (msg.name == "ExitPlanMode" && msg.detail.isNotBlank()) PlanCard(msg.detail, active = msgs.drop(idx + 1).none { it.role == "user" || it.role == "assistant" } && !working && !guest) {
                         mode = "acceptEdits"; Store.setChatMode(appCtx, sess.id, "acceptEdits"); pushRun(); doSend("The plan is approved. Go ahead and build it.")
-                    } else if (!Store.simpleView(c) && !planTool(msg.name, msg.detail + msg.text)) ToolCard(msg.name, msg.detail.ifEmpty { msg.text }, msg.result, msg.err, msg.ts)
+                    } else if (!Store.simpleView(c) && !planTool(msg.name, msg.detail + msg.text)) ToolCard(msg.text, msg.name, msg.detail, msg.result, msg.err, msg.ts)
                     "meta" -> if (!Regex("^[0-9.,]+k? output").containsMatchIn(msg.text)) Txt(msg.text, T.small, muted = true)   // token counts after each reply are for the computer view, not the phone
-                    else -> if (msg.own) Column { Txt(msg.name + " · own account", T.small.copy(fontSize = 12.sp), muted = true); MarkdownText(msg.text); MsgFoot(0, msg.text) } else Column {
+                    else -> if (msg.own) Column { Txt(msg.name + " · own account", T.small.copy(fontSize = 12.sp), muted = true); MarkdownText(msg.text); AnswerFoot(0, msg.text) } else Column {
                         val newest = idx == msgs.indexOfLast { it.role == "assistant" } && !working
-                        MarkdownText(msg.text); if (newest) { if (msg.ts > 0) Txt(clock(msg.ts), T.small.copy(fontSize = 12.sp), muted = true) } else MsgFoot(msg.ts, msg.text)
-                        if (newest) androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterStart) { Row {   // the newest reply can be copied or sent on in one tap
-                            TextAction("Copy") { (c.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Claude", msg.text)); Toast.makeText(c, "Copied", Toast.LENGTH_SHORT).show() }
-                            TextAction(if (speaker.speaking) "Stop reading" else "Read") { speaker.toggle(msg.text) }
-                            TextAction("Share") { c.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, msg.text), null)) }
-                        } }
+                        MarkdownText(msg.text); AnswerFoot(msg.ts, msg.text, if (newest) speaker else null)
                     }
                 }
+                spots[idx]?.forEach { DecisionLine(it) }
               }
             }
-            itemsIndexed(parts) { _, p -> if (p.tool) { if (!Store.simpleView(c) && !planTool(p.name, p.detail)) ToolCard(p.name, p.detail, p.result, p.err, p.at) } else Column { MarkdownText(p.text); Txt(clock(p.at), T.small.copy(fontSize = 12.sp), muted = true) } }
+            itemsIndexed(parts) { _, p -> if (p.tool) { if (!Store.simpleView(c) && !planTool(p.name, p.detail)) ToolCard(Ask.byTool(p.name, p.detail), p.name, p.detail, p.result, p.err, p.at) } else Column { MarkdownText(p.text); Txt(clock(c, p.at), T.small.copy(fontSize = 12.sp), muted = true) } }
+            spots[Int.MAX_VALUE]?.let { l -> item("decided") { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { l.forEach { DecisionLine(it) } } } }
             queued.forEachIndexed { qi, q -> item("q$qi") { Column {
                 Txt("Queued · " + q.take(80), T.small, muted = true)
                 if (working && sess.id.isNotEmpty() && !guest) TextAction("Ask on the side") {   // answered now, from what the chat knows, without stopping Claude
@@ -1128,7 +1214,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
             var gone by remember(sess.id) { mutableStateOf(false) }
             val idle = sess.mtime > 0 && System.currentTimeMillis() - sess.mtime > 3_600_000L
             androidx.compose.animation.AnimatedVisibility(!gone && !working && idle && !guest && msgs.size >= 12 && input.isEmpty()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerHigh).clickable(onClickLabel = "Hide") { gone = true }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(raisedFill()).clickable(onClickLabel = "Hide") { gone = true }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Txt("This chat has been quiet for a while. Claude has to read the whole conversation again, so the first message can use a big part of your session. A short chat or a new one is cheaper.", T.small, muted = true, modifier = Modifier.weight(1f))
                 }
             }
@@ -1136,16 +1222,16 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
         val perm = asks.firstOrNull { it.kind == "permission" }
         val reqAsk = asks.firstOrNull { it.kind == "request" && it.forMember.isEmpty() }
         val incoming = if (guest) gInfo?.incoming?.firstOrNull { it.status == "pending" && it.id !in handledInc } else null
-        if (perm != null) PermDock(m, perm) { asks = asks - perm }   // the approval sits right on top of the message box, like in a terminal agent
+        if (perm != null) PermDock(m, perm, input.isBlank()) { b -> answered(perm, b) }   // the approval sits right on top of the message box, like in a terminal agent
         else if (reqAsk != null) RequestDock(m, reqAsk) { asks = asks - reqAsk }   // a friend wants to use your Claude
         else if (incoming != null) IncomingDock(gInfo!!, incoming, onDeny = { scope.launch { runCatching { withContext(Dispatchers.IO) { Shares.postJson(m, "/sessions/${sess.id}/requests/${incoming.id}", JSONObject().put("decision", "deny")) } } } }) { text, mode, always ->
             handledInc.add(incoming.id); if (always) Shares.setAuto(c, gInfo!!.shareId, incoming.from, mode)
             scope.launch { runCatching { withContext(Dispatchers.IO) { Shares.postJson(m, "/sessions/${sess.id}/requests/${incoming.id}", JSONObject().put("decision", "approve").put("text", text).put("mode", mode)) } }.onSuccess { runOwnShared(text, incoming.fromName, incoming.id, mode) }.onFailure { err = it.message } }
         }   // a person asks to use your Claude here
-        // the chat's model and effort at a glance ("Opus 5.5 · High"); a tap opens the sheet with every model and the other options
+        // the chat's model, effort and permission mode at a glance ("Opus 5.6 · High · Edits"); a tap opens the sheet with every model and the other options
         if (!guest && perm == null && reqAsk == null && incoming == null) {
             LaunchedEffect(m.host, m.port) { Models.load(m) }
-            Row(Modifier.fillMaxWidth().background(cs.background).padding(start = 16.dp, end = 14.dp, top = 4.dp)) { ModelChip(if (sess.kind == "talk") "Options" else Models.label(m, model, effort)) { options = true } }
+            Row(Modifier.fillMaxWidth().background(cs.background).padding(start = 16.dp, end = 14.dp, top = 4.dp)) { ModelChip(if (sess.kind == "talk") "Options" else Models.label(m, model, effort, mode, lastModel)) { options = true } }
         }
         val boxR = if (Fx.m3) 28.dp else 24.dp
         val boxShape = if (perm != null || reqAsk != null || incoming != null) RoundedCornerShape(0.dp, 0.dp, boxR, boxR) else RoundedCornerShape(boxR)
@@ -1166,7 +1252,7 @@ val canStop = working && sess.id.isNotEmpty()
                         scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.improve(m, orig) } }.onSuccess { input = it; undoText = orig }.onFailure { err = it.message ?: "Couldn't improve it" }; improving = false } }
                 }
                 if (!guest && !working && input.isBlank()) IconAction("mic", "Speak your message", Alignment.Center) { runCatching { dictate.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) }.onFailure { err = "This phone has no speech input." } }
-                if (canStop && !stop) Box(Modifier.size(40.dp).semantics { contentDescription = "Stop"; role = androidx.compose.ui.semantics.Role.Button }.pressable { scope.launch(Dispatchers.IO) { runCatching { Relay.stop(m, sess.id) }.onFailure { err = "Couldn't stop: " + (it.message ?: "no connection") } } }.clip(RoundedCornerShape(50)).background(cs.surfaceContainerHighest), contentAlignment = Alignment.Center) { MorphGlyph("stop", 20.dp, cs.onSurface) }
+                if (canStop && !stop) Box(Modifier.size(40.dp).semantics { contentDescription = "Stop"; role = androidx.compose.ui.semantics.Role.Button }.pressable { scope.launch(Dispatchers.IO) { runCatching { Relay.stop(m, sess.id) }.onFailure { err = "Couldn't stop: " + (it.message ?: "no connection") } } }.clip(RoundedCornerShape(50)).background(if (Fx.m3 || systemColors()) cs.surfaceContainerHighest else cs.outline), contentAlignment = Alignment.Center) { MorphGlyph("stop", 20.dp, cs.onSurface) }
                 Box(Modifier.size(40.dp).semantics { contentDescription = if (stop) "Stop" else if (canStop) "Queue this message" else if (sending) "Sending" else "Send"; role = androidx.compose.ui.semantics.Role.Button }.pressable { if (stop) scope.launch(Dispatchers.IO) { runCatching { Relay.stop(m, sess.id) }.onFailure { err = "Couldn't stop: " + (it.message ?: "no connection") } } else send() }.clip(RoundedCornerShape(50)).background(cs.primary), contentAlignment = Alignment.Center) {
                     if (sending && !canStop) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), color = cs.onPrimary, strokeWidth = 2.dp) else MorphGlyph(if (stop) "stop" else "send", 22.dp, cs.onPrimary)
                 }
@@ -1175,8 +1261,6 @@ val canStop = working && sess.id.isNotEmpty()
     }
 }
 
-/** Claude waiting on you: a permission to allow or deny, or a question with options and a free answer. */
-/** The approval prompt, joined to the top of the message box: what Claude wants to do, then Yes / Yes and don't ask again / No. */
 /**
  * The plan: Claude's checklist for the newest message, just above the message box. A check for each step that is done,
  * a turning ring for the one it works on now, an empty ring for what is still to come. Read every 2 seconds while
@@ -1202,7 +1286,7 @@ private fun PlanDock(m: Machine, id: String, working: Boolean) {
         val done = items.count { it.second == "completed" }; val all = done == items.size
         val isOpen = open ?: !all
         val now = items.firstOrNull { it.second == "in_progress" }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(20.dp)).background(cs.surfaceContainerHigh)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(20.dp)).background(raisedFill())
             .animateContentSize(Spr.move())) {
             Row(Modifier.fillMaxWidth().clickable(onClickLabel = if (isOpen) "Fold the plan" else "Show the plan") { open = !isOpen }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Txt("Plan", T.small.copy(fontWeight = FontWeight.Bold), color = cs.primary)
@@ -1252,54 +1336,50 @@ private fun PlanStep(text: String, status: String) {
     }
 }
 
+/** The approval card, joined to the top of the message box: what Claude wants to do in a plain sentence, the exact command, the folder, then your answer. */
 @Composable
-private fun PermDock(m: Machine, a: CallEvent, done: () -> Unit) {
+private fun PermDock(m: Machine, a: CallEvent, hideKeyboard: Boolean, done: (String?) -> Unit) {
     val scope = rememberCoroutineScope()
     val cs = MaterialTheme.colorScheme
-    val dark = cs.background.luminance() < .5f
-    fun decide(b: String) { scope.launch(Dispatchers.IO) { runCatching { CallApi.decide(m, a.req, b) } }; done() }
+    var busy by remember(a.req) { mutableStateOf(false) }
+    var err by remember(a.req) { mutableStateOf<String?>(null) }
+    val cameAt = remember(a.req) { System.currentTimeMillis() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(a.req) { if (hideKeyboard) keyboard?.hide() }   // room for the command; not while you are writing something
+    val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+    val tall = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+    fun decide(b: String) {
+        if (busy || System.currentTimeMillis() - cameAt < 500) return   // a tap that was meant for what was here a moment ago is not an answer
+        busy = true; err = null
+        scope.launch { runCatching { withContext(Dispatchers.IO) { CallApi.decide(m, a.req, b) } }.onSuccess { ok -> done(if (ok) b else null) }.onFailure { busy = false; err = Ask.failed(it, m.name) } }
+    }
     val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
-    val againLabel = if (a.tool == "Bash") (if (a.suggest.isNotEmpty()) "Yes, and don't ask again for \"${a.suggest}\"" else null) else if (a.tool.isNotEmpty()) "Yes, and don't ask again for ${a.tool} in this chat" else null
     Column(Modifier.fillMaxWidth().background(cs.background).padding(start = 14.dp, end = 14.dp, top = 8.dp)) {
-        Column(Modifier.fillMaxWidth().clip(shape).background(cs.surfaceVariant).border(1.dp, cs.primary, shape).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Label(if (a.tool.isNotEmpty()) "Claude wants to use ${a.tool}" else "Claude needs your OK")
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (dark) Color(0xFF141312) else Color(0xFF2A2823)).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp)) {
-                val lines = if (a.detail.isNotBlank()) a.detail.lines().take(16) else listOf(a.text)
-                lines.forEachIndexed { i, l ->
-                    val col = when { l.startsWith("+ ") -> Color(0xFF8FD3A5); l.startsWith("- ") -> Color(0xFFF09A8C); a.tool != "Bash" && i == 0 && a.detail.isNotBlank() -> Color(0xFF9A968C); else -> Color(0xFFF1EEE6) }
-                    Text(l, style = T.small.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp), color = col, softWrap = false)
-                }
-            }
-            val opts = listOfNotNull("Yes" to "allow", if (againLabel != null) againLabel to "allow_always" else null, "No" to "deny")
-            opts.forEachIndexed { i, (label, b) ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, if (b == "deny") cs.outline else cs.primary.copy(alpha = .6f), RoundedCornerShape(12.dp)).clickable { decide(b) }.padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.clip(RoundedCornerShape(6.dp)).background(softFill()).padding(horizontal = 8.dp, vertical = 2.dp)) { Txt("${i + 1}", T.small.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold), color = if (b == "deny") cs.onSurfaceVariant else cs.primary) }
-                    Spacer(Modifier.width(12.dp))
-                    Txt(label, T.body)
-                }
-            }
+        Column(Modifier.fillMaxWidth().clip(shape).background(cs.surfaceVariant).border(1.dp, cs.primary, shape).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            PermissionBody(a, if (typing) 88.dp else (tall * 0.24f).dp)
+            err?.let { Txt(it, T.small, color = cs.error) }
+            DecisionButtons(!busy, Ask.always(a), onAlways = { decide("allow_always") }, onDeny = { decide("deny") }) { decide("allow") }
         }
     }
 }
 
+/** Claude waiting on you: a question with options and a free answer, or a usage limit that was reached. */
 @Composable
 private fun AskCard(m: Machine, a: CallEvent, done: () -> Unit) {
     val scope = rememberCoroutineScope()
     val cs = MaterialTheme.colorScheme
     var text by remember(a.req) { mutableStateOf("") }
     val picked = remember(a.req) { mutableStateListOf<String>() }
-    fun send(answer: String) { scope.launch(Dispatchers.IO) { runCatching { Relay.answer(m, a.req, answer) } }; done() }
-    fun decide(b: String) { scope.launch(Dispatchers.IO) { runCatching { CallApi.decide(m, a.req, b) } }; done() }
+    var err by remember(a.req) { mutableStateOf<String?>(null) }
+    fun give(what: () -> Unit) { scope.launch { runCatching { withContext(Dispatchers.IO) { what() } }.onSuccess { done() }.onFailure { err = Ask.failed(it, m.name) } } }   // an answer that did not arrive stays on the screen
+    fun send(answer: String) = give { Relay.answer(m, a.req, answer) }
+    fun decide(b: String) = give { CallApi.decide(m, a.req, b) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clip(RoundedCornerShape(14.dp)).background(cs.surfaceVariant).border(1.dp, cs.primary, RoundedCornerShape(14.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (a.kind == "limit") {
             Label("Usage limit reached")
             Txt(a.text, T.small, muted = true)
             Button("Continue when it's back", Modifier.fillMaxWidth()) { decide("continue") }
             TextAction("Not now") { decide("skip") }
-        } else         if (a.kind == "permission") {
-            Label("Claude needs your OK")
-            Txt(a.text, T.small.copy(fontFamily = FontFamily.Monospace))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) { Button("Allow") { decide("allow") }; TextAction("Deny") { decide("deny") } }
         } else {
             Label("Claude asks")
             Txt(a.question.ifEmpty { a.text }, T.body)
@@ -1309,5 +1389,6 @@ private fun AskCard(m: Machine, a: CallEvent, done: () -> Unit) {
             Field(text, { text = it }, "Or type your own answer")
             Button(if (a.multi) "Send choices" else "Send", Modifier.fillMaxWidth()) { val r = (picked + text.trim()).filter { it.isNotBlank() }.joinToString(", "); if (r.isNotBlank()) send(r) }
         }
+        err?.let { Txt(it, T.small, color = cs.error) }
     }
 }
