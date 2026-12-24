@@ -137,7 +137,7 @@ fun Modifier.glow(): Modifier {
 private val M3Light = lightColorScheme(   // calm neutral surfaces, so the orange means something
     primary = Color(0xFFA33B14), onPrimary = Color(0xFFFFFFFF), primaryContainer = Color(0xFFFFDBCF), onPrimaryContainer = Color(0xFF3A0B00),
     secondary = Color(0xFF77574D), onSecondary = Color(0xFFFFFFFF), secondaryContainer = Color(0xFFFBDDD2), onSecondaryContainer = Color(0xFF3A1D12),
-    tertiary = Color(0xFF6B5E2F), onTertiary = Color(0xFFFFFFFF), tertiaryContainer = Color(0xFFF4E2A7), onTertiaryContainer = Color(0xFF231B00),
+    tertiary = Color(0xFF3B6750), onTertiary = Color(0xFFFFFFFF), tertiaryContainer = Color(0xFFCDEBD8), onTertiaryContainer = Color(0xFF08200F),
     error = Color(0xFFBA1A1A), onError = Color(0xFFFFFFFF), errorContainer = Color(0xFFFFDAD6), onErrorContainer = Color(0xFF410002),
     background = Color(0xFFFCF9F7), onBackground = Color(0xFF1E1B19), surface = Color(0xFFFCF9F7), onSurface = Color(0xFF1E1B19),
     surfaceVariant = Color(0xFFE8E1DD), onSurfaceVariant = Color(0xFF534D49), outline = Color(0xFF7F7772), outlineVariant = Color(0xFFD3CCC7),
@@ -148,7 +148,7 @@ private val M3Light = lightColorScheme(   // calm neutral surfaces, so the orang
 private val M3Dark = darkColorScheme(
     primary = Color(0xFFFF9B7A), onPrimary = Color(0xFF4A1500), primaryContainer = Color(0xFF7F2E10), onPrimaryContainer = Color(0xFFFFDBCF),
     secondary = Color(0xFFE7BDB0), onSecondary = Color(0xFF442A21), secondaryContainer = Color(0xFF50372E), onSecondaryContainer = Color(0xFFFFDBCF),
-    tertiary = Color(0xFFD7C58D), onTertiary = Color(0xFF3B2F05), tertiaryContainer = Color(0xFF50441B), onTertiaryContainer = Color(0xFFF4E2A7),
+    tertiary = Color(0xFFA5D2B7), onTertiary = Color(0xFF0C3822), tertiaryContainer = Color(0xFF264F39), onTertiaryContainer = Color(0xFFCDEBD8),
     error = Color(0xFFFFB4AB), onError = Color(0xFF690005), errorContainer = Color(0xFF93000A), onErrorContainer = Color(0xFFFFDAD6),
     background = Color(0xFF131211), onBackground = Color(0xFFEAE4E0), surface = Color(0xFF131211), onSurface = Color(0xFFEAE4E0),
     surfaceVariant = Color(0xFF4B4541), onSurfaceVariant = Color(0xFFCDC5C0), outline = Color(0xFF968F8A), outlineVariant = Color(0xFF4B4541),

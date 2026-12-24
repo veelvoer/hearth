@@ -56,7 +56,7 @@ fun InfoDot(title: String, text: String) {
 @Composable
 fun Head(icon: String, title: String, tip: String? = null, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}) =
     Row(modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {   // at least 40dp, so the text under a heading never touches it
-        Glyph(icon, 18.dp); Spacer(Modifier.width(8.dp)); Label(title, Modifier.weight(1f))
+        if (Fx.m3) { Glyph(icon, 22.dp, MaterialTheme.colorScheme.primary); Spacer(Modifier.width(14.dp)); Txt(title, T.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), modifier = Modifier.weight(1f)) } else { Glyph(icon, 18.dp); Spacer(Modifier.width(8.dp)); Label(title, Modifier.weight(1f)) }
         androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterEnd) {   // everything at the right end hugs the right edge
             if (tip != null) { InfoDot(title, tip); Spacer(Modifier.width(8.dp)) }
             trailing()

@@ -539,7 +539,7 @@ fun HistoryScreen() {
         }
     }
     Screen {
-        Header("History", "Every chat on every computer. The amount is what a chat would cost via the API; it is included in your plan.")
+        Header("History", if (Fx.m3) "What it would cost via the API, included in your plan" else "Every chat on every computer. The amount is what a chat would cost via the API; it is included in your plan.")
         ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("All", "This week", "Costliest", "Pinned").forEachIndexed { i, s -> Chip(s, filter == i) { filter = i } }
         }

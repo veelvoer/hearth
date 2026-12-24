@@ -154,12 +154,11 @@ private fun BigChoice(i: Int, name: String, model: String, line: String, sel: Bo
 @Composable
 private fun EffortRow(efforts: List<ModelOpt>, value: String, onPick: (String) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(50)
-    Row(Modifier.fillMaxWidth().height(48.dp).clip(shape).border(1.dp, cs.outlineVariant, shape)) {
+    Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {   // connected buttons: round outside, tight inside, the chosen one fully round
         efforts.forEachIndexed { i, e ->
             val sel = e.id == value
-            if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(cs.outlineVariant))
-            Box(Modifier.weight(1f).fillMaxHeight().background(if (sel) cs.primary else Color.Transparent)
+            val l by androidx.compose.animation.core.animateDpAsState(if (sel || i == 0) 24.dp else 6.dp, Spr.fast(), label = "effL"); val r by androidx.compose.animation.core.animateDpAsState(if (sel || i == efforts.lastIndex) 24.dp else 6.dp, Spr.fast(), label = "effR")
+            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(topStart = l, bottomStart = l, topEnd = r, bottomEnd = r)).background(if (sel) cs.primary else if (Fx.m3) cs.surfaceContainerHigh else cs.surfaceVariant)
                 .semantics { contentDescription = "Effort " + e.name; selected = sel }
                 .clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { onPick(e.id) }.padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {
                 Text(if (e.id == "xhigh") "X-High" else e.name, style = T.label, color = if (sel) cs.onPrimary else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Clip)
@@ -213,7 +212,7 @@ fun ModelSheet(m: Machine, model: String, effort: String, showModel: Boolean, la
                 val e = cat.efforts.firstOrNull { it.id == effort }
                 Txt(if (e == null) effort else if (e.note.isNotBlank()) e.name + ": " + e.note else e.name, T.small, muted = true, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
                 Spacer(Modifier.height(20.dp))
-                androidx.compose.material3.HorizontalDivider(color = cs.outlineVariant)
+                if (!Fx.m3) androidx.compose.material3.HorizontalDivider(color = cs.outlineVariant)
                 Spacer(Modifier.height(12.dp))
             }
             if (!showModel) Spacer(Modifier.height(12.dp)) else Txt("Other options", T.h2, color = cs.onSurface, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))

@@ -153,11 +153,11 @@ private fun cells(l: String) = l.trim().removePrefix("|").removeSuffix("|").spli
 private fun MdTable(rows: List<List<String>>) {
     val cs = MaterialTheme.colorScheme
     val n = rows.maxOf { it.size }.coerceAtLeast(1); val wide = n > 3
-    val box = Modifier.clip(RoundedCornerShape(12.dp)).border(1.dp, cs.outlineVariant, RoundedCornerShape(12.dp))
+    val box = Modifier.clip(RoundedCornerShape(if (Fx.m3) 20.dp else 12.dp)).then(if (Fx.m3) Modifier.background(cs.surfaceContainerLow) else Modifier.border(1.dp, cs.outlineVariant, RoundedCornerShape(12.dp)))
     Column(if (wide) Modifier.horizontalScroll(rememberScrollState()).then(box) else Modifier.fillMaxWidth().then(box)) {
         rows.forEachIndexed { i, row ->
-            if (i > 0) Box((if (wide) Modifier.width((n * 132).dp) else Modifier.fillMaxWidth()).height(1.dp).background(cs.outlineVariant))
-            Row(if (i == 0) Modifier.background(cs.surfaceVariant) else Modifier) {
+            if (i > 0 && !Fx.m3) Box((if (wide) Modifier.width((n * 132).dp) else Modifier.fillMaxWidth()).height(1.dp).background(cs.outlineVariant))
+            Row(if (i == 0) Modifier.background(if (Fx.m3) cs.surfaceContainerHigh else cs.surfaceVariant) else Modifier) {
                 for (k in 0 until n) Text(inline(row.getOrElse(k) { "" }, cs.primary, cs.surfaceVariant), style = T.small.copy(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = if (i == 0) FontWeight.SemiBold else FontWeight.Normal), color = cs.onSurface,
                     modifier = (if (wide) Modifier.width(132.dp) else Modifier.weight(1f)).padding(horizontal = 12.dp, vertical = 8.dp))
             }
@@ -745,6 +745,44 @@ private fun NewSession(machines: List<Machine>, back: () -> Unit, start: (Machin
             }
             return@Screen
         }
+        val wp = wtProj
+        if (separate && wp != null) Card {
+            Label("Start ${short(wp)} from")
+            Spacer(Modifier.height(8.dp))
+            val bs = wtBases
+            when {
+                wtErr != null -> Txt(wtErr ?: "", T.small, color = MaterialTheme.colorScheme.error)
+                bs == null -> Loading()
+                bs.first.isEmpty() -> Txt("This project is not a git repository (or has no commits yet), so it cannot get its own branch.", T.small, muted = true)
+                else -> ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { bs.first.take(12).forEach { b -> Chip(b, wtBase == b) { wtBase = b } } }
+            }
+            Spacer(Modifier.height(10.dp))
+            if (bs != null && bs.first.isNotEmpty()) Button("Start on a new branch", Modifier.fillMaxWidth()) { go(wp, true) }
+            else if (bs != null || wtErr != null) Button("Start without a branch", Modifier.fillMaxWidth()) { go(wp) }
+            TextAction("Cancel") { wtProj = null }
+        }
+        val ps = projects
+        if (ps == null && err == null) Loading()
+        if (delMsg.isNotEmpty()) Txt(delMsg, T.small, muted = true)
+        if (ps != null && ps.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(if (Fx.m3) GROUP_GAP else 14.dp)) { ps.forEachIndexed { i, p ->
+            Row(Modifier.fillMaxWidth().pressable({ if (root != null) delProj = p }, shape = groupShape(i, ps.size)) { pick(p.path) }.panel(groupShape(i, ps.size)).padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) { androidx.compose.foundation.text.selection.DisableSelection {
+                Glyph("folder", 22.dp, MaterialTheme.colorScheme.primary); Spacer(Modifier.width(16.dp))
+                Column { Txt(p.name, T.body.copy(fontWeight = FontWeight.SemiBold)); Txt(short(p.path), T.small, muted = true) } } }
+        } }
+        if (ps != null && ps.isEmpty() && root == null) Txt("No projects on ${m.name} yet. Start a chat in a folder from your computer first.", T.small, muted = true)
+        if (root != null) Card {
+            Label("New project")
+            Spacer(Modifier.height(10.dp)); Field(name, { name = it }, "Name, e.g. budget-app")
+            Spacer(Modifier.height(10.dp))
+            Button(if (busy) "Creating…" else "Create and start", Modifier.fillMaxWidth()) {
+                if (name.isBlank() || busy) return@Button
+                busy = true; err = null
+                scope.launch {
+                    runCatching { withContext(Dispatchers.IO) { Relay.createProject(m, name.trim()) } }.onSuccess { go(it) }.onFailure { err = it.message }
+                    busy = false
+                }
+            }
+        }
         val o = opts
         if (o != null && ((o.root && o.rootOk) || (o.outside && o.outsideAvailable))) Card {
             Label("On the server")
@@ -766,42 +804,6 @@ private fun NewSession(machines: List<Machine>, back: () -> Unit, start: (Machin
             }
             if (separate) { Spacer(Modifier.height(10.dp)); Field(wtBranch, { wtBranch = it }, "Branch name (optional)", mono = true) }
         }
-        val wp = wtProj
-        if (separate && wp != null) Card {
-            Label("Start ${short(wp)} from")
-            Spacer(Modifier.height(8.dp))
-            val bs = wtBases
-            when {
-                wtErr != null -> Txt(wtErr ?: "", T.small, color = MaterialTheme.colorScheme.error)
-                bs == null -> Loading()
-                bs.first.isEmpty() -> Txt("This project is not a git repository (or has no commits yet), so it cannot get its own branch.", T.small, muted = true)
-                else -> ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { bs.first.take(12).forEach { b -> Chip(b, wtBase == b) { wtBase = b } } }
-            }
-            Spacer(Modifier.height(10.dp))
-            if (bs != null && bs.first.isNotEmpty()) Button("Start on a new branch", Modifier.fillMaxWidth()) { go(wp, true) }
-            else if (bs != null || wtErr != null) Button("Start without a branch", Modifier.fillMaxWidth()) { go(wp) }
-            TextAction("Cancel") { wtProj = null }
-        }
-        if (root != null) Card {
-            Label("New project")
-            Spacer(Modifier.height(10.dp)); Field(name, { name = it }, "Name, e.g. budget-app")
-            Spacer(Modifier.height(10.dp))
-            Button(if (busy) "Creating…" else "Create and start", Modifier.fillMaxWidth()) {
-                if (name.isBlank() || busy) return@Button
-                busy = true; err = null
-                scope.launch {
-                    runCatching { withContext(Dispatchers.IO) { Relay.createProject(m, name.trim()) } }.onSuccess { go(it) }.onFailure { err = it.message }
-                    busy = false
-                }
-            }
-        }
-        val ps = projects
-        if (ps == null && err == null) Loading()
-        if (delMsg.isNotEmpty()) Txt(delMsg, T.small, muted = true)
-        if (ps != null && ps.isNotEmpty()) { Label(if (root != null) "Or continue a project" else "Recent projects"); ps.forEach { p ->
-            Card(Modifier.pressable({ if (root != null) delProj = p }) { pick(p.path) }) { androidx.compose.foundation.text.selection.DisableSelection { Txt(p.name, T.h2); Txt(short(p.path), T.small, muted = true) } }
-        } }
-        if (ps != null && ps.isEmpty() && root == null) Txt("No projects on ${m.name} yet. Start a chat in a folder from your computer first.", T.small, muted = true)
     }
 }
 

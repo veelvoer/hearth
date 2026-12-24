@@ -116,7 +116,7 @@ fun chatMessages(m: Machine, id: String): List<Msg> {
         val detail = inp?.let { i -> listOf("plan", "command", "file_path", "pattern", "path", "url", "query").firstNotNullOfOrNull { k -> i.optString(k).takeIf { v -> v.isNotBlank() } } }.orEmpty()
         val role = o.getString("role")
         val text = if (role == "tool") Ask.ownWords(name, inp).ifBlank { Ask.byTool(name, detail) } else o.getString("text")
-        Msg(role, text, name, detail, if (o.has("result")) o.optString("result") else null, o.optBoolean("error"), o.optBoolean("own"), o.optLong("ts"))
+        Msg(role, text, name, detail, if (o.has("result")) o.optString("result") else null, o.optBoolean("error"), o.optBoolean("own"), o.optLong("ts"), Code.change(name, inp))
     }
 }
 
