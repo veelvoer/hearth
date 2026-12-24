@@ -1166,7 +1166,7 @@ function start(opts) {
   const pairLive = () => { for (const [id, r] of pairReqs) if (Date.now() - r.at > 120000 || (r.delivered && Date.now() - r.at > 30000)) pairReqs.delete(id); };
   const pairPoll = (id) => {   // what the phone asks every second or two; the key is only handed out once
     pairLive(); const r = pairReqs.get(id); if (!r) return { status: 'expired' };
-    if (r.status === 'accepted' && !r.delivered) { r.delivered = true; return { status: 'accepted', token: newDeviceKey(r.name), name: os.hostname(), server: link ? { url: link.url, token: link.token, name: link.name || 'Server' } : null }; }
+    if (r.status === 'accepted' && !r.delivered) { r.delivered = true; return { status: 'accepted', token: newDeviceKey(r.name), name: opts.name || os.hostname(), server: link ? { url: link.url, token: link.token, name: link.name || 'Server' } : null }; }
     return { status: r.status === 'accepted' ? 'done' : r.status };
   };
   const pairPending = () => { pairLive(); return [...pairReqs].filter(([, r]) => r.status === 'pending').map(([id, r]) => ({ id, name: r.name, ip: r.ip, at: r.at })); };
@@ -2190,14 +2190,16 @@ function start(opts) {
   if (!publicMode) {
     try {
       udp = dgram.createSocket({ type: 'udp4', reuseAddr: true });
-      udp.on('message', (msg, r) => { if (msg.toString().startsWith('CLAUDE_METER_DISCOVER') && lanOnly(r.address)) udp.send(JSON.stringify({ name: os.hostname(), port }), r.port, r.address); });
+      udp.on('message', (msg, r) => { if (msg.toString().startsWith('CLAUDE_METER_DISCOVER') && lanOnly(r.address)) udp.send(JSON.stringify({ name: opts.name || os.hostname(), port }), r.port, r.address); });
       udp.on('error', () => { try { udp.close(); } catch { /* ignore */ } udp = null; });
       udp.bind(DISCOVER_PORT);
     } catch { udp = null; }
   }
 
   return new Promise((resolve) => {
-    server.once('error', (e) => resolve({ ok: false, inUse: e.code === 'EADDRINUSE', error: e.message }));
+    // after a restart the old server can need a moment to let go of the port (the desktop app has its own answer to a taken port)
+    const until = Date.now() + (opts.waitForPort || 0);
+    server.on('error', (e) => { if (e.code === 'EADDRINUSE' && Date.now() < until) return setTimeout(() => server.listen(port, host), 150); resolve({ ok: false, inUse: e.code === 'EADDRINUSE', error: e.message }); });
     server.listen(port, host, () => resolve({
       ok: true, port, token, root,
       pairCode: () => pair.code, newPairCode: newCode,

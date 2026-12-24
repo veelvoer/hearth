@@ -133,13 +133,13 @@ pub async fn serve(r: Arc<Relay>, listener: tokio::net::TcpListener) {
 }
 
 /// The desktop app is found on the Wi-Fi: it answers a UDP "who is there".
-pub fn discovery(port: u16) {
+pub fn discovery(port: u16, name: String) {
     std::thread::spawn(move || {
         let Ok(s) = std::net::UdpSocket::bind(("0.0.0.0", DISCOVER_PORT)) else { return };
         let mut buf = [0u8; 512];
         while let Ok((n, from)) = s.recv_from(&mut buf) {
             if String::from_utf8_lossy(&buf[..n]).starts_with("CLAUDE_METER_DISCOVER") && lan_only(&from.ip().to_string()) {
-                let _ = s.send_to(json!({"name": hostname(), "port": port}).to_string().as_bytes(), from);
+                let _ = s.send_to(json!({"name": name, "port": port}).to_string().as_bytes(), from);
             }
         }
     });
@@ -172,7 +172,7 @@ pub async fn embedded(o: Opts) -> Result<Arc<Relay>, (bool, String)> {
     let r = make(o).map_err(|e| (false, e))?;
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await.map_err(|e| (e.kind() == std::io::ErrorKind::AddrInUse, e.to_string()))?;
     timers(&r);
-    discovery(port);
+    discovery(port, r.name());
     watch_link(r.clone(), true);
     tokio::spawn(serve(r.clone(), listener));
     Ok(r)

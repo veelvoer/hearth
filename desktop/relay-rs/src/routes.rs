@@ -228,7 +228,7 @@ impl Relay {
                 if self.o.public_mode || !self.reach(&q.ip) { return j(403, json!({"error": "not available here"})); }
                 if now_ms() < self.pair.lock().unwrap().locked_until { return j(429, json!({"error": "too many tries, wait a minute"})); }
                 let b = q.json().await;
-                if { let p = self.pair.lock().unwrap(); !p.code.is_empty() && same_secret(&b.s("code"), &p.code) } { self.new_pair_code(); self.pair.lock().unwrap().strikes = 0; return j(200, json!({"token": self.new_device_key(&b.s("name")).1, "name": hostname()})); }
+                if { let p = self.pair.lock().unwrap(); !p.code.is_empty() && same_secret(&b.s("code"), &p.code) } { self.new_pair_code(); self.pair.lock().unwrap().strikes = 0; return j(200, json!({"token": self.new_device_key(&b.s("name")).1, "name": self.name()})); }
                 let lock = { let mut p = self.pair.lock().unwrap(); p.fails += 1; p.fails >= 5 };
                 if lock { self.new_pair_code(); let mut p = self.pair.lock().unwrap(); p.locked_until = now_ms() + lock_ms(p.strikes); p.strikes += 1; p.fails = 0; }
                 return j(403, json!({"error": "wrong code"}));
@@ -262,7 +262,7 @@ impl Relay {
             r.delivered = true;
             let server = crate::agent::link(self).map(|l| json!({"url": l.url, "token": l.token, "name": if l.name.is_empty() { "Server".into() } else { l.name }})).unwrap_or(Value::Null);
             let nm = r.name.clone(); drop(g);
-            return json!({"status": "accepted", "token": self.new_device_key(&nm).1, "name": hostname(), "server": server});
+            return json!({"status": "accepted", "token": self.new_device_key(&nm).1, "name": self.name(), "server": server});
         }
         json!({"status": if r.status == "accepted" { "done".to_string() } else { r.status.clone() }})
     }

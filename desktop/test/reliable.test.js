@@ -32,16 +32,16 @@ let text = ''; process.stdin.on('data', (d) => { text += d; }); process.stdin.on
   save('assistant', answer); out({ type: 'result', is_error: false, result: answer, session_id: sid, usage: {} });
 });
 `, { mode: 0o755 });
-const PORT = 47783, base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(ANTHROPIC|CLAUDE)/.test(k)));
+const PORT = 47783, base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(ANTHROPIC|CLAUDE|HEARTH)/.test(k)));
 let relay = null;
 const boot = async (env = {}) => {
   const e = { ...base, HOME, HEARTH_TEST: '1', HEARTH_NO_MODEL_UPDATES: '1', HEARTH_CUT_WAIT_MS: '500', PATH: path.join(T, 'bin') + path.delimiter + process.env.PATH, ...env }, args = ['--dir', D, '--port', String(PORT), '--host', '127.0.0.1', '--projects', path.join(T, 'proj')];
-  relay = process.env.RELAY === 'rs' ? spawn(process.env.HEARTH_RS, args, { env: e, stdio: 'ignore' }) : spawn('node', [path.join(__dirname, '..', 'relay', 'standalone.js'), ...args], { env: { ...e, HEARTH_MEM_CHILD: '1', HEARTH_NO_RUST: '1' }, stdio: 'ignore' });
+  relay = process.env.RELAY === 'rs' ? spawn(process.env.HEARTH_RS, args, { env: e, stdio: 'ignore' }) : spawn('node', [path.join(__dirname, '..', 'relay', 'standalone.js'), ...args], { env: { ...e, HEARTH_NO_RUST: '1' }, stdio: 'ignore' });
   const tok = await require('./_wait')(path.join(D, 'relay.json'));
   for (let i = 0; i < 100; i++) { if ((await req('GET', '/status', tok)).code === 200) break; await sleep(100); }
   return tok;
 };
-const kill = async (sig = 'SIGKILL') => { const p = relay; await new Promise((r) => { p.on('close', r); p.kill(sig); setTimeout(r, 3000); }); await sleep(200); };
+const kill = async (sig = 'SIGKILL', wait = 1000) => { const p = relay; await new Promise((r) => { p.on('close', r); p.kill(sig); setTimeout(r, 3000); }); await sleep(wait); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0, fail = 0; const ok = (n, c, x = '') => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + n + (x && !c ? '  ' + x : '')); };
 const req = (m, p, tok, body, onData) => new Promise((res) => { const d = body ? Buffer.from(JSON.stringify(body)) : null; const r = http.request({ host: '127.0.0.1', port: PORT, path: p, method: m, headers: { Authorization: 'Bearer ' + tok, ...(d ? { 'Content-Type': 'application/json', 'Content-Length': d.length } : {}) } }, (s) => { let b = ''; s.on('data', (c) => { b += c; if (onData) onData(b, r); }); s.on('close', () => { let j = null; try { j = JSON.parse(b); } catch { /* lines */ } res({ code: s.statusCode, body: b, j }); }); s.on('error', () => {}); }); r.on('error', () => res({ code: 0, body: '', j: null })); if (d) r.write(d); r.end(); });
@@ -98,6 +98,10 @@ const login = (o = {}) => { fs.writeFileSync(path.join(HOME, '.claude', '.creden
   ok('18 nothing half written stays behind', !fs.readdirSync(D).some((x) => /\.tmp$/.test(x)), fs.readdirSync(D).join(' '));
   // ── many at once ──
   const many = await Promise.all(Array.from({ length: 8 }, (_, i) => say(tok, 'at once ' + i))); ok('19 eight chats started at the same moment all answer', many.every((x) => x.good) && new Set(many.map((x) => x.sid)).size === 8 && !/BADSETTINGS/.test(log()), JSON.stringify(many.map((x) => x.done)).slice(0, 300));
-  await kill('SIGTERM'); fs.rmSync(T, { recursive: true, force: true });
+  // only the program that watches is killed, and a new one starts at the same moment: the old server lets go of the port and the new one takes over
+  await kill('SIGKILL', 0); tok = await boot(); await sleep(5000);
+  ok('20 killed and started again at once: one server, and it answers', relay.exitCode === null && (await req('GET', '/status', tok)).code === 200, 'exit ' + relay.exitCode);
+  await kill(); ok('21 nothing keeps running when the watching program is killed', (await req('GET', '/status', tok)).code === 0);
+  fs.rmSync(T, { recursive: true, force: true });
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })();

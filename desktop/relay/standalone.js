@@ -9,6 +9,10 @@ const fs = require('fs');
 // The Rust front (hearth-relay): it takes the public port and runs this relay behind it, and answers the heavy reads itself, about ten times faster.
 // Used when HEARTH_RUST_FRONT names it, or when a hearth-relay of exactly this version sits next to this file (the updater and the installer put it there).
 // HEARTH_NO_RUST=1 turns it off; the front sets that for the relay it starts.
+{ // when the program that watches this server is killed, the server stops too; otherwise it keeps the port and the next start cannot begin
+  const parent = Number(process.env.HEARTH_PARENT_PID); delete process.env.HEARTH_PARENT_PID;
+  if (parent) setInterval(() => { if (process.ppid === parent) return; console.error('The program that watches this server is gone; stopping, so a new start finds the port free.'); setTimeout(() => process.exit(1), 4000).unref(); process.kill(process.pid, 'SIGTERM'); }, 300).unref();
+}
 const rustFront = (() => {
   if (process.env.HEARTH_NO_RUST || process.argv.includes('--no-rust')) return '';
   const bin = process.env.HEARTH_RUST_FRONT || path.join(__dirname, 'hearth-relay' + (process.platform === 'win32' ? '.exe' : ''));
@@ -18,7 +22,7 @@ const rustFront = (() => {
   try { const v = require('child_process').spawnSync(bin, ['--version'], { timeout: 4000, encoding: 'utf8' }); return v.status === 0 && /^\d+\.\d+\.\d+$/.test(String(v.stdout).trim()) && (process.env.HEARTH_RUST_FRONT || atLeast(v.stdout, require('./version'))) ? bin : ''; } catch { return ''; }
 })();
 if (rustFront) {
-  const child = require('child_process').spawn(rustFront, process.argv.slice(2), { stdio: 'inherit' });
+  const child = require('child_process').spawn(rustFront, process.argv.slice(2), { stdio: 'inherit', env: { ...process.env, HEARTH_PARENT_PID: String(process.pid) } });
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { try { child.kill('SIGTERM'); } catch { /* gone */ } });
   child.on('exit', (code) => process.exit(code == null ? 1 : code));
   child.on('error', (e) => { console.error('Could not start the Rust front: ' + e.message); process.exit(1); });
@@ -60,7 +64,7 @@ if (!process.env.HEARTH_MEM_CHILD && !args.includes('--no-memory-limit')) {
   let child = null, killedByUs = false, startedAt = 0, fails = 0, busy = false; const kills = [];
   const launch = () => {
     killedByUs = false; fails = 0; startedAt = Date.now();
-    child = require('child_process').spawn(process.execPath, [...(mb ? [`--max-old-space-size=${mb}`] : []), ...process.execArgv, __filename, ...process.argv.slice(2)], { stdio: 'inherit', env: { ...process.env, HEARTH_MEM_CHILD: '1' } });
+    child = require('child_process').spawn(process.execPath, [...(mb ? [`--max-old-space-size=${mb}`] : []), ...process.execArgv, __filename, ...process.argv.slice(2)], { stdio: 'inherit', env: { ...process.env, HEARTH_MEM_CHILD: '1', HEARTH_PARENT_PID: String(process.pid) } });
     child.on('exit', (code, sig) => { if (killedByUs) { console.error(new Date().toISOString(), 'watchdog: the server was stopped because it did not answer; starting it again'); launch(); } else process.exit(code == null ? (sig ? 1 : 0) : code); });
     child.on('error', () => process.exit(1));
   };
@@ -72,7 +76,7 @@ if (!process.env.HEARTH_MEM_CHILD && !args.includes('--no-memory-limit')) {
     if (ok) { fails = 0; return; }
     if (++fails < FAILS) return;
     const now = Date.now(); while (kills.length && now - kills[0] > 10 * 60000) kills.shift(); kills.push(now);
-    if (kills.length > 5) { console.error(new Date().toISOString(), 'watchdog: the server keeps getting stuck; giving up so the service manager can take over'); process.exit(1); }
+    if (kills.length > 5) { console.error(new Date().toISOString(), 'watchdog: the server keeps getting stuck; giving up so the service manager can take over'); try { child.kill('SIGKILL'); } catch { /* gone */ } process.exit(1); }
     console.error(new Date().toISOString(), `watchdog: no answer from the server for ${FAILS} checks in a row; restarting it`);
     killedByUs = true; try { child.kill('SIGKILL'); } catch { launch(); }
   }, EVERY).unref();
@@ -89,6 +93,7 @@ start({
   publicMode: !args.includes('--lan'),
   projectsRoot: args.includes('--lan') && !args.includes('--projects') ? null : get('projects', path.join(os.homedir(), 'projects')),
   allowBypass: args.includes('--allow-bypass'),
+  waitForPort: 6000,
   selfUpdate: true, relayDir: __dirname,
   moveRoot: get('move-root', ''),
   seedToken: get('seed-token-file', '') ? (() => { try { return fs.readFileSync(get('seed-token-file', ''), 'utf8'); } catch { return ''; } })() : '',
