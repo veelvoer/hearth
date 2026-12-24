@@ -465,6 +465,9 @@ function start(opts) {
   }
   const describe = (tool, arg) => { const k = ['command', 'file_path', 'pattern', 'path', 'url'].find((x) => arg && x in arg); return `${tool}: ${k ? String(arg[k]).slice(0, 160) : ''}`.replace(/: $/, ''); };
 
+  /** What an approval shows: like a step in the chat, but a command always in full (a cut-off end could hide what you say yes to). */
+  const permInput = (tool, arg) => { const i = core.toolInput(tool, arg); if (tool === 'Bash') i.command = String((arg || {}).command || ''); return i; };
+
   /** Claude Code hook calls. Returns the exact JSON the hook should print. */
   async function handleHook(h) {
     const name = h.hook_event_name, sid = h.session_id || '', tool = h.tool_name || '';
@@ -494,7 +497,7 @@ function start(opts) {
         const req = crypto.randomBytes(4).toString('hex');
         const promise = new Promise((resolve) => {
           const t = setTimeout(() => { pending.delete(req); resolve(null); publish({ kind: 'resolved', req, session: base.session }); }, mine ? JOB_PERMISSION_WAIT_MS : PERMISSION_WAIT_MS);
-          const ev = { ...base, kind: 'permission', call: mine ? prefs.call === 'attention' : true, req, tool, text: describe(tool, h.tool_input), input: core.toolInput(tool, h.tool_input), suggest: (() => { const r = perms.suggest(tool, h.tool_input); return r ? { label: r.label } : null; })() };
+          const ev = { ...base, kind: 'permission', call: mine ? prefs.call === 'attention' : true, req, tool, text: describe(tool, h.tool_input), input: permInput(tool, h.tool_input), suggest: (() => { const r = perms.suggest(tool, h.tool_input); return r ? { label: r.label } : null; })() };
           pending.set(req, { event: ev, resolve: (b) => { clearTimeout(t); pending.delete(req); resolve(b); } });
           publish(ev);
         });

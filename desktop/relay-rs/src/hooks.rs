@@ -61,7 +61,9 @@ impl Relay {
                         g.insert(key.clone(), tx.clone());
                         let req = rand_hex(4);
                         let sug = crate::perms::suggest(&tool, &input).map(|r| json!({"label": r.s("label")})).unwrap_or(Value::Null);
-                        let ev = merge(&base, &json!({"kind": "permission", "call": if mine { prefs.s("call") == "attention" } else { true }, "req": req, "tool": tool, "text": describe(&tool, &input), "input": crate::core::tool_input(&tool, Some(&input)), "suggest": sug}));
+                        // what an approval shows: like a step in the chat, but a command always in full (a cut-off end could hide what you say yes to)
+                        let mut shown = crate::core::tool_input(&tool, Some(&input)); if tool == "Bash" { set(&mut shown, "command", json!(cmd)); }
+                        let ev = merge(&base, &json!({"kind": "permission", "call": if mine { prefs.s("call") == "attention" } else { true }, "req": req, "tool": tool, "text": describe(&tool, &input), "input": shown, "suggest": sug}));
                         let me = self.clone(); let k2 = key.clone(); let tx2 = tx.clone();
                         self.add_pending(&req, ev.clone(), Box::new(move |b: Value| { me.pending_by_key.lock().unwrap().remove(&k2); let _ = tx2.send(b); }));
                         let me = self.clone(); let k3 = key.clone(); let wait = if mine { JOB_PERMISSION_WAIT_MS } else { PERMISSION_WAIT_MS };

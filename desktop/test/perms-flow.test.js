@@ -55,8 +55,10 @@ const evs = (b) => b.split('\n\n').filter((x) => x.startsWith('id: ')).map((x) =
   const au = await req('POST', `/sessions/${pend.session}/auto`, tok, { on: true }); ok('6 Full auto can be switched on during a run', au.code === 200 && J(au).auto === true);
   await a.done; ok('7 the waiting approval was allowed', /RESULT allowed/.test(a.stream));
   const n0 = evs(events).filter((e) => e.kind === 'permission').length;
-  a = run('make deploy-everything'); await sleep(1500);
+  const long = 'make deploy-everything ' + 'x'.repeat(3000) + ' end-of-command';
+  a = run(long); await sleep(1500);
   const ev8 = evs(events).filter((e) => e.kind === 'permission'); ok('8 a new chat is not on Full auto: it asks', ev8.length === n0 + 1);
+  ok('8b an approval carries the whole command, however long', ev8[ev8.length - 1].input.command === long);
   await req('POST', '/decision', tok, { req: ev8[ev8.length - 1].req, behavior: 'deny' }); await a.done;
   await req('POST', '/admin/options', tok, { removeRule: o.rules[0].id }); o = J(await req('GET', '/admin/options', tok)); ok('9 a rule can be removed', o.rules.length === 0);
   const bad = await req('POST', '/admin/options', tok, { addPrefix: 'rm -rf' }); ok('10 a dangerous rule cannot be added', bad.code === 400);
