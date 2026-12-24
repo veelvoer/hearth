@@ -13,46 +13,15 @@ pub fn state(ui: &Ui, r: &Response, on: bool, id: &str) -> (f32, f32, f32) {
     (h, p, a)
 }
 
-/// Adds speed to a spring (a flick), so it overshoots on its way.
-pub fn spring_kick(ctx: &egui::Context, id: Id, vel: f32) { let (x, v) = ctx.data(|d| d.get_temp::<(f32, f32)>(id)).unwrap_or((1.0, 0.0)); ctx.data_mut(|d| d.insert_temp(id, (x, v + vel))); ctx.request_repaint(); }
-/// The elastic press of Material 3 Expressive: the thing sinks, leans toward the pointer and stretches that way, then springs back past rest.
+/// A pressed thing sinks by a hair, straight in: it never leans, stretches or bounces, and the words in it stay where they are.
 pub fn elastic_rect(ui: &Ui, r: &Response, rect: Rect, t: &Tok) -> Rect {
     if !t.motion { return rect; }
-    let down = r.is_pointer_button_down_on(); let big = rect.width().max(rect.height());
-    let (mut tx, mut ty) = (0.0f32, 0.0f32);
-    if down { if let Some(p) = ui.input(|i| i.pointer.interact_pos()) { tx = ((p.x - rect.center().x) / (rect.width() / 2.0).max(1.0)).clamp(-1.0, 1.0); ty = ((p.y - rect.center().y) / (rect.height() / 2.0).max(1.0)).clamp(-1.0, 1.0); } }
-    let ctx = ui.ctx(); let id = r.id.with("el");
-    let target = if down { (1.0 - 10.0 / big.max(1.0)).clamp(0.94, 0.985) } else { 1.0 };
-    let sc = spring_eps(ctx, id.with("s"), target, if down { 1.0 } else { 0.55 }, if down { 1400.0 } else { 420.0 }, true, 0.0006, 0.01).0;
-    let (z, k) = if down { (0.82, 550.0) } else { (0.52, 350.0) };
-    let dx = spring_eps(ctx, id.with("x"), tx, z, k, true, 0.002, 0.02).0; let dy = spring_eps(ctx, id.with("y"), ty, z, k, true, 0.002, 0.02).0;
-    let (travel, stretch) = if big > 160.0 { (1.5, 0.025) } else { (2.5, 0.06) };
-    let sx = sc * (1.0 + stretch * dx.abs() - 0.03 * dy.abs()); let sy = sc * (1.0 + stretch * 1.06 * dy.abs() - 0.03 * dx.abs());
-    Rect::from_center_size(rect.center() + vec2(dx * travel, dy * travel), vec2(rect.width() * sx, rect.height() * sy))
+    rect.shrink(1.5 * ui.ctx().animate_bool_with_time(r.id.with("el"), r.is_pointer_button_down_on(), 0.08))
 }
-/// A soft light under the pointer while something is pressed.
-pub fn glow(ui: &Ui, r: &Response, rect: Rect, color: Color32, t: &Tok) {
-    let a = if t.motion { ui.ctx().animate_bool_with_time(r.id.with("glow"), r.is_pointer_button_down_on(), 0.18) } else { 0.0 };
-    if a < 0.01 { return; }
-    if let Some(p) = ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())) { let big = rect.width().max(rect.height()) * 0.9; let pt = ui.painter().with_clip_rect(rect.shrink(0.5));
-        for (k, al) in [(1.0f32, 0.05f32), (0.7, 0.05), (0.4, 0.06)] { pt.circle_filled(p, big * k, color.gamma_multiply(al * a)); } }
-}
-
-/// Pressed things sink a little and spring back past rest (Material 3 Expressive): the scale to draw with.
-pub fn press_scale(ui: &Ui, r: &Response, t: &Tok, depth: f32) -> f32 {
-    let target = if r.is_pointer_button_down_on() { 1.0 - depth } else { 1.0 };
-    spring_eps(ui.ctx(), r.id.with("ps"), target, 0.5, 700.0, t.motion, 0.002, 0.02).0
-}
-/// The wave that spreads from where you pressed, inside `rect`, and fades.
+/// The tone over a thing while it is pressed. It fills the whole shape evenly and stays inside its corners.
 pub fn ripple(ui: &Ui, r: &Response, rect: Rect, color: Color32, t: &Tok) {
-    if !t.motion { return; }
-    let id = r.id.with("rip"); let now = ui.input(|i| i.time);
-    let mut st: Option<(Pos2, f64)> = ui.ctx().data(|d| d.get_temp(id));
-    if r.is_pointer_button_down_on() && st.map(|s| now - s.1 > 0.7).unwrap_or(true) { if let Some(p) = ui.input(|i| i.pointer.press_origin()) { st = Some((p, now)); ui.ctx().data_mut(|d| d.insert_temp(id, (p, now))); } }
-    if let Some((p, t0)) = st { let el = (now - t0) as f32; if el < 0.7 {
-        let k = 1.0 - (1.0 - (el / 0.45).min(1.0)).powi(3); let max = rect.width().max(rect.height()) * 0.9;
-        ui.painter().with_clip_rect(rect.shrink(0.5)).circle_filled(p, max * k, color.gamma_multiply((1.0 - el / 0.7).max(0.0) * 0.9));
-        ui.ctx().request_repaint(); } }
+    let down = r.is_pointer_button_down_on(); let a = if t.motion { ui.ctx().animate_bool_with_time(r.id.with("rip"), down, 0.1) } else if down { 1.0 } else { 0.0 };
+    if a > 0.01 { ui.painter().rect_filled(rect, Rounding::same(if rect.height() <= 41.0 { rect.height() / 2.0 } else { 20.0 }), color.gamma_multiply(a * 0.8)); }
 }
 /// A number that counts up to `target` the first time it is shown, and glides when it changes.
 pub fn count(ui: &Ui, id: Id, target: f64, motion: bool) -> f64 {
@@ -89,7 +58,7 @@ pub fn button_w(ui: &mut Ui, t: &Tok, label: &str, kind: Kind, enabled: bool, w:
     // a button that cannot be used yet loses its colour, not its words: a plain edge and readable grey text
     let (fill, fg, stroke) = if enabled { (fill, fg, stroke) } else { (if matches!(kind, Kind::Filled | Kind::Tonal | Kind::Danger | Kind::Outlined) { t.highest } else { Color32::TRANSPARENT }, t.on_variant, if kind != Kind::Line { Stroke::NONE } else { Stroke::new(1.0, t.outline) }) };
     ui.painter().rect(r, Rounding::same(r.height() / 2.0), fill, stroke);
-    if enabled { glow(ui, &resp, r, fg, t); ripple(ui, &resp, r, fg.gamma_multiply(0.22), t); }
+    if enabled { ripple(ui, &resp, r, fg.gamma_multiply(0.22), t); }
     ui.painter().text(r.center(), Align2::CENTER_CENTER, label, font, fg);
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
@@ -119,7 +88,7 @@ pub fn icon_button(ui: &mut Ui, t: &Tok, name: &str, tip: &str, kind: Kind, enab
     let (fill, fg) = if enabled || kind == Kind::Text { (fill, fg) } else { (t.highest, t.on_variant) };
     ui.painter().circle(r.center(), r.width() / 2.0, fill, Stroke::NONE);
     if enabled { ripple(ui, &resp, r, fg.gamma_multiply(0.22), t); }
-    svg::icon(ui.painter(), name, r.center(), 22.0 * (1.0 + 0.1 * h), fg);
+    svg::icon(ui.painter(), name, r.center(), 22.0, fg);
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -129,49 +98,46 @@ pub fn set_look(density: f32, radius: f32) { LOOK.with(|l| l.set((density, radiu
 pub fn look() -> (f32, f32) { LOOK.with(|l| l.get()) }
 pub fn card<R>(ui: &mut Ui, t: &Tok, fill: Color32, radius: f32, margin: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     let (dens, rad) = look(); let (radius, margin) = (radius * rad, margin * (0.7 + 0.3 * dens));
-    let i = card_index(ui.ctx());
-    let age = if t.motion { page_age(ui.ctx()) } else { 9.0 };
-    enter(ui, 0.04 + i.min(10) as f32 * 0.038, age, 26.0, |ui| egui::Frame::none().fill(fill).rounding(Rounding::same(radius)).inner_margin(egui::Margin::same(margin)).show(ui, add).inner)
+    egui::Frame::none().fill(fill).rounding(Rounding::same(radius)).inner_margin(egui::Margin::same(margin)).show(ui, add).inner
 }
 
-// ───────── motion: the springs of Material 3 Expressive ─────────
-/// A damped spring sampled at `t` seconds (damping 0.72, stiffness 320): 0 at the start, a small overshoot, then 1.
-pub fn spring_p(t: f32) -> f32 {
-    if t <= 0.0 { return 0.0; }
-    let (z, w) = (0.72f32, 320f32.sqrt()); let wd = w * (1.0 - z * z).sqrt();
-    1.0 - (-z * w * t).exp() * ((wd * t).cos() + (z * w / wd) * (wd * t).sin())
+// ───────── motion: one set of rules for the whole app ─────────
+// Things that appear fade in over a short way and stop. Things that move glide and stop. Nothing overshoots, nothing is scaled, and what you read never moves by itself.
+/// How long something takes to appear, in seconds.
+pub const APPEAR: f32 = 0.18;
+/// Fast at the start, soft at the end; exactly 1 from `APPEAR` on.
+pub fn ease(t: f32) -> f32 { let p = (t / APPEAR).clamp(0.0, 1.0); 1.0 - (1.0 - p).powi(3) }
+/// Seconds since `id` was first asked for in a row of frames; it starts over when it was away. For things that open: a menu, a dialog.
+pub fn age(ctx: &egui::Context, id: Id) -> f32 {
+    let (now, dt) = ctx.input(|i| (i.time, i.unstable_dt as f64)); let id = id.with("age");
+    let t0 = match ctx.data(|d| d.get_temp::<(f64, f64)>(id)) { Some((t0, seen)) if now - seen <= dt.max(0.05) + 0.01 => t0, _ => now };
+    ctx.data_mut(|d| d.insert_temp(id, (t0, now))); (now - t0) as f32
 }
-pub fn page_age(ctx: &egui::Context) -> f32 { ctx.data(|d| d.get_temp::<f32>(Id::new("page_age"))).unwrap_or(9.0) }
-fn card_index(ctx: &egui::Context) -> usize { ctx.data_mut(|d| { let n = d.get_temp::<usize>(Id::new("card_i")).unwrap_or(0); d.insert_temp(Id::new("card_i"), n + 1); n }) }
-/// Fades `add` in and lets it rise into place on the spring, `delay` seconds after `age` started. Nothing changes once it has arrived.
-pub fn enter<R>(ui: &mut Ui, delay: f32, age: f32, dy: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let el = age - delay;
-    if el >= 0.9 { return add(ui); }
-    ui.ctx().request_repaint();
-    let a = (el / 0.22).clamp(0.0, 1.0);
-    let off = (1.0 - spring_p(el)) * dy;
+/// Fades `add` in while it rises `dy` into place; `age` is how long it has been there. The widgets inside keep the same identity during and after it.
+pub fn enter<R>(ui: &mut Ui, age: f32, dy: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    // always in a scope: without it every widget inside would get another identity at the end, and start its hover, focus and fades again (a flicker)
     ui.scope(|ui| {
-        ui.set_opacity(a);
-        let start = ui.painter().add(Shape::Noop);
-        let r = add(ui);
-        let end = ui.painter().add(Shape::Noop);
-        let layer = ui.layer_id();
+        if age >= APPEAR { return add(ui); }
+        ui.ctx().request_repaint(); let p = ease(age); ui.multiply_opacity(0.35 + 0.65 * p);   // never from nothing: an empty frame reads as a blink
+        let start = ui.painter().add(Shape::Noop); let r = add(ui); let end = ui.painter().add(Shape::Noop); let layer = ui.layer_id();
+        let off = ((1.0 - p) * dy * ui.ctx().pixels_per_point()).round() / ui.ctx().pixels_per_point();   // whole pixels: letters do not shimmer
         ui.ctx().graphics_mut(|g| g.entry(layer).transform_range(start, end, egui::emath::TSTransform::from_translation(vec2(0.0, off))));
         r
     }).inner
 }
-/// One value that chases `target` on a spring (damping `z`, stiffness `k`). Returns (value, speed). Without motion it jumps.
-pub fn spring(ctx: &egui::Context, id: Id, target: f32, z: f32, k: f32, motion: bool) -> (f32, f32) { spring_eps(ctx, id, target, z, k, motion, 0.05, 1.0) }
-/// The same, for small values (a scale, a position from 0 to 1): `eps` is how close counts as arrived.
-pub fn spring_eps(ctx: &egui::Context, id: Id, target: f32, z: f32, k: f32, motion: bool, eps: f32, veps: f32) -> (f32, f32) {
-    let (mut x, mut v) = ctx.data(|d| d.get_temp::<(f32, f32)>(id)).unwrap_or((target, 0.0));
-    if !motion { ctx.data_mut(|d| d.insert_temp(id, (target, 0.0))); return (target, 0.0); }
-    let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.033); let h = dt / 4.0;
-    for _ in 0..4 { let a = -k * (x - target) - 2.0 * z * k.sqrt() * v; v += a * h; x += v * h; }
-    if (x - target).abs() < eps && v.abs() < veps { x = target; v = 0.0; } else { ctx.request_repaint(); }
-    ctx.data_mut(|d| d.insert_temp(id, (x, v)));
-    (x, v)
+/// A value that glides to `target` and stops there, never past it (critically damped); `speed` is how fast (14: about a quarter of a second). Without motion it jumps.
+pub fn glide(ctx: &egui::Context, id: Id, target: f32, speed: f32, motion: bool) -> f32 {
+    let now = ctx.input(|i| i.time);
+    let (mut x, mut v, last) = ctx.data(|d| d.get_temp::<(f32, f32, f64)>(id)).unwrap_or((target, 0.0, now));
+    let dt = (now - last) as f32; let dt = if dt > 0.1 { 1.0 / 60.0 } else { dt };   // after a rest it starts from here; a second pass in the same frame adds nothing
+    (x, v) = glide_step(x, v, target, speed, dt);
+    if !motion || ((x - target).abs() < 0.002 * (1.0 + target.abs()).min(50.0) && v.abs() < 0.5) { x = target; v = 0.0; } else { ctx.request_repaint(); }
+    ctx.data_mut(|d| d.insert_temp(id, (x, v, now))); x
 }
+/// The exact answer of a critically damped spring after `dt`, so it looks the same at every frame rate.
+fn glide_step(x: f32, v: f32, target: f32, w: f32, dt: f32) -> (f32, f32) { let d = x - target; let k = v + w * d; let e = (-w * dt).exp(); (target + (d + k * dt) * e, (v - w * k * dt) * e) }
+/// Something was measured that the layout above it needs: when it changed, this frame is laid out again before you see it (instead of one wrong frame, a jump).
+pub fn settle(ui: &Ui, id: Id, was: f32, now: f32) { if (was - now).abs() > 0.5 { ui.ctx().data_mut(|d| d.insert_temp(id, now)); ui.ctx().request_discard("a height changed"); ui.ctx().request_repaint(); } }
 
 // ───────── settings pieces ─────────
 /// The head of a card: icon and name on the left, a small "i" on the right that explains the card when you rest on it.
@@ -202,9 +168,9 @@ pub fn toggle(ui: &mut Ui, t: &Tok, on: bool) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(52.0, 32.0), Sense::click());
     let (_, p, _) = state(ui, &resp, on, "t");
     let a = if t.motion { ui.ctx().animate_bool_with_time_and_easing(resp.id, on, 0.2, egui::emath::easing::cubic_out) } else if on { 1.0 } else { 0.0 };
-    let pos = spring_eps(ui.ctx(), resp.id.with("thumb"), if on { 1.0 } else { 0.0 }, 0.55, 520.0, t.motion, 0.002, 0.02).0;   // the thumb slides a little past its place and settles
+    let pos = a;
     ui.painter().rect(r, Rounding::same(16.0), lerp(t.highest, t.primary, a), Stroke::new(2.0, lerp(t.outline, t.primary, a)));
-    let rad = 8.0 + 4.0 * a + 3.0 * p;
+    let rad = 8.0 + 4.0 * a + 1.5 * p;
     ui.painter().circle_filled(pos2(r.left() + 16.0 + 20.0 * pos, r.center().y), rad, lerp(t.on_variant, t.on_primary, a));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
@@ -223,8 +189,8 @@ pub fn icon_text(ui: &mut Ui, t: &Tok, icon: &str, label: &str, on: bool) -> Res
     let (h, _, _) = state(ui, &resp, on, "it"); let r = elastic_rect(ui, &resp, rect, t);
     let fg = if on { t.on_secondary_container } else { t.on_surface };
     ui.painter().rect_filled(r, Rounding::same(r.height() / 2.0), lerp(if on { t.secondary_container } else { Color32::TRANSPARENT }, t.on_surface.gamma_multiply(0.12), h));
-    svg::icon(ui.painter(), icon, pos2(r.left() + 19.0, r.center().y), 17.0, fg);
-    ui.painter().text(pos2(r.left() + 33.0, r.center().y), Align2::LEFT_CENTER, label, medium(13.0), fg);
+    svg::icon(ui.painter(), icon, pos2(rect.left() + 19.0, r.center().y), 17.0, fg);
+    ui.painter().text(pos2(rect.left() + 33.0, r.center().y), Align2::LEFT_CENTER, label, medium(13.0), fg);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 /// Chips in the middle of the page, as many rows as they need. Returns the one that was pressed.
@@ -283,7 +249,7 @@ pub fn spinner(ui: &mut Ui, t: &Tok, size: f32) {
     let c = rect.center(); let r = size / 2.0 - 1.5;
     arc(ui.painter(), c, r, 0.0, std::f32::consts::TAU, Stroke::new(2.2, t.primary.gamma_multiply(0.25)));
     arc(ui.painter(), c, r, tt * 6.0, tt * 6.0 + 1.9, Stroke::new(2.2, t.primary));
-    if ui.input(|i| i.focused) { ui.ctx().request_repaint_after(std::time::Duration::from_millis(20)); }
+    if ui.input(|i| i.focused) { ui.ctx().request_repaint_after(std::time::Duration::from_millis(16)); }
 }
 pub fn done_mark(ui: &mut Ui, t: &Tok, size: f32) { let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover()); ui.painter().circle_filled(rect.center(), size / 2.0, t.primary); svg::icon(ui.painter(), "check", rect.center(), size * 0.7, t.on_primary); }
 pub fn todo_mark(ui: &mut Ui, t: &Tok, size: f32) { let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover()); ui.painter().circle_stroke(rect.center(), size / 2.0 - 1.0, Stroke::new(1.8, t.on_variant)); }
@@ -340,11 +306,9 @@ pub fn popup_menu(ui: &mut Ui, t: &Tok, id: Id, anchor: &Response, items: &[(Str
     let mut picked = None;
     if anchor.clicked() { ui.memory_mut(|m| m.toggle_popup(id)); }
     let w = anchor.rect.width().max(200.0);
-    if anchor.clicked() { let now = ui.input(|i| i.time); ui.ctx().data_mut(|d| d.insert_temp(id.with("t0"), now)); }
-    let age = if t.motion { (ui.input(|i| i.time) - ui.ctx().data(|d| d.get_temp::<f64>(id.with("t0"))).unwrap_or(-9.0)) as f32 } else { 9.0 };
-    egui::popup_below_widget(ui, id, anchor, egui::PopupCloseBehavior::CloseOnClick, |ui| enter(ui, 0.0, age, 10.0, |ui| {
+    egui::popup_below_widget(ui, id, anchor, egui::PopupCloseBehavior::CloseOnClick, |ui| { let a = if t.motion { age(ui.ctx(), id) } else { 9.0 }; enter(ui, a, -6.0, |ui| {
         ui.set_min_width(w); picked = menu_rows(ui, t, items, w);
-    }));
+    }) });
     picked
 }
 /// An outlined chip that opens a menu: "Default model ▾".
@@ -356,8 +320,8 @@ pub fn chip_menu_ex(ui: &mut Ui, t: &Tok, id: Id, label: &str, items: &[(String,
     let (h, p, _) = state(ui, &resp, false, "cm");
     let r = rect.shrink(p * 0.8);
     ui.painter().rect(r, Rounding::same(r.height() / 2.0), lerp(if filled { t.high } else { t.highest }, t.on_surface, h * 0.08), Stroke::NONE);
-    ui.painter().text(pos2(r.left() + 16.0, r.center().y), Align2::LEFT_CENTER, label, font, t.on_surface);
-    svg::icon(ui.painter(), "chevd", pos2(r.right() - 16.0, r.center().y), 14.0, t.on_variant);
+    ui.painter().text(pos2(rect.left() + 16.0, r.center().y), Align2::LEFT_CENTER, label, font, t.on_surface);
+    svg::icon(ui.painter(), "chevd", pos2(rect.right() - 16.0, r.center().y), 14.0, t.on_variant);
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     popup_menu(ui, t, id, &resp, items)
 }
@@ -390,6 +354,14 @@ pub fn menu_rows(ui: &mut Ui, t: &Tok, items: &[(String, bool)], w: f32) -> Opti
 
 #[cfg(test)]
 mod tests {
+    /// A glide never goes past its goal and arrives, at any frame rate, also when the goal changes on the way.
+    #[test]
+    fn a_glide_does_not_overshoot() {
+        for fps in [24.0f32, 60.0, 144.0] { let (mut x, mut v) = (0.0f32, 0.0f32);
+            for _ in 0..(fps * 0.6) as i32 { let was = x; (x, v) = super::glide_step(x, v, 100.0, 14.0, 1.0 / fps); assert!(x >= was - 1e-3 && x <= 100.01, "{fps}: {x}"); }
+            assert!(x > 99.0, "{fps}: {x}"); }
+        assert_eq!(super::ease(super::APPEAR), 1.0); assert_eq!(super::ease(0.0), 0.0);
+    }
     #[test]
     fn the_clock_follows_the_country() {
         for l in ["en_US.UTF-8", "en-US", "en_CA", "en_AU.UTF-8", "es_CO"] { assert!(super::locale_is_12h(l), "{l}"); }

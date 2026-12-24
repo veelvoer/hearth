@@ -44,9 +44,6 @@ impl App {
             if self.hist_filter == 2 { list.sort_by(|a, b| b.cost.total_cmp(&a.cost)); } else { list.sort_by(|a, b| b.mtime.total_cmp(&a.mtime)); }
             for s in list {
                 any = true;
-                let k = ui.ctx().data_mut(|d| { let n = d.get_temp::<usize>(egui::Id::new("row_i")).unwrap_or(0); d.insert_temp(egui::Id::new("row_i"), n + 1); n });
-                let age = if t.motion { ui::page_age(ui.ctx()) } else { 9.0 };
-                ui::enter(ui, 0.05 + k.min(12) as f32 * 0.03, age, 22.0, |ui| {
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
                 let (h, _, _) = ui::state(ui, &resp, false, &s.id);
                 ui.painter().rect_filled(r, Rounding::same(R_M), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.06), h));
@@ -58,7 +55,6 @@ impl App {
                 ui.painter().text(pos2(r.right() - 14.0, r.top() + 18.0), egui::Align2::RIGHT_CENTER, crate::home::money(s.cost), ui::medium(13.5), t.on_surface);
                 ui.painter().text(pos2(r.right() - 14.0, r.top() + 39.0), egui::Align2::RIGHT_CENTER, format!("{} tokens", ui::short(s.tokens)), egui::FontId::proportional(12.5), t.on_variant);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { open = Some(s.id.clone()); }
-                });
             }
             if !any { ui.add_space(30.0); ui.vertical_centered(|ui| ui.label(ui::muted(&t, "Nothing here yet.", 13.0))); }
             if let Some(id) = open { self.tab = crate::app::Tab::Chats; self.open(&id); }

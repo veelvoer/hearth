@@ -39,7 +39,15 @@ pub struct Proj { pub name: String, pub path: String }
 
 /// A run that this window started and is watching (what Claude writes and does, live).
 #[derive(Clone, Default)]
-pub struct Run { pub key: String, pub sid: String, pub text: String, pub tools: Vec<(String, String, String)>, pub done: bool, pub error: String }
+pub struct Run { pub key: String, pub sid: String, pub done: bool, pub error: String,
+    /// What you sent, when, and everything Claude said and did since, in order: the same pieces the finished chat is made of.
+    pub sent: String, pub at: f64, pub parts: Vec<Msg> }
+impl Run {
+    pub fn add_text(&mut self, x: &str) { match self.parts.last_mut() { Some(m) if m.role == "assistant" => m.text.push_str(x), _ => self.parts.push(Msg { role: "assistant".into(), text: x.into(), ..Default::default() }) } }
+    pub fn text(&self) -> String { self.parts.iter().filter(|m| m.role == "assistant").map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n\n") }
+}
+/// A step of Claude (a tool with what it was given), from the stream or from the chat file.
+fn step_msg(m: &Value) -> Msg { let i = m.get("input").cloned().unwrap_or(Value::Null); Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: ["plan", "command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default(), desc: i.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string(), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts"), change: crate::code::change(&s(m, "name"), &i) } }
 
 #[derive(Default)]
 pub struct Store {
@@ -166,19 +174,19 @@ impl Api {
                 self.set(|st| { st.sessions = l; st.loaded = true; st.online = true; st.fails = 0; st.err.clear(); });
                 self.prefetch(top);
             }
-            Err(e) => self.set(|st| { st.fails = st.fails.saturating_add(1); if st.fails >= 3 || !st.loaded { st.online = false; } st.err = e; }),
+            Err(e) => self.set(|st| { st.fails = st.fails.saturating_add(1); if st.fails >= 3 { st.online = false; st.loaded = true; } st.err = e; }),
         }
     }
-    pub fn load_msgs(&self, id: &str) {
+    pub fn load_msgs(&self, id: &str) { self.load_msgs_ex(id, false); }
+    /// The last load of a run: the messages come in and the run is closed in the same moment.
+    fn load_msgs_end(&self, id: &str) { self.load_msgs_ex(id, true); }
+    fn load_msgs_ex(&self, id: &str, end: bool) {
         let tail = self.tails.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied().unwrap_or(120);
         if let Ok(v) = self.scall(id, "GET", &format!("/sessions/{id}/messages?tail={tail}"), None) {
-            let l: Vec<Msg> = arr(&v).iter().map(|m| Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: { let i = m.get("input").cloned().unwrap_or(Value::Null); ["plan", "command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default() }, desc: m.get("input").and_then(|i| i.get("description")).and_then(|x| x.as_str()).unwrap_or("").to_string(), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts"), change: crate::code::change(&s(m, "name"), m.get("input").unwrap_or(&Value::Null)) }).collect();
+            let l: Vec<Msg> = arr(&v).iter().map(step_msg).collect();
             msg_cache_save(id, &l);
-            let id = id.to_string(); self.set(move |st| { st.msgs.insert(id, l); });
-        }
-        if let Ok(v) = self.scall(id, "GET", &format!("/sessions/{id}/plan"), None) {
-            let p: Vec<Step> = arr(v.get("items").unwrap_or(&Value::Null)).iter().map(|x| Step { text: s(x, "text"), status: s(x, "status") }).collect();
-            let id = id.to_string(); self.set(move |st| { st.plans.insert(id, p); });
+            let plan: Option<Vec<Step>> = self.scall(id, "GET", &format!("/sessions/{id}/plan"), None).ok().map(|v| arr(v.get("items").unwrap_or(&Value::Null)).iter().map(|x| Step { text: s(x, "text"), status: s(x, "status") }).collect());
+            let id = id.to_string(); self.set(move |st| { if end { if let Some(r) = st.run.as_mut().filter(|r| r.sid == id) { r.done = true; } } if let Some(p) = plan { st.plans.insert(id.clone(), p); } st.msgs.insert(id, l); });
         }
     }
     /// A chat you opened before shows at once from the copy kept on this device; the fresh messages replace it a moment later.
@@ -457,7 +465,7 @@ impl Api {
     /// Sends a message and follows the run live. `id` empty = a new chat in `cwd`.
     pub fn send(self: &Arc<Self>, id: String, text: String, cwd: String, mode: String, model: String, effort: String, kind: &str, on_srv: bool, branch: Option<Value>, pc: String) {
         let key = if id.is_empty() { "new".to_string() } else { id.clone() };
-        self.set(|st| { st.failed.remove(&id); st.run = Some(Run { key: key.clone(), sid: id.clone(), ..Default::default() }); });
+        self.set(|st| { st.failed.remove(&id); st.run = Some(Run { key: key.clone(), sid: id.clone(), sent: text.clone(), at: chrono::Utc::now().timestamp_millis() as f64, ..Default::default() }); });
         let me = self.clone(); let kind = kind.to_string();
         std::thread::spawn(move || {
             let mut body = json!({"text": text, "mode": mode, "model": model, "effort": effort});
@@ -476,8 +484,8 @@ impl Api {
                         let Some(run) = st.run.as_mut() else { return };
                         match s(&ev, "t").as_str() {
                             "session" => { run.sid = s(&ev, "id"); }
-                            "delta" => { run.text.push_str(&s(&ev, "text")); }
-                            "tool" => { let i = ev.get("input").cloned().unwrap_or(Value::Null); let d = ["command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default(); run.tools.push((s(&ev, "id"), s(&ev, "name"), d)); }
+                            "delta" => { run.add_text(&s(&ev, "text")); }
+                            "tool" => { let mut m = step_msg(&ev); m.role = "tool".into(); run.parts.push(m); }
                             "done" => if b(&ev, "error") { run.error = s(&ev, "text"); },
                             "fail" => run.error = s(&ev, "text"),
                             _ => {}
@@ -506,7 +514,7 @@ impl Api {
                             Ok(r) => { misses = 0; let was = next; ended = follow(r, &mut had_output, &mut next); if !ended && next == was { misses += 1; } }
                             Err(ureq::Error::Status(404, _)) => { if misses > 6 { break; } misses += 1; }   // it is over, or Hearth restarted and picks it up in a moment (then its numbers start again)
                             Err(ureq::Error::Status(..)) => break,
-                            Err(_) => { misses += 1; if misses == 2 { next = 0; me.set(|st| if let Some(r) = st.run.as_mut() { r.text.clear(); r.tools.clear(); }); } }   // Hearth itself was away: what it says from now on starts at the beginning again
+                            Err(_) => { misses += 1; if misses == 2 { next = 0; me.set(|st| if let Some(r) = st.run.as_mut() { r.parts.clear(); }); } }   // Hearth itself was away: what it says from now on starts at the beginning again
                         }
                     }
                 }
@@ -514,8 +522,10 @@ impl Api {
                 Err(_) => me.set(|st| if let Some(r) = st.run.as_mut() { r.error = if on_srv { "The server does not answer. Your message is back in the box.".into() } else { "Hearth on this computer does not answer. Your message is back in the box; try again in a moment.".into() }; }),
             }
             let sid = me.st.lock().unwrap_or_else(|e| e.into_inner()).run.as_ref().map(|r| r.sid.clone()).unwrap_or_default();
+            // the live answer stays on the screen until the finished chat is here; then the one takes the place of the other in one go
+            if !sid.is_empty() { me.load_msgs_end(&sid); }
             me.set(|st| if let Some(r) = st.run.as_mut() { r.done = true; });
-            me.load_sessions(); if !sid.is_empty() { me.load_msgs(&sid); }
+            me.load_sessions();
             // a failed send says why and gives the text back instead of leaving the screen silent
             let failed = me.st.lock().unwrap_or_else(|e| e.into_inner()).run.as_ref().map(|r| r.error.clone()).filter(|e| !e.is_empty());
             if let Some(e) = failed { let fid = sid.clone(); if !fid.is_empty() { me.set(move |st| { st.failed.insert(fid); }); } if !had_output { me.set({ let t = text.clone(); move |st| st.unsent = Some(t) }); } me.toast(e); }
@@ -545,7 +555,7 @@ impl Api {
                 let watch = me.watch.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if t % 3 == 0 || running { let m = me.clone(); static ASKING: AtomicBool = AtomicBool::new(false); if !ASKING.swap(true, Ordering::SeqCst) { std::thread::spawn(move || { m.load_asks(); ASKING.store(false, Ordering::SeqCst); }); } }   // apart: a slow server must not hold up the rest
                 if !watch.is_empty() && (running || t % 5 == 0) { me.load_msgs(&watch); }
-                if t % 6 == 0 { me.load_sessions(); }
+                if t % 6 == 0 || (t < 12 && !me.st.lock().unwrap_or_else(|e| e.into_inner()).err.is_empty()) { me.load_sessions(); }   // at the start Hearth itself may still be waking up: ask again soon
                 if t % 5 == 1 { if let Ok(v) = me.call("GET", "/pair/requests", None) { me.put("pairreq", v); } }
                 if t % 15 == 4 { me.hfetch("sync", "/sync/status", true); }
                 // the background service of this computer is often far older than the app (nothing else updates it): bring it up to date once, when Claude is idle
@@ -594,8 +604,8 @@ fn sess_cache_load() -> Vec<Sess> {
     arr(&v).iter().filter(|x| !s(x, "id").is_empty()).map(|x| Sess { id: s(x, "id"), title: s(x, "title"), cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: false, talk: b(x, "talk"), live: false, pinned: b(x, "pinned"), label: s(x, "label"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: s(x, "machine"), hub: b(x, "hub") }).collect()
 }
 impl Api {
-    /// Shows the list of the last visit before the first answer arrives.
-    pub fn seed_sessions(&self) { let l = sess_cache_load(); if l.is_empty() { return; } self.set(move |st| { if !st.loaded { st.sessions = l; st.loaded = true; } }); }
+    /// Shows the list of the last visit before the first answer arrives (not as "offline": nothing was asked yet).
+    pub fn seed_sessions(&self) { let l = sess_cache_load(); if l.is_empty() { return; } self.set(move |st| { if !st.loaded { st.sessions = l; st.loaded = true; st.online = true; } }); }
 }
 static PREFETCHED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
 static CACHE_SIG: Mutex<Option<std::collections::HashMap<String, (usize, usize, usize)>>> = Mutex::new(None);
@@ -619,7 +629,7 @@ fn msg_cache_load(id: &str) -> Option<Vec<Msg>> {
     if l.is_empty() { None } else { Some(l) }
 }
 
-const NATIVE_NOTE: &str = "\n\n[Note for the mod maker: the user runs Hearth Native, the Rust desktop app. It has no web page, so CSS and JavaScript do nothing there. A mod for it needs a `=== native ===` section of `key: value` lines (a mod file still needs the header). Keys: accent: #rrggbb; background: #rrggbb; text-scale: 0.8-1.4; animations: on|off; chat-width: 500-1600; chat-width-resizable: on (a drag handle on the chat column edge, remembered); chat-list-width: 240-520; chat-list-resizable: on (a draggable divider between the chat list and the chat); chat-list-groups: off; density: compact|cozy|comfortable; corners: sharp|normal|round; message-style: bubbles|flat; timestamps: off; dock-align: center|left|right; dock-status: off; home-hide: week,usage,numbers,fun,charts,heatmap,projects,models,tools,sessions; start-page: chats|home|history|settings. Use these keys whenever they fit what is asked (a resizable chat bar or list is possible with the resizable keys). Anything beyond these keys is done with a SCRIPT: a `=== script ===` section holding a Rhai program (Rust-like syntax: `let x = 1; if a { } else { }; for i in 0..5 { }; fn name(a, b) { return a + b; }`, maps `#{a: 1}`, arrays `[1, 2]`, strings with `${x}` inside backticks). A script can add panels, windows and whole pages, change any colour or setting, react to events, read the app's data and (when the user allows it) use the computer. A mod file may hold only a script. Nothing is impossible that these functions can express; combine them. Functions cannot see variables outside themselves: keep values with remember/recall. Avoid Rhai's reserved words as names (go, match, case, exit, sync, async, spawn, thread, goto, public, static, with, yield).
+const NATIVE_NOTE: &str = "\n\n[Note for the mod maker: the user runs Hearth Native, the Rust desktop app. It has no web page, so CSS and JavaScript do nothing there. A mod for it needs a `=== native ===` section of `key: value` lines (a mod file still needs the header). Keys: accent: #rrggbb; background: #rrggbb; text-scale: 0.8-1.4; animations: on|off; chat-width: 500-1600; chat-width-resizable: on (a drag handle on the chat column edge, remembered); chat-list-width: 240-520; chat-list-resizable: on (a draggable divider between the chat list and the chat); chat-list-groups: off; density: compact|cozy|comfortable; corners: sharp|normal|round; message-style: bubbles|flat; timestamps: off; dock-align: left|right (the side of the bar with the places); dock-status: off; home-hide: week,usage,numbers,fun,charts,heatmap,projects,models,tools,sessions; start-page: chats|home|history|settings. Use these keys whenever they fit what is asked (a resizable chat bar or list is possible with the resizable keys). Anything beyond these keys is done with a SCRIPT: a `=== script ===` section holding a Rhai program (Rust-like syntax: `let x = 1; if a { } else { }; for i in 0..5 { }; fn name(a, b) { return a + b; }`, maps `#{a: 1}`, arrays `[1, 2]`, strings with `${x}` inside backticks). A script can add panels, windows and whole pages, change any colour or setting, react to events, read the app's data and (when the user allows it) use the computer. A mod file may hold only a script. Nothing is impossible that these functions can express; combine them. Functions cannot see variables outside themselves: keep values with remember/recall. Avoid Rhai's reserved words as names (go, match, case, exit, sync, async, spawn, thread, goto, public, static, with, yield).
 LAYOUT: panel(id, mount, draw_fn_name) or panel(id, mount, draw_fn_name, #{title: \"T\", w: 300, h: 0, x: 40, y: 40, open: true}). mount is top, bottom, left, right (bars around the app), window (floating, draggable, closable), page (a full page: open it with page(id), leave with close_page()), home (a card on Home), chat (a card above the message box), settings (a card in Settings -> Mods). show(id, true/false) opens or closes a panel. The draw function takes no arguments and is called every frame, so keep it light; it draws by calling: label(t), label(t, size), label_c(t, \"#hex\"), muted(t), mono(t), heading(t), strong(t), sep(), space(px), progress(0..1), progress(f, text), image(path_or_url), image(src, height), link(text, url), icon(lucide_name), button(text) -> true on the frame after it was clicked, button_primary(text), icon_button(icon, text), chip(text), chip(text, on), toggle(text, key) -> bool, slider(text, key, min, max) -> number, edit(hint, key) -> text, area(hint, key) -> text (toggle, slider and edit keep their value in remember/recall under that key), and containers row(|| { .. }), col(|| { .. }), card(|| { .. }), wrap(|| { .. }), scroll(height, || { .. }).
 LOOK: set(key, value) sets any key listed above (accent, chat-width, density, ...). set_color(name, \"#rrggbb\") sets any theme colour: surface, lowest, low, container, high, highest, on_surface, on_variant, outline, outline_variant, primary, on_primary, primary_container, on_primary_container, secondary_container, on_secondary_container, error, ok. unset(key) takes a setting back.
 MEMORY: remember(key, value), recall(key), recall(key, default), forget(key): kept between restarts.
@@ -655,7 +665,7 @@ mod follow_tests {
         let st: Shared = Default::default(); let dir = std::env::temp_dir().join(format!("hearth-follow-{port}"));
         let api = Arc::new(Api { base: format!("http://127.0.0.1:{port}"), token: "t".into(), st: st.clone(), ctx: Default::default(), focus: AtomicBool::new(true), watch: Mutex::new(String::new()), tab: std::sync::atomic::AtomicU8::new(0), dir, range: std::sync::atomic::AtomicU32::new(30), tails: Mutex::new(Default::default()) });
         api.send(String::new(), "hi".into(), "/tmp".into(), "auto".into(), String::new(), String::new(), "code", false, None, String::new());
-        for _ in 0..200 { std::thread::sleep(Duration::from_millis(30)); let g = st.lock().unwrap(); match &g.run { Some(r) => { *seen.lock().unwrap() = r.text.clone(); assert!(r.error.is_empty(), "{}", r.error); } None => break } }
+        for _ in 0..200 { std::thread::sleep(Duration::from_millis(30)); let g = st.lock().unwrap(); match &g.run { Some(r) => { *seen.lock().unwrap() = r.text(); assert!(r.error.is_empty(), "{}", r.error); } None => break } }
         let a = asked.lock().unwrap().clone();
         assert_eq!(a.len(), 2, "sent once, then followed: {a:?}"); assert!(a[1].contains("/sessions/s1/stream?from=3"), "{a:?}");
         assert_eq!(*seen.lock().unwrap(), "one two three"); assert!(st.lock().unwrap().unsent.is_none(), "the message is not given back as if it failed");

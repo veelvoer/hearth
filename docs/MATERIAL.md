@@ -11,7 +11,9 @@ Phone and desktop follow this. When in doubt: leave it out.
 - Shape: 28 dp for cards and groups, full round for buttons and fields, a cookie shape for the one loud thing. Corners change when you press or choose.
 - Type: big, heavy titles (36/600), 22/600 for headings, 16 for text. System font.
 - Colour: calm neutral surfaces, so orange means something. Primary for the main action and the loud thing, primary/secondary/tertiary containers for icons. With "System" colours the wallpaper decides.
-- Motion: springs that overshoot a little for position, size and shape; no overshoot for colour and fading. Nothing moves when the phone says "remove animations".
+- Motion on the phone: springs that overshoot a little for position, size and shape; no overshoot for colour and fading. Nothing moves when the phone says "remove animations".
+- Motion on the desktop is calmer, because you sit close to it and read: a page or menu fades in once over 8 px (0.18 s), a marker glides and stops, a pressed thing sinks by a hair. Nothing overshoots, scales or arrives one by one. Words never move because you point at them. A height that is measured is settled in the same frame (`ui::settle`), and what is live looks exactly like what it becomes.
+- The desktop has one bar with the places, always at the left; a narrow window shows the list or the chat.
 
 **Always**
 - 4.5:1 for text, 3:1 for controls, 48 dp to tap, words on buttons, states in words.

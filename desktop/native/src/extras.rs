@@ -152,7 +152,7 @@ impl App {
         let sync = self.d("sync"); let proj: Vec<String> = arr(&sync["pending"]).iter().filter_map(|x| x.as_str().map(|v| v.to_string()).or_else(|| x.get("name").and_then(|n| n.as_str()).map(|v| v.to_string()))).collect();
         let show_proj = !proj.is_empty() && self.val("proj_later").is_empty();
         if pend.is_empty() && !show_proj { return; }
-        egui::Area::new(Id::new("cornercards")).order(egui::Order::Foreground).anchor(Align2::LEFT_BOTTOM, vec2(18.0, -104.0)).show(ctx, |ui| {
+        egui::Area::new(Id::new("cornercards")).order(egui::Order::Foreground).anchor(Align2::LEFT_BOTTOM, vec2(106.0, -18.0)).show(ctx, |ui| {
             ui.set_width(340.0); ui.spacing_mut().item_spacing.y = 10.0;
             let card = |ui: &mut Ui, f: &mut dyn FnMut(&mut Ui)| { egui::Frame::none().fill(t.container).rounding(Rounding::same(24.0)).inner_margin(Margin::same(18.0)).shadow(egui::epaint::Shadow { offset: vec2(0.0, 6.0), blur: 24.0, spread: 0.0, color: Color32::from_black_alpha(90) }).show(ui, |ui| { ui.set_width(304.0); f(ui); }); };
             if let Some(r) = pend.first() { let id = s(r, "id");

@@ -94,7 +94,7 @@ impl App {
             let tmp = p.with_extension("json.native-tmp"); if std::fs::write(&tmp, j.to_string()).is_ok() { let _ = std::fs::rename(&tmp, &p); }
         }
     }
-    pub fn goto_setting(&mut self, id: &str) { self.set_page = id.to_string(); self.set_search.clear(); self.page_t0 = std::time::Instant::now(); self.last_fetch = std::time::Instant::now() - std::time::Duration::from_secs(60); }
+    pub fn goto_setting(&mut self, id: &str) { self.set_page = id.to_string(); self.set_search.clear(); self.last_fetch = std::time::Instant::now() - std::time::Duration::from_secs(60); }
 
     /// Loads what the open page shows (again every few seconds while it is open).
     pub fn settings_refresh(&mut self) {
@@ -126,21 +126,23 @@ impl App {
             let t = self.t; let avail = ui.available_width(); let w = (avail - 24.0).min(760.0);
             if let Ok(v) = self.val("test_scroll").parse::<f32>() { if self.app_t0.elapsed().as_secs() > 5 { self.form.remove("test_scroll"); } else { ui.ctx().data_mut(|d| d.insert_temp(Id::new("test_scroll"), v)); } }
             let mut sa = ScrollArea::vertical().id_salt(("settings", &self.set_page)).auto_shrink([false, false]); if self.form.contains_key("test_scroll") { sa = sa.vertical_scroll_offset(self.val("test_scroll").parse().unwrap_or(0.0)); }
-            sa.show(ui, |ui| {
+            let age = if t.motion && self.set_search.trim().is_empty() { ui::age(ui.ctx(), Id::new(("setpage", &self.set_page))) } else { 9.0 };
+            let outer = ui.ctx().data(|d| d.get_temp::<f32>(Id::new("place_age"))).unwrap_or(9.0); let age = if (age - outer).abs() < 0.03 { 9.0 } else { age };   // arriving at Settings fades it all in once, not twice
+            ui::enter(ui, age, 8.0, |ui| sa.show(ui, |ui| {
                 ui.horizontal(|ui| { ui.add_space(4.0); ui.vertical(|ui| {
                     ui.set_width(w); ui.add_space(20.0);
                     let q = self.set_search.trim().to_lowercase();
                     let pages = self.nav_items();
                     let shown: Vec<&(String, &str, &str, &str, &str)> = pages.iter().filter(|p| q.is_empty() || (p.2.to_string() + " " + p.4).to_lowercase().contains(&q)).collect();
                     let title = if q.is_empty() { pages.iter().find(|p| p.0 == self.set_page).map(|p| p.2).unwrap_or("Computers and servers") } else { "Search results" };
-                    ui::enter(ui, 0.0, ui::page_age(ui.ctx()), 18.0, |ui| ui.label(RichText::new(title).font(ui::medium(34.0)).color(t.on_surface)));
+                    ui.label(RichText::new(title).font(ui::medium(34.0)).color(t.on_surface));
                     ui.add_space(12.0);
                     if q.is_empty() { let id = self.set_page.clone(); self.draw_page(ui, &id); }
                     else if shown.is_empty() { ui.label(ui::muted(&t, &format!("Nothing matches “{}”.", self.set_search), 13.0)); }
                     else { let ids: Vec<String> = shown.iter().map(|p| p.0.clone()).collect(); for id in ids { self.draw_page(ui, &id); } }
                     ui.add_space(28.0);
                 }); });
-            });
+            }));
         });
     }
 
@@ -152,7 +154,7 @@ impl App {
 
     fn settings_nav(&mut self, ui: &mut Ui) {
         let t = self.t;
-        ui.label(RichText::new("Settings").font(ui::medium(30.0)).color(t.on_surface));
+        ui.add_space(8.0); ui.label(RichText::new("Settings").font(ui::medium(34.0)).color(t.on_surface));
         ui.add_space(14.0);
         let sid = Id::new("setsearch"); let sst = ui::focus_ring(ui, &t, sid, ui.memory(|m| m.has_focus(sid)));
         egui::Frame::none().fill(t.high).rounding(Rounding::same(24.0)).stroke(sst).inner_margin(Margin::symmetric(18.0, 12.0)).show(ui, |ui| {
@@ -162,7 +164,6 @@ impl App {
         let q = self.set_search.trim().to_lowercase();
         let items = self.nav_items();
         let marker_id = Id::new("snav_marker");
-        let before = ui.ctx().data(|d| d.get_temp::<(f32, f32)>(marker_id)).map(|x| x.0);
         let mut last = ""; let mut go: Option<String> = None;
         ScrollArea::vertical().id_source("snav").auto_shrink([false, false]).show(ui, |ui| {
             // the marker lives inside the list (it is cut off and scrolls with it, so it never stands empty below it); its place counts from the top of the list
@@ -172,19 +173,17 @@ impl App {
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
                 let on = p.0 == self.set_page && q.is_empty();
                 if on { sel = Some(r); }
-                let (h, pr, _) = ui::state(ui, &resp, on, &p.0);
-                let near = before.map(|y| (1.0 - (y + top - r.top()).abs() / 48.0).clamp(0.0, 1.0)).unwrap_or(if on { 1.0 } else { 0.0 });
-                ui.painter().rect_filled(r.shrink(pr), Rounding::same(24.0), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.07), h * (1.0 - near)));
+                let (h, _, near) = ui::state(ui, &resp, on, &p.0);
+                ui.painter().rect_filled(r, Rounding::same(24.0), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.07), h * (1.0 - near)));
                 let c = ui::lerp(t.on_variant, t.on_secondary_container, near);
-                ui::ripple(ui, &resp, r.shrink(pr), c.gamma_multiply(0.16), &t);
-                svg::icon(ui.painter(), p.1, pos2(r.left() + 26.0, r.center().y), 20.0 * (1.0 + 0.08 * h), c);
+                ui::ripple(ui, &resp, r, c.gamma_multiply(0.16), &t);
+                svg::icon(ui.painter(), p.1, pos2(r.left() + 26.0, r.center().y), 20.0, c);
                 ui::fit_text(ui.painter(), pos2(r.left() + 52.0, r.center().y), egui::Align2::LEFT_CENTER, p.2, ui::medium(14.5), ui::lerp(t.on_surface, t.on_secondary_container, near), r.width() - 62.0);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { go = Some(p.0.clone()); }
             }
             if let Some(r) = sel {
-                let (y, v) = ui::spring(ui.ctx(), marker_id, r.top() - top, 0.8, 380.0, t.motion); let y = y + top;
-                let stretch = (v.abs() * 0.02).min(14.0);
-                ui.painter().set(slot, Shape::rect_filled(egui::Rect::from_min_max(pos2(r.left(), y - stretch * 0.5), pos2(r.right(), y + 48.0 + stretch * 0.5)), Rounding::same(24.0), t.secondary_container));
+                let y = top + ui::glide(ui.ctx(), marker_id, r.top() - top, 22.0, t.motion);
+                ui.painter().set(slot, Shape::rect_filled(egui::Rect::from_min_size(pos2(r.left(), y), r.size()), Rounding::same(24.0), t.secondary_container));
                 if self.val("nav_shown") != self.set_page { self.form.insert("nav_shown".into(), self.set_page.clone()); ui.scroll_to_rect(r.expand2(vec2(0.0, 24.0)), None); }   // the chosen place is always in view
             }
         });
@@ -335,7 +334,7 @@ impl App {
                 ui::button(ui, &t, "Primary button", Kind::Filled, true);
             });
             ui.add_space(14.0);
-            self.trow(ui, "motion", true, "Animations", "Gliding highlights, fades and springs. Turn off for the lightest, fastest app.");
+            self.trow(ui, "motion", true, "Animations", "Short fades and gliding highlights. Turn off for the lightest, fastest app.");
         });
         self.gap(ui);
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());

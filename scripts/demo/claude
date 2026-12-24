@@ -21,6 +21,13 @@ let text = ''; process.stdin.on('data', (d) => { text += d; }); process.stdin.on
     const r = await new Promise((res) => { const c = cp.spawn('sh', ['-c', hook]); let o = ''; c.stdout.on('data', (d) => { o += d; }); c.on('close', () => res(o)); c.stdin.end(JSON.stringify({ hook_event_name: 'PermissionRequest', session_id: sid, tool_name: 'Bash', tool_input: risky ? { command: 'rm -rf build old-notes', description: 'Remove the old build folder' } : { command: 'npm install --save-dev vitest', description: 'Install the test runner' }, cwd: process.cwd() })); });
     answer = /"allow"/.test(r) ? 'Installed vitest and ran the tests: 14 passed.' : 'I did not install anything. The tests can also run with the built-in runner, shall I use that?';
   }
+  // "in steps": words, a command, words, an edit, words: like a real piece of work
+  const speak = async (x) => { for (const w of x.match(/\S+\s*/g)) { out({ type: 'stream_event', session_id: sid, event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: w } } }); await sleep(40); } save('assistant', [{ type: 'text', text: x }]); out({ type: 'assistant', session_id: sid, message: { role: 'assistant', model, content: [{ type: 'text', text: x }] } }); };
+  if (/in steps/i.test(text)) for (const [say, name, input] of [['I will look at the list first.', 'Bash', { command: 'npm test', description: 'Run the tests' }], ['The tests pass. Now I add the search box above the list.', 'Edit', { file_path: 'src/search.js', old_string: 'const q = "";', new_string: 'const q = input.value.trim();\nlist.filter(q);' }], ['One more look at the result.', 'Read', { file_path: 'src/search.js' }]]) {
+    await speak(say); const id = 'toolu_' + crypto.randomUUID().slice(0, 8), content = [{ type: 'tool_use', id, name, input }];
+    save('assistant', content); out({ type: 'assistant', session_id: sid, message: { role: 'assistant', model, content } }); await sleep(1500);
+    save('user', [{ type: 'tool_result', tool_use_id: id, content: 'ok' }]); out({ type: 'user', session_id: sid, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } });
+  }
   for (const w of answer.match(/\S+\s*/g)) { out({ type: 'stream_event', session_id: sid, event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: w } } }); await sleep(25); }
   save('assistant', [{ type: 'text', text: answer }]);
   out({ type: 'assistant', session_id: sid, message: { role: 'assistant', model, content: [{ type: 'text', text: answer }] } });
