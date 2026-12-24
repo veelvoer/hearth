@@ -262,7 +262,7 @@ impl App {
                 if resp.drag_stopped() { drag_end = self.wp_drag; }
                 if resp.on_hover_cursor(egui::CursorIcon::ResizeVertical).clicked() { self.wp_sel = if sel { None } else { Some(d.wd) }; }
             }
-            if let Some((k, v)) = drag_end.filter(|(k, _)| *k < days.len()) { self.wp_post(days[k].wd as f64, json!(v)); }
+            if let Some((k, v)) = drag_end.filter(|(k, _)| *k < days.len()) { self.wp_post(days[k].wd as f64, json!((v - days[k].extra).max(0.0))); }
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| { for (c, l) in [(t.primary, "Used"), (tint, "Planned")] { let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover()); ui.painter().rect(r, Rounding::same(3.0), c, egui::Stroke::new(1.0, t.outline)); ui.label(ui::muted(&t, l, 12.5)); ui.add_space(8.0); }
                 if days.iter().any(|d| d.fixed) { let (r, _) = ui.allocate_exact_size(vec2(8.0, 12.0), Sense::hover()); ui.painter().circle_filled(r.center(), 2.5, t.primary); ui.label(ui::muted(&t, "Set by you. The other days share the rest.", 12.5)); } });
@@ -278,7 +278,7 @@ impl App {
                         let (r, _) = ui.allocate_exact_size(vec2(52.0, 40.0), Sense::hover()); ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, pct_s(cur), ui::medium(18.0), t.on_surface);
                         if ui::icon_button(ui, &t, "plus", "More", Kind::Tonal, cur < hi - 0.05).clicked() { set = Some((((cur + 0.05) / 5.0).ceil() * 5.0).min(hi)); }
                         ui.label(ui::muted(&t, "of the week", 13.0));
-                        if let Some(v) = set { self.wp_drag = Some((k, v)); self.wp_post(d.wd as f64, json!((v * 10.0).round() / 10.0)); }
+                        if let Some(v) = set { self.wp_drag = Some((k, v)); self.wp_post(d.wd as f64, json!(((v - d.extra).max(0.0) * 10.0).round() / 10.0)); }
                         if d.fixed && ui::button(ui, &t, "Share evenly again", Kind::Text, true).clicked() { self.wp_post(d.wd as f64, Value::Null); }
                     }); }
             }
@@ -393,14 +393,17 @@ impl App {
 
 /// One column of the week.
 #[derive(Clone, Debug)]
-struct WDay { wd: i64, used: f64, planned: f64, past: bool, today: bool, fixed: bool }
-/// Seven days: when the week resets in the middle of a day, that weekday comes twice (its last hours first, its first hours at the end); they are one column, at the end.
+struct WDay { wd: i64, used: f64, planned: f64, past: bool, today: bool, fixed: bool, extra: f64 }   // extra: the part of the column that belongs to the other piece of the reset day (the server counts a target without it)
+/// Seven days: when the week resets in the middle of a day, that weekday comes twice (its last hours first, its first hours at the end); they are one column: at the end, or at the front on the reset day itself.
 fn week_days(l: &[Value]) -> Vec<WDay> {
-    let mut out: Vec<WDay> = vec![]; let mut early = 0.0; let mut early_wd = -1;
-    for d in l { let x = WDay { wd: n(d, "wd") as i64, used: n(d, "used"), planned: n(d, "planned").max(0.0), past: s(d, "state") == "past", today: s(d, "state") == "today", fixed: b(d, "fixed") };
-        if b(d, "start") && l.len() > 7 && x.past { early = x.used; early_wd = x.wd; continue; }
+    let mut out: Vec<WDay> = vec![]; let mut early: Option<WDay> = None;
+    for d in l { let x = WDay { wd: n(d, "wd") as i64, used: n(d, "used"), planned: n(d, "planned").max(0.0), past: s(d, "state") == "past", today: s(d, "state") == "today", fixed: b(d, "fixed"), extra: 0.0 };
+        if b(d, "start") && l.len() > 7 { early = Some(x); continue; }
         out.push(x); }
-    if early > 0.0 { if let Some(d) = out.iter_mut().rev().find(|d| d.wd == early_wd) { d.used += early; d.planned += early; } }
+    if let Some(e) = early { match out.iter().rposition(|d| d.wd == e.wd) {
+        Some(i) if e.past => { let d = &mut out[i]; d.used += e.used; d.planned += e.used; d.extra = e.used; }
+        Some(i) => { let d = out.remove(i); out.insert(0, WDay { planned: e.planned + d.planned, extra: e.planned, fixed: d.fixed, ..e }); }
+        None => out.insert(0, e) } }
     out
 }
 /// While a day is dragged: that day gets `v`, the days nobody set share what is left, in the same proportions as before.
@@ -435,7 +438,9 @@ mod tests {
     fn sample() -> Vec<Value> { let d = |wd: i32, st: &str, used: f64, planned: f64, start: bool| json!({"wd": wd, "state": st, "used": used, "planned": planned, "fixed": false, "start": start});
         vec![d(0, "past", 3.0, 3.0, true), d(1, "past", 0.0, 0.0, false), d(2, "past", 0.0, 0.0, false), d(3, "past", 0.0, 0.0, false), d(4, "today", 58.0, 66.7, false), d(5, "future", 0.0, 13.0, false), d(6, "future", 0.0, 13.0, false), d(0, "future", 0.0, 4.3, false)] }
     #[test]
-    fn a_week_is_always_seven_columns() { let w = week_days(&sample()); assert_eq!(w.len(), 7); assert_eq!(w[0].wd, 1); assert_eq!((w[6].wd, w[6].used), (0, 3.0)); assert!((w[6].planned - 7.3).abs() < 1e-9); }
+    fn a_week_is_always_seven_columns() { let w = week_days(&sample()); assert_eq!(w.len(), 7); assert_eq!(w[0].wd, 1); assert_eq!((w[6].wd, w[6].used, w[6].extra), (0, 3.0, 3.0)); assert!((w[6].planned - 7.3).abs() < 1e-9);
+        // on the reset day itself the first piece is today
+        let mut l = sample(); for (i, d) in l.iter_mut().enumerate() { d["state"] = json!(if i == 0 { "today" } else { "future" }); } let w = week_days(&l); assert_eq!(w.len(), 7); assert!(w[0].today && w[0].wd == 0 && (w[0].planned - 7.3).abs() < 1e-9); }
     #[test]
     fn a_dragged_day_takes_from_the_others() {
         let w = week_days(&sample()); let p = week_share(&w, 39.0, 4, 25.0); assert_eq!(p[4], 25.0);
