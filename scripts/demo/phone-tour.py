@@ -86,7 +86,7 @@ def first():
         time.sleep(1); shot(f'04-setup-{k}')
     tap('Skip the tour', must=False) or tap('Skip tutorial', must=False); time.sleep(3); shot('05-first-chats')
     if find('Not now'): shot('06-lock-offer'); tap('Not now')
-    if M3: tab('Settings'); tap('Look and feel', scroll=3); tap('Material 3', scroll=4); time.sleep(1); shot('07-look-chosen'); home()
+    if not M3: tab('Settings'); tap('Look and feel', scroll=3); tap('Hearth', scroll=4); time.sleep(1); shot('07-look-chosen'); home()   # Material 3 is what you start with
 def chats():
     tab('Chats'); check('the chats load', see('Fix login form')); shot('10-chats'); swipe(); shot('11-chats-down'); swipe(False)
     print('SMALL chats', small()); n = find('Fix login form', False); y = str(n['b'][1] + 20)
@@ -107,20 +107,28 @@ def approve():
     if field(): typ('ask permission again'); tap('Send'); see("Don't allow", 25, True); any_tap("Don't allow", 'Don\u2019t allow', 'No'); check('it stops after no', see('did not install', 20)); shot('32-denied')
     if field(): typ('ask risky thing'); tap('Send'); check('a command that deletes gets a warning and no inviting Allow', see('Allow anyway', 25, True) and bool(find('rm -rf build old-notes', False))); time.sleep(1); shot('33-risky'); any_tap("Don't allow")
 def new():
-    tab('Chats'); any_tap('New chat', 'New', 'Start a new chat'); time.sleep(1.5); shot('35-new-chat'); print('SMALL new', small()); tap('notes-app', False, must=False); time.sleep(1); shot('36-new-chat-project')
-    if field(): typ('add a search box'); tap('Send'); check('a new chat runs', see('I added the search box', 25)); shot('37-new-chat-answer')
+    tab('Chats'); any_tap('New chat', 'New', 'Start a new chat'); time.sleep(1.5); shot('35-new-chat'); check('the plus opens a text box at once', any(n['cls'].endswith('EditText') for n in dump()) and see('What should Claude do?', 5)); print('SMALL new', small())
+    if field(): typ('keep my words')
+    tap('in ', False); time.sleep(1.5); shot('36-pick-project'); tap('trip-planner', False, 2); time.sleep(1); shot('36b-other-project'); check('another project keeps what you typed', see('in trip-planner', 5) and bool(find('keep my words', False)))
+    tap('Send'); check('a new chat runs', see('I added the search box', 25)); shot('37-new-chat-answer')
+    tab('Chats'); tap('Fix login form', False, 2); time.sleep(2); shot('38-edit-in-chat'); check('an edit shows what changed', see('password.value', 6))
 def homes():
-    tab('Home'); time.sleep(3); shot('40-home'); y0 = [n['b'][1] for n in dump() if 'eek' in n['text']]; swipe(); shot('41-home-down'); check('Home scrolls when you swipe on the week chart', [n['b'][1] for n in dump() if 'eek' in n['text']] != y0); swipe(); shot('42-home-end'); tab('History'); time.sleep(3); shot('45-history'); swipe(); shot('46-history-down')
+    tab('Home'); time.sleep(3); shot('40-home'); y0 = [n['b'][1] for n in dump() if 'week' in n['text']]; swipe(); shot('41-home-down'); check('Home scrolls when you swipe on the week chart', [n['b'][1] for n in dump() if 'week' in n['text']] != y0); swipe(); shot('42-home-end'); tab('History'); time.sleep(3); shot('45-history'); swipe(); shot('46-history-down')
 def settings():
     tab('Settings'); shot('50-settings'); swipe(); shot('51-settings-down')
-    for i, t in enumerate(['Computers and servers', 'Updates', 'Mods', 'Notifications and alerts', 'Look and feel', 'Routines', 'Server', 'Tools for Claude', 'Help and support', 'About']):
-        tab('Settings'); swipe(False)
-        if tap(t, scroll=2):
-            time.sleep(2); s = t.split()[0].lower(); shot(f'{60 + i}-{s}'); print('SMALL', s, small())
-            for k in range(1, 4):
-                before = [n['text'] for n in dump()]; swipe()
-                if [n['text'] for n in dump()] == before: break
-                shot(f'{60 + i}-{s}-{k}')
+    def pages(names, first, via=None):
+        for i, t in enumerate(names):
+            tab('Settings'); swipe(False)
+            if via: tap(via, scroll=2)
+            if tap(t, scroll=2):
+                time.sleep(2); s = t.split()[0].lower(); shot(f'{first + i}-{s}'); print('SMALL', s, small())
+                for k in range(1, 4):
+                    before = [n['text'] for n in dump()]; swipe()
+                    if [n['text'] for n in dump()] == before: break
+                    shot(f'{first + i}-{s}-{k}')
+            back()
+    pages(['Computers and servers', 'Look and feel', 'Notifications and alerts', 'Safety', 'Routines', 'Updates', 'Help and support', 'About', 'Advanced'], 60)
+    pages(['Server', 'Tools for Claude', 'Keys and permissions', 'Mods'], 70, 'Advanced')
 def big():
     sh('shell', 'settings', 'put', 'system', 'font_scale', '1.5'); time.sleep(3); tab('Chats'); time.sleep(2); shot('80-bigtext-chats'); tap('Why is the export so slow', False, 2); time.sleep(2); shot('81-bigtext-chat'); tab('Settings'); shot('82-bigtext-settings'); tab('Home'); time.sleep(2); shot('83-bigtext-home'); sh('shell', 'settings', 'put', 'system', 'font_scale', '1.0'); time.sleep(3)
 def light():
