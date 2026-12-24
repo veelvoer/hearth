@@ -44,6 +44,8 @@ def see(q, t=15, exact=False):
         time.sleep(.6)
     return False
 def shot(n): open(f'{OUT}/{PRE}{n}.png', 'wb').write(sh('exec-out', 'screencap', '-p'))  # noqa
+def green():   # pixels in the green of an added line (Android does not hand the words inside a tappable step to a test)
+    d = sh('exec-out', 'screencap')[16:]; return sum(1 for i in range(0, len(d) - 3, 28) if abs(d[i] - 41) < 4 and abs(d[i + 1] - 57) < 4 and abs(d[i + 2] - 37) < 4)
 def back(): sh('shell', 'input', 'keyevent', '4'); time.sleep(1.3)
 def typ(s): sh('shell', 'input', 'text', s.replace(' ', '%s')); time.sleep(.8)
 def field(i=0):
@@ -111,7 +113,7 @@ def new():
     if field(): typ('keep my words')
     tap('in ', False); time.sleep(1.5); shot('36-pick-project'); tap('trip-planner', False, 2); time.sleep(1); shot('36b-other-project'); check('another project keeps what you typed', see('in trip-planner', 5) and bool(find('keep my words', False)))
     tap('Send'); check('a new chat runs', see('I added the search box', 25)); shot('37-new-chat-answer')
-    tab('Chats'); tap('Fix login form', False, 2); time.sleep(2); shot('38-edit-in-chat'); check('an edit shows what changed', see('password.value', 6))
+    tab('Chats'); tap('Fix login form', False, 2); time.sleep(2); shot('38-edit-in-chat'); check('an edit shows what changed', green() > 500)
 def homes():
     tab('Home'); time.sleep(3); shot('40-home'); y0 = [n['b'][1] for n in dump() if 'week' in n['text']]; swipe(); shot('41-home-down'); check('Home scrolls when you swipe on the week chart', [n['b'][1] for n in dump() if 'week' in n['text']] != y0); swipe(); shot('42-home-end'); tab('History'); time.sleep(3); shot('45-history'); swipe(); shot('46-history-down')
 def settings():
