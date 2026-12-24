@@ -104,7 +104,7 @@ def approve():
         typ('ask permission please'); tap('Send'); check('an approval card appears with the exact command', see('npm install --save-dev vitest', 25)); time.sleep(1); shot('30-approval'); print('SMALL approval', small())
         home(); shot('30b-needs-you'); check('the list says which chat needs you', see('Needs you', 8)); tap('Write tests for the note parser', False, 2); time.sleep(1.5)
         any_tap('Allow', 'Yes'); check('it goes on after yes', see('14 passed', 20)); time.sleep(1); shot('31-approved')
-    if field(): typ('ask permission again'); tap('Send'); see('vitest', 25); any_tap("Don't allow", 'Don\u2019t allow', 'No'); check('it stops after no', see('did not install', 20)); shot('32-denied')
+    if field(): typ('ask permission again'); tap('Send'); see("Don't allow", 25, True); any_tap("Don't allow", 'Don\u2019t allow', 'No'); check('it stops after no', see('did not install', 20)); shot('32-denied')
 def new():
     tab('Chats'); any_tap('New chat', 'New', 'Start a new chat'); time.sleep(1.5); shot('35-new-chat'); print('SMALL new', small()); tap('notes-app', False, must=False); time.sleep(1); shot('36-new-chat-project')
     if field(): typ('add a search box'); tap('Send'); check('a new chat runs', see('I added the search box', 25)); shot('37-new-chat-answer')
