@@ -118,7 +118,7 @@ impl Api {
                 Err(ureq::Error::Status(401 | 403, _)) => { let m = "The server does not accept this key. Pair again in Settings → Computers and servers."; gate(600, m); return Err(m.into()); }
                 Err(ureq::Error::Status(429, r)) => { let wait = r.header("retry-after").and_then(|x| x.parse::<u64>().ok()).unwrap_or(300).clamp(30, 900); let m = "The server has paused this computer for a few minutes because too many wrong keys reached it. Hearth tries again by itself."; gate(wait, m); return Err(m.into()); }
                 Err(ureq::Error::Status(c, r)) => return Err(r.into_json::<Value>().ok().map(|j| s(&j, "error")).filter(|e| !e.is_empty()).unwrap_or(format!("The server said {c}"))),
-                Err(e) => { last = format!("Cannot reach the server: {e}"); if attempt == 0 { std::thread::sleep(Duration::from_millis(400)); } }
+                Err(_) => { last = "Cannot reach the server right now".to_string(); if attempt == 0 { std::thread::sleep(Duration::from_millis(400)); } }
             }
         }
         let n = HUB_FAILS.fetch_add(1, std::sync::atomic::Ordering::Relaxed).min(6) + 1;
@@ -232,7 +232,7 @@ impl Api {
     }
     pub fn load_projects(&self) {
         if let Ok(v) = self.call("GET", "/projects", None) {
-            let l: Vec<Proj> = arr(v.get("projects").unwrap_or(&Value::Null)).iter().map(|p| Proj { name: s(p, "name"), path: s(p, "path") }).filter(|p| !p.path.is_empty()).collect();
+            let l: Vec<Proj> = arr(v.get("projects").unwrap_or(&Value::Null)).iter().map(|p| Proj { name: s(p, "name"), path: s(p, "path") }).filter(|p| !p.path.is_empty() && !p.path.contains("/.hearth-worktrees/")).collect();   // the folders of chats on their own branch are not projects
             let root = s(&v, "root"); self.set(|st| { st.projects = l; st.root = root; });
         }
     }

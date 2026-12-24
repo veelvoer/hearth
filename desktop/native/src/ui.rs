@@ -266,7 +266,7 @@ pub fn ring(ui: &mut Ui, t: &Tok, id: Id, pct: Option<f64>, size: f32) {
     let v = if t.motion { ui.ctx().animate_value_with_time(id, pct as f32, 0.8) } else { pct as f32 };
     let pt = ui.painter();
     let end = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * (v / 100.0).clamp(0.0, 1.0);
-    if v > 0.4 { arc(pt, c, r, -std::f32::consts::FRAC_PI_2, end, Stroke::new(w, t.primary)); pt.circle_filled(pos2(c.x + end.cos() * r, c.y + end.sin() * r), w / 2.0, t.primary); pt.circle_filled(pos2(c.x, c.y - r), w / 2.0, t.primary); }
+    if v > 0.4 { pt.circle_filled(pos2(c.x + end.cos() * r, c.y + end.sin() * r), w / 2.0, t.primary); pt.circle_filled(pos2(c.x, c.y - r), w / 2.0, t.primary); arc(pt, c, r, -std::f32::consts::FRAC_PI_2, end, Stroke::new(w, t.primary)); }   // the round ends first: the band covers their edge
     cookie(pt, c, r - 20.0, 9, 0.055, t.primary_container);
     let txt = format!("{}", v.round() as i32);
     let g = pt.layout_no_wrap(txt.clone(), FontId::new(size * 0.30, FontFamily::Name("medium".into())), t.on_surface);

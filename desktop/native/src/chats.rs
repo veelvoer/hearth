@@ -234,7 +234,8 @@ impl App {
     fn chat_pane(&mut self, ui: &mut Ui, id: &str) {
         let t = self.t;
         let sess = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); st.sessions.iter().find(|s| s.id == id).cloned().unwrap_or_default() };
-        let (title, pinned) = (sess.title.clone(), sess.pinned);
+        // a chat that has just begun has no name yet: your first words stand in for it
+        let (title, pinned) = (if sess.title.is_empty() { self.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.get(id).and_then(|m| m.iter().find(|x| x.role == "user").map(|x| trunc(x.text.lines().next().unwrap_or(""), 80))).unwrap_or_default() } else { sess.title.clone() }, sess.pinned);
         let busy = sess.busy || self.is_busy(id);
         // prefs of this chat live on the server: mode, model and effort follow the chat
         if !self.prefs_for.contains(id) { let pk = format!("prefs_{id}");
@@ -261,6 +262,7 @@ impl App {
                 _ => self.api.stop(id.to_string()) } }
         }));
         ui.painter().line_segment([pos2(hr.left(), hr.bottom()), pos2(hr.right(), hr.bottom())], egui::Stroke::new(1.0, t.outline_variant));
+        { let miss = hr.bottom() + 2.0 - ui.cursor().top(); if miss > 0.0 { ui.add_space(miss); } }   // the buttons end above the line: the messages start under it, not behind it
         let bottom = self.composer_h.clamp(120.0, 330.0) + 14.0;
         let total_h = ui.available_height();
         let ah = ui.ctx().data(|d| d.get_temp::<f32>(Id::new(("asks_h", id)))).unwrap_or(0.0);   // a question takes its room from the messages, so the message box stays in view
@@ -447,7 +449,8 @@ impl App {
             let live_here = run.as_ref().map(|r| !r.done).unwrap_or(false);
             let sbusy = self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().any(|x| x.id == id && x.busy);
             let visible = msgs.iter().any(|m| m.role != "tool");
-            if sbusy && !live_here {
+            let ended = msgs.last().map(|m| m.role != "user" && m.role != "tool" && footer_secs(&m.text).is_some()).unwrap_or(false);   // the line with the tokens closes an answer, also while the list still says it is busy
+            if sbusy && !live_here && !ended {
                 let word = msgs.iter().rev().find(|m| m.role == "tool" && !is_plan_tool(&m.name)).map(|m| status_line(&m.name, &m.detail)).unwrap_or_else(|| "Thinking…".to_string());
                 let more = self.eta(id, &msgs).map(|(el, left)| format!("{el}{}", left.map(|l| format!(" · {l}")).unwrap_or_default())).unwrap_or_default();
                 if waiting { ui.horizontal(|ui| { ui.add_space(pad); ui.label(ui::muted(&t, "Waiting for your OK below.", 13.0)); }); } else { ui.horizontal(|ui| { ui.add_space(pad); ui::spinner(ui, &t, 16.0); ui.label(ui::muted(&t, &word, 13.0)); if !more.is_empty() { ui.label(ui::muted(&t, &format!("· {more}"), 12.0)); } }); }
@@ -807,7 +810,7 @@ const WT_DIR: &str = "/.hearth-worktrees/";
 /// The project a folder belongs to; a chat on its own branch says so.
 pub fn folder_name(cwd: &str) -> String {
     let last = |p: &str| p.trim_end_matches('/').rsplit(['/', '\\']).next().unwrap_or("").to_string();
-    match cwd.split_once(WT_DIR) { Some((repo, b)) => format!("{} (branch {})", last(repo), b.split('/').next().unwrap_or("")), None => last(cwd) }
+    match cwd.split_once(WT_DIR) { Some((repo, _)) => format!("{} (own branch)", last(repo)), None => last(cwd) }
 }
 fn ui_cap(s: &str) -> String { cap(s) }
 /// "Opus 5.6" for "opus": the newest of that family.
@@ -970,7 +973,7 @@ mod tests {
         for c in ["npm install --save-dev vitest", "ls -la", "git push", "git push origin feature", "cargo test", "npm run format", "grep -rf x", "curl https://x/y.json | jq .a", "git checkout main", "echo hello"] { assert!(risk(c).is_none(), "{c}"); }
     }
     #[test]
-    fn a_branch_folder_shows_its_project() { assert_eq!(folder_name("/h/projects/notes-app"), "notes-app"); assert_eq!(folder_name("/h/projects/notes-app/.hearth-worktrees/hearth-fix-1a2b"), "notes-app (branch hearth-fix-1a2b)"); }
+    fn a_branch_folder_shows_its_project() { assert_eq!(folder_name("/h/projects/notes-app"), "notes-app"); assert_eq!(folder_name("/h/projects/notes-app/.hearth-worktrees/hearth-fix-1a2b"), "notes-app (own branch)"); }
     #[test]
     fn the_time_of_an_earlier_answer_is_read() {
         assert_eq!(footer_secs("37 output · 21k input · 9m 19s"), Some(559.0));

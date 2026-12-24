@@ -206,7 +206,7 @@ impl App {
         let (sync, hub, comps, linked) = (self.d("sync"), self.d("hubstatus"), self.d("computers"), self.st.lock().unwrap_or_else(|e| e.into_inner()).linked.clone());
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
             ui::card_head(ui, &t, "refresh_cw", "Sync", "Your project files and chats are kept the same on this computer, your server and your phone. “Sync now” checks right away.");
-            if !b(&sync, "linked") { ui.label(ui::muted(&t, "Not connected to a server yet. Connect one under “Computers and servers” and your files and chats will stay the same everywhere.", 13.0)); return; }
+            if !b(&sync, "linked") { ui.label(ui::muted(&t, "Not connected to a server yet. Connect one under “Your servers” and your files and chats will stay the same everywhere.", 13.0)); return; }
             let ago = |at: f64| if at > 0.0 { ui::ago_long(at) } else { "not yet".into() };
             let (f, c) = (&sync["files"]["last"], &sync["last"]);
             self.row_status(ui, "Project files", &if f.is_object() { format!("{} files kept the same · last check {}", n(f, "files"), ago(n(f, "at"))) } else { "Waiting for the first check".into() }, b(f, "ok"));
@@ -222,7 +222,7 @@ impl App {
             ui::card_head(ui, &t, "monitor_smartphone", "Your devices", "How the server, this computer, the synced projects folder and your phone fit together.");
             let _ = &comps; let server = self.machines().into_iter().find(|m| b(m, "secure")).map(|m| json!({"name": s(&m, "name"), "online": !hub.is_null() && s(&hub, "_error").is_empty()}));
             match server {
-                None => { ui.label(ui::muted(&t, "Connect your server below (paste the pairing link in “Computers and servers”). Then your laptop, the server and your phone work as one: chats and projects stay in sync, and work moves to your laptop whenever it is online.", 13.0)); }
+                None => { ui.label(ui::muted(&t, "Connect your server below (paste the pairing link in “Your servers”). Then your laptop, the server and your phone work as one: chats and projects stay in sync, and work moves to your laptop whenever it is online.", 13.0)); }
                 Some(sv) => {
                     let online = b(&sv, "online"); let q = n(&hub, "queued") as i64;
                     self.row_status(ui, &format!("Server · {}", s(&sv, "name")), &if online { format!("Online. {}", if q > 0 { format!("{q} task(s) waiting for your laptop.") } else { "Nothing waiting.".into() }) } else { { let e = s(&hub, "_error"); if e.contains("does not accept") { e } else if e.is_empty() { "Cannot be reached right now. It reconnects on its own.".into() } else { format!("{e}. It tries again on its own.") } } }, online);
@@ -295,7 +295,7 @@ impl App {
     fn p_look(&mut self, ui: &mut Ui) {
         let t = self.t;
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "paint", "Colours", "Auto follows your desktop and switches between light and dark by itself. “My desktop” uses your desktop’s accent color. The app icon follows the color you choose.");
+            ui::card_head(ui, &t, "paint", "Colors", "Auto follows your desktop and switches between light and dark by itself. “My desktop” uses your desktop’s accent color. The app icon follows the color you choose.");
             ui.label(ui::label_m(&t, "Mode", 13.0).color(t.on_variant)); ui.add_space(4.0);
             let cur = self.setting("theme").as_str().unwrap_or("system").to_string();
             ui.horizontal(|ui| { for (k, l) in [("light", "Light"), ("system", "Auto"), ("dark", "Dark")] { if ui::chip(ui, &t, l, cur == k).clicked() { self.set_setting("theme", json!(k)); } } });

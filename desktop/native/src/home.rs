@@ -293,7 +293,7 @@ impl App {
             if r.is_null() { ui.label(ui::muted(&t, "Counting your tokens…", 13.0)); return; }
             if let Some(e) = r["_error"].as_str() { ui.label(RichText::new(e).size(13.0).color(t.error)); return; }
             let tt = &r["totals"]; let fm = fmt_n;
-            ui.horizontal(|ui| { svg::icon(ui.painter(), "devices", ui.cursor().min + vec2(8.0, 8.0), 14.0, t.on_variant); ui.add_space(20.0); ui.label(ui::muted(&t, if s(r, "scope") == "account" { "All your devices" } else { "This computer only" }, 12.5)); });
+            ui.horizontal(|ui| { let (ir, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover()); svg::icon(ui.painter(), "devices", ir.center(), 15.0, t.on_variant); ui.label(ui::muted(&t, if s(r, "scope") == "account" { "All your devices" } else { "This computer only" }, 12.5)); });
             ui.add_space(6.0);
             let first = n(tt, "first"); let since = chrono::DateTime::from_timestamp_millis(first as i64).map(|d| d.format("since %-d %b %Y").to_string()).unwrap_or_default();
             let tiles: Vec<(&str, String, String)> = vec![
@@ -303,7 +303,7 @@ impl App {
                 ("Favorite model", if s(r, "favorite").is_empty() { "–".into() } else { s(r, "favorite") }, arr(&r["models"]).first().map(|m| format!("{}% of the cost", (n(m, "cost") / n(tt, "cost").max(0.0001) * 100.0).round() as i64)).unwrap_or_default()),
                 ("Longest session", dur_ms(n(tt, "longestSessionMs")), since)];
             let cols = if ui.available_width() >= 720.0 { 4 } else { 2 };
-            for chunk in tiles.chunks(cols) { ui.columns(cols, |c| for (i, (lab, v, sub)) in chunk.iter().enumerate() { ui::card(&mut c[i], &t, t.low, R_M, 12.0, |ui| { ui.set_width(ui.available_width()); ui.label(ui::muted(&t, lab, 12.0)); ui.label(RichText::new(v).font(ui::medium(21.0)).color(t.on_surface)); ui.label(ui::muted(&t, sub, 11.5)); }); }); ui.add_space(8.0); }
+            for chunk in tiles.chunks(cols) { ui.columns(cols, |c| for (i, (lab, v, sub)) in chunk.iter().enumerate() { ui::card(&mut c[i], &t, t.low, R_M, 12.0, |ui| { ui.set_width(ui.available_width()); ui.label(ui::muted(&t, lab, 12.0)); ui.label(RichText::new(v).font(ui::medium(21.0)).color(t.on_surface)); ui.with_layout(Layout::top_down(Align::Min), |ui| ui.label(ui::muted(&t, sub, 12.0))); }); }); ui.add_space(8.0); }
             let rd: &[Value] = r["days"].as_array().map(|a| &a[..]).unwrap_or(&[]); let weekly = rd.len() > 100;
             let bars: Vec<(String, f64, f64)> = if weekly { rd.chunks(7).map(|c| (s(&c[0], "date"), c.iter().map(|x| n(x, "cost")).sum::<f64>(), c.iter().map(|x| n(x, "tokens")).sum::<f64>())).collect() } else { rd.iter().map(|d| (s(d, "date"), n(d, "cost"), n(d, "tokens"))).collect() };
             ui.label(ui::muted(&t, &format!("Cost per {}", if weekly { "week" } else { "day" }), 12.5)); ui.add_space(4.0);
@@ -316,7 +316,7 @@ impl App {
             let total = n(tt, "cost");
             let rows: [(&str, Vec<(String, f64, String, f64)>); 2] = [
                 ("By model", arr(&r["models"]).iter().map(|m| (s(m, "label"), n(m, "cost"), format!("{} tok · {} cached", fm(n(m, "in") + n(m, "out") + n(m, "cw")), fm(n(m, "cr"))), n(m, "cost"))).collect()),
-                ("By project", arr(&r["projects"]).iter().take(6).map(|p| (s(p, "cwd").trim_end_matches('/').rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/"), n(p, "cost"), format!("{} tok · {} chats", fm(n(p, "tokens")), n(p, "sessions") as i64), n(p, "cost"))).collect())];
+                ("By project", arr(&r["projects"]).iter().take(6).map(|p| (s(p, "cwd").trim_end_matches('/').rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/"), n(p, "cost"), format!("{} tok · {} chat{}", fm(n(p, "tokens")), n(p, "sessions") as i64, if n(p, "sessions") == 1.0 { "" } else { "s" }), n(p, "cost"))).collect())];
             for (title, list) in rows { if list.is_empty() { continue; } ui.label(ui::muted(&t, title, 12.5)); ui.add_space(4.0);
                 for (name, cost, sub, _) in list { ui.horizontal(|ui| { let (nr, _) = ui.allocate_exact_size(vec2(130.0, 22.0), Sense::hover()); ui::fit_text(ui.painter(), pos2(nr.left(), nr.center().y), egui::Align2::LEFT_CENTER, &name, egui::FontId::proportional(13.0), t.on_surface, 126.0);
                     let wbar = (ui.available_width() - 250.0).clamp(30.0, 400.0); let (br, _) = ui.allocate_exact_size(vec2(wbar, 8.0), Sense::hover()); ui.painter().rect(br, Rounding::same(4.0), t.highest, egui::Stroke::new(1.0, t.outline_variant));

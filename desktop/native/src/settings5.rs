@@ -72,7 +72,7 @@ impl App {
             if devs.is_empty() { ui.label(ui::muted(&t, "No paired devices yet. Phones paired with an older version use the main key and are not listed.", 13.0)); return; }
             for k in &devs { let (id, name) = (s(k, "id"), s(k, "name")); let ask = self.val("key_ask") == id;
                 ui::row2(ui, if ask { 200.0 } else { 100.0 }, |ui| { ui.label(RichText::new(&name).size(14.5).color(t.on_surface)); ui.label(ui::muted(&t, &if ask { "Remove it? It must pair again to get back in.".to_string() } else { seen(k) }, 12.5)); }, |ui| {
-                    if ask { if ui::button(ui, &t, "Remove", Kind::Danger, true).clicked() { self.key_remove(&id); self.form.remove("key_ask"); } if ui::button(ui, &t, "Cancel", Kind::Text, true).clicked() { self.form.remove("key_ask"); } }
+                    if ask { if ui::button(ui, &t, "Cancel", Kind::Text, true).clicked() { self.form.remove("key_ask"); } if ui::button(ui, &t, "Remove", Kind::Danger, true).clicked() { self.key_remove(&id); self.form.remove("key_ask"); } }   // Cancel stands where "Remove" was: a double press removes nothing
                     else if ui::button(ui, &t, "Remove", Kind::DangerText, true).clicked() { self.form.insert("key_ask".into(), id.clone()); } });
                 ui.add_space(8.0); }
             ui.separator(); ui.add_space(4.0);
@@ -98,7 +98,7 @@ impl App {
             let list: Vec<Value> = arr(&keys["keys"]).into_iter().filter(|k| s(k, "scope") != "device").collect();
             for k in &list { let id = s(k, "id"); let ask = self.val("key_ask") == id;
                 ui::row2(ui, if ask { 200.0 } else { 100.0 }, |ui| { ui.label(RichText::new(s(k, "name")).size(14.5).color(t.on_surface)); ui.label(ui::muted(&t, &if ask { "Delete it? Whatever uses it stops working.".to_string() } else { seen(k) }, 12.5)); }, |ui| {
-                    if ask { if ui::button(ui, &t, "Delete", Kind::Danger, true).clicked() { self.key_remove(&id); self.form.remove("key_ask"); } if ui::button(ui, &t, "Cancel", Kind::Text, true).clicked() { self.form.remove("key_ask"); } }
+                    if ask { if ui::button(ui, &t, "Cancel", Kind::Text, true).clicked() { self.form.remove("key_ask"); } if ui::button(ui, &t, "Delete", Kind::Danger, true).clicked() { self.key_remove(&id); self.form.remove("key_ask"); } }   // Cancel stands where "Delete" was: a double press removes nothing
                     else if ui::button(ui, &t, "Delete", Kind::DangerText, true).clicked() { self.form.insert("key_ask".into(), id.clone()); } });
                 ui.add_space(8.0); }
             if list.is_empty() { ui.label(ui::muted(&t, "No limited keys yet.", 13.0)); ui.add_space(6.0); }
