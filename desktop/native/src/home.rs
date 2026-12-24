@@ -251,7 +251,7 @@ impl App {
                 if !d.past && v > 0.0 { let r = egui::Rect::from_min_max(pos2(bx, yy(v).min(y1 - 4.0)), pos2(bx + bw, y1)); ui.painter().rect(r, r8, tint, egui::Stroke::new(1.5, t.outline)); }
                 if d.used > 0.0 { let r = egui::Rect::from_min_max(pos2(bx, yy(d.used).min(y1 - 4.0)), pos2(bx + bw, y1)); ui.painter().rect_filled(r, r8, t.primary); }
                 ui.painter().line_segment([pos2(bx, y1), pos2(bx + bw, y1)], egui::Stroke::new(if d.today { 3.0 } else { 1.5 }, if d.today { t.primary } else { t.outline }));
-                let lab = if d.past && d.used <= 0.0 { "0%".to_string() } else { pct_s(v) };
+                let lab = if d.past && d.used <= 0.0 { "0%".to_string() } else if d.today && self.wp_drag.map(|(x, _)| x != k).unwrap_or(true) { pct_s(d.used) } else { pct_s(v) };   // today: what is used, the same number as in the sentence
                 ui.painter().text(pos2(col.center().x, yy(v.max(d.used)).min(y1 - 4.0) - 10.0), egui::Align2::CENTER_CENTER, lab, ui::medium(13.0), if d.past { t.on_variant } else { t.on_surface });
                 ui.painter().text(pos2(col.center().x, y1 + 15.0), egui::Align2::CENTER_CENTER, if d.today && cw > 58.0 { "Today".to_string() } else { WD_FULL[d.wd as usize % 7][..3].to_string() }, if d.today { ui::medium(13.0) } else { egui::FontId::proportional(13.0) }, if d.past { t.on_variant } else { t.on_surface });
                 if d.fixed { ui.painter().circle_filled(pos2(col.center().x, y1 + 26.0), 2.5, t.primary); }
@@ -297,7 +297,7 @@ impl App {
             ui.add_space(6.0);
             let first = n(tt, "first"); let since = chrono::DateTime::from_timestamp_millis(first as i64).map(|d| d.format("since %-d %b %Y").to_string()).unwrap_or_default();
             let tiles: Vec<(&str, String, String)> = vec![
-                ("API value", money(n(tt, "cost")), "included in your plan, this is what the API would cost".into()), ("Tokens used", fm(n(tt, "tokens")), format!("{} written · {} read fresh", fm(n(tt, "out")), fm(n(tt, "in") + n(tt, "cw")))),
+                ("Would cost via API", money(n(tt, "cost")), "included in your plan".into()), ("Tokens used", fm(n(tt, "tokens")), format!("{} written · {} read fresh", fm(n(tt, "out")), fm(n(tt, "in") + n(tt, "cw")))),
                 ("Cached reads", fm(n(tt, "cr")), format!("saved about {}", money(n(tt, "cacheSaved")))), ("Sessions", format!("{}", n(tt, "sessions") as i64), format!("{} active days", n(tt, "activeDays") as i64)),
                 ("Messages", fm(n(tt, "messages")), format!("{} prompts from you", n(tt, "prompts") as i64)), ("Longest streak", format!("{} {}", n(tt, "longestStreak") as i64, if n(tt, "longestStreak") == 1.0 { "day" } else { "days" }), if n(tt, "currentStreak") > 0.0 { format!("now {}", n(tt, "currentStreak") as i64) } else { "not today".into() }),
                 ("Favorite model", if s(r, "favorite").is_empty() { "–".into() } else { s(r, "favorite") }, arr(&r["models"]).first().map(|m| format!("{}% of the cost", (n(m, "cost") / n(tt, "cost").max(0.0001) * 100.0).round() as i64)).unwrap_or_default()),
