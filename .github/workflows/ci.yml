@@ -71,6 +71,8 @@ jobs:
         run: node desktop/test/events-replay.test.js
       - name: Chat branches test (git worktrees)
         run: node desktop/test/worktrees.test.js
+      - name: Reliability test (things broken on purpose)
+        run: node desktop/test/reliable.test.js
       - name: Limited keys test
         run: node desktop/test/limited-keys.test.js
       - name: Model catalog test
@@ -127,6 +129,8 @@ jobs:
         with: { node-version: 22 }
       - name: Build the Rust relay front
         run: cargo build --release --manifest-path desktop/relay-rs/Cargo.toml
+      - name: The same reliability test on the Rust server
+        run: RELAY=rs HEARTH_RS=desktop/relay-rs/target/release/hearth-relay node desktop/test/reliable.test.js
       - name: Rust unit tests
         run: cargo test --lib --manifest-path desktop/relay-rs/Cargo.toml
       - name: The native desktop app compiles

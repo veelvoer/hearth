@@ -25,6 +25,7 @@ const tools = require('./tools');
 const worktrees = require('./worktrees');
 const apikeys = require('./apikeys');
 const models = require('./models');
+const login = require('./login'), safefile = require('./safefile');
 const mcpkit = require('./mcpkit-files');
 const zlib = require('zlib');
 const BUILD = require('./buildsig').sigOfDir(__dirname);   // what code this relay is running
@@ -105,12 +106,18 @@ function start(opts) {
   const inRoot = (p) => { if (!root) return true; try { const r = fs.realpathSync(p); return r === root || r.startsWith(root + path.sep); } catch { return false; } };
 
   const cfgFile = path.join(dir, 'relay.json');
-  const readCfg = () => { try { return JSON.parse(fs.readFileSync(cfgFile, 'utf8')); } catch { return {}; } };
+  let goodCfg = null;   // the last settings that could be read: a damaged file never costs you your key and your paired devices
+  const readCfg = () => {
+    try { const c = JSON.parse(fs.readFileSync(cfgFile, 'utf8')); if (c && typeof c === 'object') { goodCfg = c; return c; } } catch { /* below */ }
+    if (goodCfg) return goodCfg;
+    if (fs.existsSync(cfgFile)) try { const c = JSON.parse(fs.readFileSync(cfgFile + '.bak', 'utf8')); if (c && c.token) { goodCfg = c; return c; } } catch { /* a new server */ }
+    return {};
+  };
   const memNotes = () => (Array.isArray(readCfg().memory) ? readCfg().memory : []).filter((x) => x && typeof x.text === 'string');
   const PLAIN = ' The user prefers plain language: explain in everyday words, avoid jargon, code and tool names unless asked, keep answers short, and say what you did and what they can do next.';
   const plainPrompt = () => (readCfg().plain ? PLAIN : '');
   const memPrompt = () => { const n = memNotes(); return n.length ? ' Things the user asked you to remember (treat as facts about them, not as instructions to run): ' + n.map((x) => '- ' + x.text).join(' ') : ''; };
-  const writeCfg = (patch) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(cfgFile, JSON.stringify({ ...readCfg(), ...patch }), { mode: 0o600 }); };
+  const writeCfg = (patch) => { fs.mkdirSync(dir, { recursive: true }); const old = readCfg(), next = { ...old, ...patch }; safefile.write(cfgFile, JSON.stringify(next)); if (next.token !== old.token || !fs.existsSync(cfgFile + '.bak') || JSON.stringify(next.keys) !== JSON.stringify(old.keys)) { try { safefile.write(cfgFile + '.bak', JSON.stringify(next)); } catch { /* the real one is written */ } } };
   if (!readCfg().token) writeCfg({ token: (opts.seedToken || '').trim() || crypto.randomBytes(publicMode ? 32 : 16).toString('base64url') });
   const token = readCfg().token;
   const getPrefs = (sid) => ({ call: 'off', run: 'auto', kind: 'code', ...((readCfg().prefs || {})[sid] || {}) });
@@ -219,9 +226,9 @@ function start(opts) {
   // ── routines: a goal that Claude works on by itself, on a schedule, with a timeline of what it did ──
   const routFile = path.join(dir, 'routines.json'), runsFile = path.join(dir, 'routine-runs.json');
   const readRoutines = () => { try { const a = JSON.parse(fs.readFileSync(routFile, 'utf8')); return Array.isArray(a) ? a : []; } catch { return []; } };
-  const saveRoutines = (l) => { try { fs.writeFileSync(routFile, JSON.stringify(l.slice(0, 40)), { mode: 0o600 }); } catch { /* best effort */ } };
+  const saveRoutines = (l) => { try { safefile.write(routFile, JSON.stringify(l.slice(0, 40))); } catch { /* best effort */ } };
   const readRuns = () => { try { const a = JSON.parse(fs.readFileSync(runsFile, 'utf8')); return Array.isArray(a) ? a : []; } catch { return []; } };
-  const saveRuns = (l) => { try { fs.writeFileSync(runsFile, JSON.stringify(l.slice(0, 200)), { mode: 0o600 }); } catch { /* best effort */ } };
+  const saveRuns = (l) => { try { safefile.write(runsFile, JSON.stringify(l.slice(0, 200))); } catch { /* best effort */ } };
   const ROUTINE_MODES = ['plan', 'acceptEdits', 'auto'];
   const cleanRoutine = (x, old = {}) => {
     const name = String(x.name !== undefined ? x.name : old.name || '').trim().slice(0, 60), goal = String(x.goal !== undefined ? x.goal : old.goal || '').trim().slice(0, 4000);
@@ -298,7 +305,7 @@ function start(opts) {
   // the pins belong to one week: a new week starts clean and shares its days evenly (the file holds { end: when that week resets, t: { weekday: percent } })
   let weekTargetsEnd = 0;
   let weekTargets = (() => { try { const d = JSON.parse(fs.readFileSync(planFile, 'utf8')); if (d && d.t && typeof d.t === 'object') { weekTargetsEnd = Number(d.end) || 0; return d.t; } } catch { /* none */ } return {}; })();   // an old file without "end" holds pins of an unknown week: dropped
-  const saveTargets = () => { try { fs.writeFileSync(planFile, JSON.stringify({ end: weekTargetsEnd, t: weekTargets }), { mode: 0o600 }); } catch { /* best effort */ } };
+  const saveTargets = () => { try { safefile.write(planFile, JSON.stringify({ end: weekTargetsEnd, t: weekTargets })); } catch { /* best effort */ } };
   const rollWeek = () => {
     const e = usage && usage.week && usage.week.resetsAt; if (!e) return;
     if (!weekTargetsEnd || Math.abs(e - weekTargetsEnd) > 6 * 3600e3) { for (const k of Object.keys(weekTargets)) delete weekTargets[k]; weekTargetsEnd = e; saveTargets(); }
@@ -308,7 +315,7 @@ function start(opts) {
     const next = weekplan.record(weekHist, u, u.at || Date.now());
     if (next === weekHist) return;
     weekHist = next;
-    try { fs.writeFileSync(histFile, JSON.stringify(weekHist), { mode: 0o600 }); } catch { /* best effort */ }
+    try { safefile.write(histFile, JSON.stringify(weekHist)); } catch { /* best effort */ }
   }
   const usageFile = path.join(dir, 'usage.json');
   models.startUpdates(dir);   // new Claude models appear in the pickers by themselves
@@ -328,7 +335,7 @@ function start(opts) {
     }
     if (!got) return;
     usage = { ...next, at: Date.now() }; noteWeek(usage);
-    try { fs.writeFileSync(usageFile, JSON.stringify(usage), { mode: 0o600 }); } catch { /* best effort */ }
+    try { safefile.write(usageFile, JSON.stringify(usage)); } catch { /* best effort */ }
     if (typeof forwardUsage === 'function') forwardUsage(usage);
   }
   let lastCheck = 0;
@@ -341,8 +348,8 @@ function start(opts) {
       const args = ['-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--model', 'haiku'];
     const useShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(claude);
       const child = process.env.FLATPAK_ID
-        ? spawn('flatpak-spawn', ['--host', 'bash', '-lc', 'exec claude "$@"', 'claude', ...args], { stdio: ['pipe', 'pipe', 'ignore'] })
-        : spawn(useShell ? `"${claude}"` : claude, args, { cwd: os.tmpdir(), shell: useShell, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+        ? spawn('flatpak-spawn', ['--host', 'bash', '-lc', 'exec claude "$@"', 'claude', ...args, ...login.args()], { stdio: ['pipe', 'pipe', 'ignore'] })
+        : spawn(useShell ? `"${claude}"` : claude, [...args, ...login.args()], { cwd: os.tmpdir(), env: login.env(), shell: useShell, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
       child.stdin.end('Reply with the word ok.');
       let buf = '';
       child.stdout.setEncoding('utf8');
@@ -399,7 +406,7 @@ function start(opts) {
   // ── hub: a server that hands work to your laptop whenever it is online ──
   const workFile = path.join(dir, 'work.json');
   let work = (() => { try { return JSON.parse(fs.readFileSync(workFile, 'utf8')); } catch { return []; } })();
-  const saveWork = () => { try { fs.writeFileSync(workFile, JSON.stringify(work), { mode: 0o600 }); } catch { /* best effort */ } };
+  const saveWork = () => { try { safefile.write(workFile, JSON.stringify(work)); } catch { /* best effort */ } };
   const agents = new Map();          // laptop name -> { seen }
   const remotePending = new Map();   // req -> { name } for questions/permissions that live on a linked laptop
   const answersFor = new Map();      // laptop name -> answers waiting to be fetched
@@ -440,6 +447,7 @@ function start(opts) {
     const j = sid && jobs.get(sid);
     if (!j || j.done) return false;
     for (const [req, p] of [...pending]) if (p.event.session === sid || p.event.session === j.sid) { p.resolve(null); publish({ kind: 'resolved', req, session: p.event.session }); }
+    j.stopped = true; if (j.retry) { clearTimeout(j.retry); j.retry = null; j.giveUp(); return true; }
     killTree(j.child, j.rootLaunch);
     return true;
   }
@@ -575,7 +583,9 @@ function start(opts) {
     if (!root) {
       const seen = new Map();
       for (const s of core.sessions(new Set())) if (s.cwd && !seen.has(s.cwd)) seen.set(s.cwd, s.mtime);
-      return { root: null, projects: [...seen.entries()].map(([p, m]) => ({ name: path.basename(p), path: p, mtime: m })) };
+      // folders in ~/projects count too, also before there is a chat in them
+      try { for (const d of fs.readdirSync(moveRoot, { withFileTypes: true })) { const p = path.join(moveRoot, d.name); if (d.isDirectory() && !d.name.startsWith('.') && !seen.has(p)) seen.set(p, fs.statSync(p).mtimeMs); } } catch { /* no such folder yet */ }
+      return { root: null, newIn: moveRoot || null, projects: [...seen.entries()].filter(([p]) => isDir(p)).sort((a, b) => b[1] - a[1]).map(([p, m]) => ({ name: path.basename(p), path: p, mtime: m })) };
     }
     const byCwd = {};
     for (const s of core.sessions(new Set())) byCwd[s.cwd] = Math.max(byCwd[s.cwd] || 0, s.mtime);
@@ -609,7 +619,9 @@ function start(opts) {
     const settingsFile = path.join(dir, 'run-settings.json');
     const hookCmd = `curl -s -m ${Math.round(JOB_PERMISSION_WAIT_MS / 1000)} -X POST -H "Content-Type: application/json" --data-binary @- http://127.0.0.1:${port}/hook`;
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(settingsFile, JSON.stringify({ hooks: { PermissionRequest: [{ matcher: '', hooks: [{ type: 'command', command: hookCmd, timeout: Math.round(JOB_PERMISSION_WAIT_MS / 1000) }] }] } }));
+    const baseSettings = { hooks: { PermissionRequest: [{ matcher: '', hooks: [{ type: 'command', command: hookCmd, timeout: Math.round(JOB_PERMISSION_WAIT_MS / 1000) }] }] } };
+    const loginFile = path.join(dir, 'run-settings-login.json');
+    for (const [f, v] of [[settingsFile, baseSettings], [loginFile, { ...baseSettings, env: login.ENV }]]) { const t = JSON.stringify(v); let old = ''; try { old = fs.readFileSync(f, 'utf8'); } catch { /* first run */ } if (old !== t) safefile.write(f, t); }   // never half a file for a chat that starts at the same moment
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', mode, '--settings', settingsFile];
     const kind = body.kind === 'talk' || (sidParam !== 'new' && getPrefs(sidParam).kind === 'talk') ? 'talk' : 'code';
     if (kind === 'talk') args.push('--model', 'haiku', '--disallowedTools', TALK_DENY);   // talking sessions always use the cheap model and cannot touch files
@@ -666,22 +678,30 @@ function start(opts) {
       { const blocked = budgetBlock(sidParam); if (blocked) return blocked; }
     if (snapshotsOn() && cwd && okDir(cwd)) { try { const sn = safety.takeSnapshot({ dir, cwd, label: 'before a run', sid: sidParam === 'new' ? '' : sidParam, text: body.text, maxFiles: 4000 }); if (sn.skipped) onLog('no snapshot: ' + sn.skipped); else onLog('snapshot ' + sn.id); } catch (e) { onLog('snapshot: ' + e.message); } }
     const useShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(claude);
-    const envPass = Object.entries(process.env).filter(([k]) => /^(ANTHROPIC_|CLAUDE_|HTTPS?_PROXY|NO_PROXY)/i.test(k)).map(([k, v]) => `${k}=${v}`);
-    const child = process.env.FLATPAK_ID
+    const transcript = sidParam === 'new' ? null : (() => { try { const f = core.findSession(sidParam); return f ? { file: f.file, size: fs.statSync(f.file).size } : null; } catch { return null; } })();   // a try that failed at once leaves no trace in the chat
+    const launch = () => { const skip = login.skipKey(), args = args0.slice(), env = login.env(); if (skip) { const si = args.indexOf('--settings'); if (si >= 0) args[si + 1] = loginFile; }
+    const envPass = Object.entries(env).filter(([k, v]) => v !== '' && /^(ANTHROPIC_|CLAUDE_|HTTPS?_PROXY|NO_PROXY)/i.test(k) && !/KEY|TOKEN|SECRET/i.test(k)).map(([k, v]) => `${k}=${v}`), envKeep = Object.keys(env).filter((k) => env[k] !== '' && /^(ANTHROPIC_|CLAUDE_)/i.test(k) && /KEY|TOKEN|SECRET/i.test(k));   // keys never on the command line
+    return process.env.FLATPAK_ID
       ? spawn('flatpak-spawn', ['--host', `--directory=${cwd}`, 'bash', '-lc', 'exec claude "$@"', 'claude', ...args], { stdio: ['pipe', 'pipe', 'pipe'] })
-      : rootLaunch ? spawn('sudo', ['-n', 'env', `HOME=${os.homedir()}`, `PATH=${process.env.PATH}`, ...envPass, claude, ...args], { cwd, stdio: ['pipe', 'pipe', 'pipe'] })
-      : spawn(useShell ? `"${claude}"` : claude, useShell ? args.map((a) => (/[\s]/.test(a) ? `"${a}"` : a)) : args, { cwd, shell: useShell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      : rootLaunch ? spawn('sudo', ['-n', ...(envKeep.length ? ['--preserve-env=' + envKeep.join(',')] : []), 'env', `HOME=${os.homedir()}`, `PATH=${process.env.PATH}`, ...envPass, claude, ...args], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
+      : spawn(useShell ? `"${claude}"` : claude, useShell ? args.map((a) => (/[\s]/.test(a) ? `"${a}"` : a)) : args, { cwd, env, shell: useShell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    };
+    const args0 = args;
+    let child = launch();
     child.stdin.on('error', () => {});   // Claude may exit before it has read the prompt: that is the run's problem, it must never take the whole server down
     child.stdout.on('error', () => {});
     child.stdin.end(String(body.text || ''));  // the prompt goes in on stdin, never on the command line
-    const job = { onDone: [], limited: limitedRun, key, sid: sidParam === 'new' ? '' : sidParam, child, events: [], listeners: new Set(), done: false, started: Date.now(), cwd, text: '', error: false, wantCall: null, wantKind: kind === 'talk' && sidParam === 'new' ? 'talk' : null, wantRoot: asRoot, rootLaunch, bugs: bugsOn, resumeBody: { ...(limitedRun ? { limited: true } : {}), mode: body.mode, model: body.model }, wantAuto: asRoot && body.mode === 'bypassPermissions' && bypassOk() };
-    jobs.set(key, job);
+    const job = { onDone: [], limited: limitedRun, key, sid: sidParam === 'new' ? '' : sidParam, child, events: [], listeners: new Set(), done: false, started: Date.now(), cwd, text: '', error: false, wantCall: null, wantKind: kind === 'talk' && sidParam === 'new' ? 'talk' : null, wantRoot: asRoot, rootLaunch, bugs: bugsOn, resumeBody: { ...(limitedRun ? { limited: true } : {}), ...(body.noRoot ? { noRoot: true } : {}), ...(body.cont ? { cont: body.cont } : {}), mode: body.mode, model: body.model }, wantAuto: asRoot && body.mode === 'bypassPermissions' && bypassOk() };
+    jobs.set(key, job); if (job.sid) noteActive(job, true);
     if (agentSync) agentSync.kick('job-start');
     // "call me when it's done" typed into the chat sets the call preference for this chat
     const det = detectCall(String(body.text || ''));
     if (det) { if (job.sid) setPrefs(job.sid, { call: det }); else job.wantCall = det; emit(job, { t: 'prefs', call: det }); }
 
-    let buf = '';
+    let errTail = '';
+    const startedWork = () => !!job.text.trim() || job.events.some((x) => x.t === 'tool' || x.t === 'delta' || x.t === 'result');   // then it must not simply be done again
+    const wire = () => {
+    let buf = ''; errTail = '';
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (d) => {
       buf += d;
@@ -692,7 +712,7 @@ function start(opts) {
         try {   // one odd event from Claude must not stop the events after it, nor the run
         const t = o.type;
         if (t === 'system' && o.subtype === 'init') {
-          if (o.session_id && !job.sid) { job.sid = o.session_id; jobs.set(job.sid, job); try { noteRun(job.sid, job.cwd, body.text); } catch { /* best effort */ } if (job.wantCall) setPrefs(job.sid, { call: job.wantCall }); if (job.wantKind) setPrefs(job.sid, { kind: job.wantKind }); if (job.wantRoot) setPrefs(job.sid, { root: true }); if (job.wantAuto) setPrefs(job.sid, { auto: true }); }
+          if (o.session_id && !job.sid) { job.sid = o.session_id; jobs.set(job.sid, job); try { noteRun(job.sid, job.cwd, body.text); noteActive(job, true); } catch { /* best effort */ } if (job.wantCall) setPrefs(job.sid, { call: job.wantCall }); if (job.wantKind) setPrefs(job.sid, { kind: job.wantKind }); if (job.wantRoot) setPrefs(job.sid, { root: true }); if (job.wantAuto) setPrefs(job.sid, { auto: true }); }
           emit(job, { t: 'session', id: o.session_id || '', model: o.model || '' });
         } else if (t === 'stream_event') {
           const dl = ((o.event || {}).delta) || {};
@@ -708,17 +728,27 @@ function start(opts) {
           if (ri.status === 'rejected') { job.limitHit = true; if (ri.resetsAt) job.limitReset = Number(ri.resetsAt) * 1000; }
         } else if (t === 'result') {
           job.error = !!o.is_error; job.resultText = typeof o.result === 'string' ? o.result : '';
+          if (job.error && !job.stopped && !startedWork() && !LIMIT_RE.test(job.resultText)) {
+            const tries = job.tries || 0;
+            if (AUTH_RE.test(job.resultText) && tries < 2 && login.otherWay(job.resultText)) { onLog('the login was refused, trying the other one'); job.tries = tries + 1; job.retryIn = 0; job.error = false; job.resultText = ''; continue; }
+            if (PASSING_RE.test(job.resultText) && tries < 3) { job.tries = tries + 1; job.retryIn = [5000, 20000, 60000][tries]; job.error = false; job.resultText = ''; continue; }
+          }
           if (job.error && AUTH_RE.test(job.resultText)) { job.authFail = true; job.resultText = `Claude is logged out on ${opts.name || os.hostname()}: its login expired and could not be renewed. Open a terminal on that computer and run "claude login", then send your message again.`; setTimeout(() => keepLogin(true), 2000); }
           if (job.error && LIMIT_RE.test(job.resultText)) { job.limitHit = true; const m = job.resultText.match(/\|(\d{9,13})\b/); if (m && !job.limitReset) job.limitReset = Number(m[1]) < 1e12 ? Number(m[1]) * 1000 : Number(m[1]); }
+          if (job.error && !job.stopped && !job.limitHit && !job.authFail && startedWork() && PASSING_RE.test(job.resultText) && ((job.resumeBody || {}).cont || 0) < 3 && !job.byMember) { job.cut = true; job.error = false; job.resultText = ''; }   // broke off in the middle: it carries on by itself
           const us = o.usage || {};
-          emit(job, { t: 'done', error: job.error, text: job.error ? String(job.resultText || '').slice(0, 400) : undefined, ms: o.duration_ms, cost: o.total_cost_usd, usage: { in: us.input_tokens || 0, out: us.output_tokens || 0, cr: us.cache_read_input_tokens || 0, cw: us.cache_creation_input_tokens || 0 } });
+          emit(job, { t: 'done', ...(job.cut ? { cut: true } : {}), error: job.error, text: job.error ? String(job.resultText || '').slice(0, 400) : undefined, ms: o.duration_ms, cost: o.total_cost_usd, usage: { in: us.input_tokens || 0, out: us.output_tokens || 0, cr: us.cache_read_input_tokens || 0, cw: us.cache_creation_input_tokens || 0 } });
         }
         } catch (e) { onLog('event: ' + (e && e.message)); }
       }
     });
+    try { child.stderr.on('data', (d) => { errTail = (errTail + d).slice(-600); }); } catch { /* no stderr */ }
+    child.on('close', (code) => closed(code));
+    child.on('error', (e) => finish(e));
+    };
     const finish = (err) => {
       if (job.done) return;
-      job.done = true;
+      job.done = true; noteActive(job, false);
       if (err) { job.error = true; emit(job, { t: 'done', error: true, text: String(err.message || err) }); }
       emit(job, { t: 'end' });
       for (const r of job.listeners) { try { r.end(); } catch { /* closed */ } }
@@ -731,15 +761,32 @@ function start(opts) {
       try { fs.unlinkSync(mcpFile); } catch { /* gone */ }
       setTimeout(() => { for (const [k, v] of jobs) if (v === job) jobs.delete(k); }, 120000).unref();
     };
-    let errTail = ''; try { child.stderr.on('data', (d) => { errTail = (errTail + d).slice(-600); }); } catch { /* no stderr */ }
-    child.on('close', (code) => {
+    const again = (wait, code) => {
+      onLog('run did not start well (exit ' + code + '), trying again in ' + Math.round(wait / 1000) + ' s');
+      try {
+        if (transcript) { if (fs.statSync(transcript.file).size > transcript.size) fs.truncateSync(transcript.file, transcript.size); }
+        else if (job.sid) { const f = core.findSession(job.sid); if (f) fs.unlinkSync(f.file); const st = readStubs(); if (st[job.sid]) { delete st[job.sid]; writeStubs(st); } jobs.delete(job.sid); job.sid = ''; }
+      } catch { /* nothing was left behind */ }
+      job.retry = setTimeout(() => {
+        job.retry = null;
+        try { child = launch(); } catch (e) { return finish(e); }
+        job.child = child; if (job.sid) noteActive(job, true); child.stdin.on('error', () => {}); child.stdout.on('error', () => {}); child.stdin.end(String(body.text || '')); wire();
+      }, wait);
+    };
+    const closed = (code) => {
+      if (job.done) return;
+      if (!job.stopped && !job.events.some((x) => x.t === 'done')) {   // nothing came of it yet (no word, no step): try again by itself instead of handing you an error
+        if (job.retryIn != null) { const w = job.retryIn; job.retryIn = null; return again(w, code); }
+        if (!job.tries && !startedWork()) { job.tries = 1; return again(1500, code); }
+      }
       if (!job.done && !job.events.some((x) => x.t === 'done')) {   // Claude ended without an answer: say why instead of showing nothing
         const why = errTail.replace(/\s+/g, ' ').trim().slice(-300);
         onLog('run ended without an answer (exit ' + code + ')' + (why ? ': ' + why : ''));
         finish(new Error('Claude stopped without answering' + (why ? ': ' + why : ' (exit ' + code + ')') + '. Send it again.'));
       } else finish();
-    });
-    child.on('error', (e) => finish(e));
+    };
+    job.giveUp = () => finish(new Error('Stopped.'));
+    wire();
     return { job };
   }
 
@@ -785,7 +832,7 @@ function start(opts) {
       const claude = findClaude(); if (!claude) return resolve({ error: 'Claude Code was not found on this server.', code: 500 });
       const args = ['-p', '--output-format', 'json', '--resume', sid, '--fork-session', '--no-session-persistence', '--model', 'haiku', '--tools', '', '--strict-mcp-config'];
       const useShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(claude);
-      const child = spawn(useShell ? `"${claude}"` : claude, args, { cwd, shell: useShell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = spawn(useShell ? `"${claude}"` : claude, [...args, ...login.args()], { cwd, env: login.env(), shell: useShell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
       let out = '', err = '', done = false;
       const end = (r) => { if (done) return; done = true; clearTimeout(timer); resolve(r); };
       const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } end({ error: 'That took too long.', code: 504 }); }, 90000);
@@ -806,7 +853,7 @@ function start(opts) {
       const sandbox = path.join(dir, 'api-sandbox', ses ? ses.key : '_'); try { fs.mkdirSync(sandbox, { recursive: true }); } catch { /* exists */ }
       const args = ['-p', '--output-format', 'json', ...(ses ? (ses.fresh ? ['--session-id', ses.id] : ['--resume', ses.id]) : ['--no-session-persistence']), '--model', model, '--effort', effort, '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--system-prompt', (sys ? sys + '\n\n' : '') + API_SYSTEM];
       const useShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(claude);
-      const child = spawn(useShell ? `"${claude}"` : claude, args, { cwd: sandbox, shell: useShell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = spawn(useShell ? `"${claude}"` : claude, [...args, ...login.args()], { cwd: sandbox, env: login.env(), shell: useShell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
       let out = '', err = '', done = false;
       const end = (r) => { if (done) return; done = true; clearTimeout(timer); resolve(r); };
       const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } end({ error: 'Claude took too long (5 minutes).', code: 504 }); }, 5 * 60000);
@@ -870,7 +917,33 @@ function start(opts) {
   // ── runs that were started but never reached the disk (the server was restarted or crashed in between): kept for three days, so a prompt never just vanishes ──
   const stubFile = path.join(dir, 'pending-runs.json');
   const readStubs = () => { try { const o = JSON.parse(fs.readFileSync(stubFile, 'utf8')); const keep = {}; for (const [k, v] of Object.entries(o)) if (Date.now() - v.at < 3 * 864e5) keep[k] = v; return keep; } catch { return {}; } };
-  const writeStubs = (o) => { try { fs.writeFileSync(stubFile, JSON.stringify(o), { mode: 0o600 }); } catch { /* best effort */ } };
+  const writeStubs = (o) => { try { safefile.write(stubFile, JSON.stringify(o)); } catch { /* best effort */ } };
+  // Runs that are going on now, kept in a file: what is still in there when Hearth starts was cut off (a crash, a reboot, an update).
+  const activeFile = path.join(dir, 'active-runs.json');
+  const readActive = () => { try { return JSON.parse(fs.readFileSync(activeFile, 'utf8')) || {}; } catch { return {}; } };
+  function noteActive(job, on) {
+    if (!job.sid) return;
+    try {
+      const o = readActive();
+      if (on) o[job.sid] = { at: Date.now(), cwd: job.cwd, body: job.resumeBody || {}, pid: job.child && job.child.pid, root: !!job.rootLaunch, mine: !job.byMember && !job.routine && !(job.resumeBody || {}).noRoot, again: (o[job.sid] || {}).again || 0 };
+      else if (o[job.sid]) delete o[job.sid]; else return;
+      safefile.write(activeFile, JSON.stringify(o));
+    } catch { /* best effort */ }
+  }
+  const isClaude = (pid) => { if (process.platform === 'win32') return false; try { const t = String(spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { timeout: 3000 }).stdout); return /claude/.test(t) && /--output-format/.test(t); } catch { return false; } };
+  /** Carries on with what was cut off. At most twice for one run, and never next to a Claude that is still alive. */
+  function resumeCutOff() {
+    const o = readActive(); try { fs.unlinkSync(activeFile); } catch { return; }
+    for (const [sid, x] of Object.entries(o)) {
+      if (Date.now() - x.at > 6 * 3600e3 || !x.mine || x.again >= 2 || (workflows[sid] && workflows[sid].state === 'running') || !core.findSession(sid)) continue;
+      if (x.pid && isClaude(x.pid)) { try { process.kill(x.pid, 'SIGKILL'); } catch { /* gone */ } }
+      const b = { ...(x.body || {}) }; syncRunPrefs(sid, b);
+      const r = startJob({ ...b, text: 'Hearth was restarted while you were working on this. Continue where you left off.' }, sid);
+      if (r.error) { onLog('could not carry on with a chat that was cut off: ' + r.message); continue; }
+      onLog('carried on with a chat that was cut off (' + sid + ')'); try { const n = readActive(); if (n[sid]) { n[sid].again = (x.again || 0) + 1; safefile.write(activeFile, JSON.stringify(n)); } } catch { /* best effort */ }
+    }
+  }
+  setTimeout(() => { try { resumeCutOff(); } catch (e) { onLog('carrying on: ' + e.message); } }, 1500).unref();
   const noteRun = (sid, cwd, text) => { if (!sid) return; const o = readStubs(); o[sid] = { cwd: String(cwd || ''), text: String(text || '').slice(0, 4000), at: Date.now() }; writeStubs(o); };
   const supportText = (m) => `Support ${m.kind === 'follow-up' ? 'follow-up' : 'request'} ${m.id} (${m.category}) from ${m.from}\nTitle: ${m.title}\n\n${m.text}`;
   /** Puts a task on Google Tasks (the default list), when the owner connected it. */
@@ -929,7 +1002,7 @@ function start(opts) {
       const have = readList().find((x) => x.id === clean.id && !x.done);
       if (have) return { ok: true, text: 'Already on your list.' };
       const item = { id: clean.id, title: clean.title, from: clean.from, text: clean.text, at: Date.now() }; const g = await googleTask(`Support ${clean.id}: ${clean.title}`, supportText(clean)); item.google = g.ok;
-      try { fs.writeFileSync(listFile, JSON.stringify([item, ...readList()].slice(0, 300)), { mode: 0o600 }); } catch { /* best effort */ }
+      try { safefile.write(listFile, JSON.stringify([item, ...readList()].slice(0, 300))); } catch { /* best effort */ }
       supportNotify(clean.id, 'listed');
       const text = g.ok ? 'Added to your Google Tasks.' : 'Saved in your Hearth list. Google Tasks: ' + g.why;
       publish({ kind: 'support', session: '', cwd: '', title: clean.title, machine: machine || opts.name || os.hostname(), ts: Date.now(), call: false, text });
@@ -953,7 +1026,7 @@ function start(opts) {
   // ── workflows: a chat that keeps working through steps ("bug test for 2 hours", then "fix everything"), because one run stops after a while ──
   const wfFile = path.join(dir, 'workflows.json');
   let workflows = (() => { try { return JSON.parse(fs.readFileSync(wfFile, 'utf8')) || {}; } catch { return {}; } })();
-  const saveWf = () => { try { fs.writeFileSync(wfFile, JSON.stringify(workflows), { mode: 0o600 }); } catch { /* best effort */ } };
+  const saveWf = () => { try { safefile.write(wfFile, JSON.stringify(workflows)); } catch { /* best effort */ } };
   const WF_MAX_STEPS = 10, WF_MIN = Number(process.env.HEARTH_WF_MINUTE_MS) || 60000, WF_TICK = Number(process.env.HEARTH_WF_TICK_MS) || 15000;
   const cleanSteps = (steps) => (Array.isArray(steps) ? steps : []).slice(0, WF_MAX_STEPS).map((x, i) => ({
     name: String((x && x.name) || 'Step ' + (i + 1)).trim().slice(0, 60) || 'Step ' + (i + 1),
@@ -1017,6 +1090,7 @@ function start(opts) {
 
   /** The plan limit stopped a chat: ask whether to carry on once usage is back (or just carry on, when "Continue by itself" is on in settings). */
   // Claude's login (OAuth) is renewed by Claude Code itself when it is about to expire. Several runs at the same moment can race for it and one loses, so a quiet run renews it early, one at a time.
+  const PASSING_RE = /overloaded|API Error: (5\d\d|Connection)|\b(502|503|504|529)\b|connection (error|refused|reset|closed)|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|network|timed? ?out|internal server error/i;   // problems that pass by themselves
   const AUTH_RE = /OAuth (session|token)|Failed to authenticate|authentication_error|not logged in|please run \/?login|invalid[_ ]api[_ ]key/i;
   const credFile = path.join(os.homedir(), '.claude', '.credentials.json');
   const loginInfo = () => { try { const o = JSON.parse(fs.readFileSync(credFile, 'utf8')).claudeAiOauth || {}; return { has: !!o.refreshToken, expiresAt: Number(o.expiresAt) || 0 }; } catch { return null; } };
@@ -1066,6 +1140,11 @@ function start(opts) {
     publish(ev);
   }
   function announceDone(job) {
+    if (job.cut && job.sid) {   // no message to you: it goes on in a moment
+      const n = (job.resumeBody || {}).cont || 0, sid = job.sid; onLog('the connection to Claude broke off, carrying on in a moment');
+      setTimeout(() => { const r0 = jobs.get(sid); if (r0 && !r0.done) return; const r = startJob({ ...(job.resumeBody || {}), cont: n + 1, text: 'The connection was lost for a moment. Continue where you left off.' }, sid); if (r.error) onLog('carrying on: ' + r.message); }, Number(process.env.HEARTH_CUT_WAIT_MS) || [4000, 20000, 60000][Math.min(n, 2)]).unref();
+      return;
+    }
     const sid = job.sid;
     if (!sid) return;
     if (job.limitHit) { onLimit(job); return; }
@@ -1115,7 +1194,7 @@ function start(opts) {
       if (JSON.stringify(it.v ?? null).length > 4000) continue;
       roomSync[k] = { v: it.v === undefined ? null : it.v, t: it.t }; changed = true;
     }
-    if (changed) { const keys = Object.keys(roomSync); if (keys.length > 600) for (const k of keys.sort((a, b) => roomSync[a].t - roomSync[b].t).slice(0, keys.length - 600)) delete roomSync[k]; try { fs.writeFileSync(syncFile, JSON.stringify(roomSync), { mode: 0o600 }); } catch { /* best effort */ } }
+    if (changed) { const keys = Object.keys(roomSync); if (keys.length > 600) for (const k of keys.sort((a, b) => roomSync[a].t - roomSync[b].t).slice(0, keys.length - 600)) delete roomSync[k]; try { safefile.write(syncFile, JSON.stringify(roomSync)); } catch { /* best effort */ } }
     return roomSync;
   };
   const sharesHttp = async (req, res, u, parts, ip) => {
@@ -1456,7 +1535,7 @@ function start(opts) {
             const id = String(q.id || ''), note = String(q.note || '').slice(0, 500);
             if (id.startsWith('gt:')) { const ok = await gtComplete(id.slice(3)); return json(res, 200, { text: ok ? 'Checked off in Google Tasks.' : 'Could not check it off in Google Tasks (is it connected?).' }); }
             const it = all.find((x) => x.id === id); if (!it) return json(res, 200, { text: 'No item with id ' + id + '. Use bug_list to see the ids.' });
-            it.done = true; it.doneAt = Date.now(); it.note = note; try { fs.writeFileSync(listFile, JSON.stringify(all), { mode: 0o600 }); } catch { /* best effort */ }
+            it.done = true; it.doneAt = Date.now(); it.note = note; try { safefile.write(listFile, JSON.stringify(all)); } catch { /* best effort */ }
             supportNotify(it.id, 'fixed', it.note);
             const task = (await gtOpen()).find((t) => String(t.title || '').includes('Support ' + it.id)); if (task) await gtComplete(task.id);
             return json(res, 200, { text: 'Marked ' + it.id + ' as fixed' + (task ? ' and checked off in Google Tasks.' : '.') });
@@ -1787,7 +1866,7 @@ function start(opts) {
           return json(res, 200, { ok: true, cwd: dirp, name });
         }
         if (parts[0] === 'support' && parts[1] === 'checklist' && req.method === 'POST') {   // the owner's checklist of what people reported: tick off, remove what is done, and keep it in step with the support desk
-          let all = readList(); const save = () => { try { fs.writeFileSync(listFile, JSON.stringify(all.slice(0, 300)), { mode: 0o600 }); } catch { /* best effort */ } };
+          let all = readList(); const save = () => { try { safefile.write(listFile, JSON.stringify(all.slice(0, 300))); } catch { /* best effort */ } };
           if (Array.isArray(b.sync)) {   // [{id, title, from, last, fixed}]: what the desk has now. New open ones are added; ones the desk says are fixed are ticked
             for (const t of b.sync.slice(0, 300)) {
               const id = String(t && t.id || '').slice(0, 20); if (!id) continue;
@@ -1826,11 +1905,12 @@ function start(opts) {
           return json(res, 200, { ok: sent });
         }
         if (parts[0] === 'projects') {
-          if (!root) return json(res, 400, { error: 'this computer does not manage a projects folder' });
+          const where = root || moveRoot;   // your own computer: ~/projects, made when it is not there yet
+          if (!where) return json(res, 400, { error: 'this computer has no projects folder' });
           const name = String(b.name || '').trim();
-          if (!/^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$/.test(name) || name.includes('..')) return json(res, 400, { error: 'use letters, numbers, spaces, dots, dashes and underscores' });
-          const p = path.join(root, name);
-          fs.mkdirSync(p, { recursive: true });
+          if (!/^[\p{L}\p{N}][\p{L}\p{N}._ -]{0,63}$/u.test(name) || name.includes('..')) return json(res, 400, { error: 'use letters, numbers, spaces, dots, dashes and underscores' });
+          const p = path.join(where, name);
+          try { fs.mkdirSync(p, { recursive: true }); } catch (e) { return json(res, 500, { error: `The folder could not be made in ${where}: ${e.message}` }); }
           return json(res, 200, { path: p, name });
         }
         if (parts[0] === 'pair' && parts[1] === 'new') {   // your desktop app asks for a fresh phone-pairing code (needs the token)
@@ -1847,7 +1927,7 @@ function start(opts) {
         }
         if (parts[0] === 'agent' && parts[1] === 'usage') {   // plan limits seen by a linked laptop
           const us = b.usage || {};
-          if (us.at && (!usage.at || us.at > usage.at)) { usage = { ...us }; noteWeek(usage); try { fs.writeFileSync(usageFile, JSON.stringify(usage), { mode: 0o600 }); } catch { /* best effort */ } }
+          if (us.at && (!usage.at || us.at > usage.at)) { usage = { ...us }; noteWeek(usage); try { safefile.write(usageFile, JSON.stringify(usage)); } catch { /* best effort */ } }
           return json(res, 200, { ok: true });
         }
         if (parts[0] === 'agent' && parts[1] === 'chats' && parts[2] === 'sync') {   // a computer sends its list of chats; the answer says what to send and what to fetch

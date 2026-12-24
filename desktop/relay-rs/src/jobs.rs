@@ -26,6 +26,10 @@ pub struct JobState {
     pub limit_hit: bool,
     pub limit_reset: f64,
     pub auth_fail: bool,
+    pub stopped: bool,              // you pressed Stop: never start again by itself
+    pub tries: u32,
+    pub cut: bool,                  // the connection to Claude broke off in the middle of the work: carry on by itself
+    pub retry_in: Option<u64>,      // this try came to nothing: once more, after so many ms
     pub want_call: String,
     pub want_kind: String,
     pub want_root: bool,
@@ -74,11 +78,31 @@ pub fn claude_command(claude: &str, args: &[String], cwd: &str) -> tokio::proces
         c.arg("/C").arg(claude).args(args);
         c
     } else { let mut c = crate::util::tcmd(claude); c.args(args); c };
+    for (k, _) in std::env::vars() { if crate::login::leftover(&k) { c.env_remove(&k); } }
+    if crate::login::skip_key() {   // the same login as in your terminal, see login.rs
+        c.env("ANTHROPIC_API_KEY", "");
+        if !args.iter().any(|a| a == "--settings") { c.args(["--settings", &json!({"env": crate::login::settings()}).to_string()]); }
+    }
     c.current_dir(cwd);
     #[cfg(windows)] { c.creation_flags(0x08000000); }
     c.kill_on_drop(false);
     c
 }
+
+/// The last words Claude wrote to its error channel, kept while it runs.
+fn tail_of(stderr: Option<tokio::process::ChildStderr>) -> Arc<Mutex<String>> {
+    let tail = Arc::new(Mutex::new(String::new()));
+    if let Some(mut se) = stderr { let et = tail.clone(); tokio::spawn(async move { let mut b = [0u8; 4096]; while let Ok(n) = se.read(&mut b).await { if n == 0 { break; } let mut t = et.lock().unwrap(); t.push_str(&String::from_utf8_lossy(&b[..n])); let l = t.chars().count(); if l > 600 { *t = t.chars().skip(l - 600).collect(); } } }); }
+    tail
+}
+/// Is this process Claude (and not something else that got its number since)?
+fn is_claude(pid: u32) -> bool {
+    if cfg!(windows) { return false; }
+    std::process::Command::new("ps").args(["-o", "command=", "-p", &pid.to_string()]).output().map(|o| { let t = String::from_utf8_lossy(&o.stdout).to_string(); t.contains("claude") && t.contains("--output-format") }).unwrap_or(false)
+}
+/// Did this run already say or do something? Then it must not simply be done again.
+fn started_work(g: &JobState) -> bool { !g.text.trim().is_empty() || g.events.iter().any(|x| ["tool", "delta", "result"].contains(&x.s("t").as_str())) }
+fn passing_re() -> &'static regex::Regex { static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new(); R.get_or_init(|| regex::Regex::new(r"(?i)overloaded|API Error: (5\d\d|529|Connection)|\b(502|503|504|529)\b|connection (error|refused|reset|closed)|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|network|timed? ?out|internal server error").unwrap()) }
 
 pub fn detect_call(text: &str) -> Option<&'static str> {
     let re = regex::Regex::new(r"(?i)\b(call|ring|phone) me\b").unwrap();
@@ -108,7 +132,7 @@ impl Relay {
         let wait_s = JOB_PERMISSION_WAIT_MS / 1000;
         let hook_cmd = format!("curl -s -m {wait_s} -X POST -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:{}/hook", self.o.port);
         let _ = std::fs::create_dir_all(&self.dir);
-        let _ = std::fs::write(&settings_file, json!({"hooks": {"PermissionRequest": [{"matcher": "", "hooks": [{"type": "command", "command": hook_cmd, "timeout": wait_s}]}]}}).to_string());
+        crate::login::write_settings(&self.dir, &json!({"hooks": {"PermissionRequest": [{"matcher": "", "hooks": [{"type": "command", "command": hook_cmd, "timeout": wait_s}]}]}}));
         let mut args: Vec<String> = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", &mode, "--settings", &settings_file.to_string_lossy()].iter().map(|s| s.to_string()).collect();
         let is_mod = body.s("kind") == "mod" || (sid_param != "new" && self.get_prefs(sid_param).s("kind") == "mod");
         if is_mod { mode = "acceptEdits".into(); if let Some(i) = args.iter().position(|a| a == "--permission-mode") { args[i + 1] = "acceptEdits".into(); } }   // files only (see below): nothing to ask about
@@ -189,27 +213,15 @@ impl Relay {
             let sn = crate::safety::take_snapshot(&self.dir, &cwd, "before a run", if sid_param == "new" { "" } else { sid_param }, &body.s("text"), 4000);
             if sn.t("skipped") { self.log(&format!("no snapshot: {}", sn.s("skipped"))); } else { self.log(&format!("snapshot {}", sn.s("id"))); }
         }
-        let mut cmd = if root_launch {
-            let mut c = crate::util::tcmd("sudo");
-            if self.api_key().is_some() { c.arg("--preserve-env=ANTHROPIC_API_KEY"); }   // the key never goes on the command line
-            c.args(["-n", "env", &format!("HOME={}", home().display()), &format!("PATH={}", std::env::var("PATH").unwrap_or_default())]);
-            if want_plan { c.arg("CLAUDE_CODE_ENABLE_TODO_TOOLS=1"); }
-            for (k, v) in std::env::vars() { let ku = k.to_uppercase(); if ku.starts_with("ANTHROPIC_") || ku.starts_with("CLAUDE_") || ku.starts_with("HTTP_PROXY") || ku.starts_with("HTTPS_PROXY") || ku.starts_with("NO_PROXY") { c.arg(format!("{k}={v}")); } }
-            c.arg(&claude).args(&args); c.current_dir(&cwd); c
-        } else { claude_command(&claude, &args, &cwd) };
-        // big tool output is what fills the context and makes auto-compact thrash: cap it (unless the owner set their own limits)
-        for (k, v) in [("BASH_MAX_OUTPUT_LENGTH", "30000"), ("MAX_MCP_OUTPUT_TOKENS", "20000")] { if std::env::var_os(k).is_none() { cmd.env(k, v); } }
-        // your own Anthropic API key instead of your Claude account, when you set one and switched it on
-        // Claude Code leaves its task list tools (TaskCreate, TaskUpdate) out when it runs without a terminal: the plan needs them
-        if want_plan { cmd.env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1"); }
-        if let Some(k) = self.api_key() { cmd.env("ANTHROPIC_API_KEY", k); }   // through sudo too: --preserve-env below, never on the command line
-        cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        let was_len = if sid_param == "new" { None } else { crate::core::find_session(sid_param).and_then(|f| std::fs::metadata(&f.file).ok().map(|m| (f.file.clone(), m.len()))) };   // a try that failed at once leaves no trace in the chat
+        let mut cmd = self.chat_command(&claude, &args, &cwd, root_launch, want_plan);
         let mut child = match cmd.spawn() { Ok(c) => c, Err(e) => return Err((500, format!("Could not start Claude: {e}"))) };
-        let job = Arc::new(Job { key: key.clone(), cwd: cwd.clone(), started: now_ms(), root_launch, bugs: bugs_on, resume_body: json!({"mode": body.g("mode"), "model": body.g("model"), "fresh": body.t("fresh"), "limited": limited}), pid: Mutex::new(child.id()), st: Mutex::new(JobState {
+        let job = Arc::new(Job { key: key.clone(), cwd: cwd.clone(), started: now_ms(), root_launch, bugs: bugs_on, resume_body: json!({"mode": body.g("mode"), "model": body.g("model"), "fresh": body.t("fresh"), "limited": limited, "noRoot": body.t("noRoot"), "cont": body.n("cont")}), pid: Mutex::new(child.id()), st: Mutex::new(JobState {
             sid: if sid_param == "new" { String::new() } else { sid_param.into() }, want_kind: if is_mod && sid_param == "new" { "mod".into() } else if kind == "talk" && sid_param == "new" { "talk".into() } else { String::new() },
             want_root: as_root, want_auto: as_root && bmode == "bypassPermissions" && self.bypass_ok(),
             want_run: if sid_param == "new" { let mut w = serde_json::Map::new(); for k in ["mode", "model", "effort"] { if let Some(Value::String(v)) = body.get(k) { if !v.is_empty() { w.insert(k.into(), json!(v)); } } } if body.g("mcp").is_array() { w.insert("mcp".into(), body.g("mcp").clone()); } Value::Object(w) } else { Value::Null }, ..Default::default() }) });
         self.jobs.lock().unwrap().insert(key.clone(), job.clone());
+        if sid_param != "new" { self.note_active(&job, true); }
         crate::agent::kick(self, "job-start");
         // "call me when it's done" typed into the chat sets the call preference for this chat
         let text = if plan_cmd { raw_text.trim_start().trim_start_matches("/plan").trim_start().to_string() } else { raw_text };
@@ -220,12 +232,11 @@ impl Relay {
         let mut stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        let err_tail = Arc::new(Mutex::new(String::new()));
-        if let Some(mut se) = stderr { let et = err_tail.clone(); tokio::spawn(async move { let mut b = [0u8; 4096]; while let Ok(n) = se.read(&mut b).await { if n == 0 { break; } let mut t = et.lock().unwrap(); t.push_str(&String::from_utf8_lossy(&b[..n])); let l = t.chars().count(); if l > 600 { *t = t.chars().skip(l - 600).collect(); } } }); }
-        let me = self.clone(); let j = job.clone(); let text2 = text.clone(); let mcp2 = mcp_file.clone();
-        tokio::spawn(async move {
+        let err_tail = tail_of(stderr);
+        let me = self.clone(); let j = job.clone(); let text2 = text.clone(); let mcp2 = mcp_file.clone(); let (claude2, args2, cwd2) = (claude.clone(), args.clone(), cwd.clone());
+        tokio::spawn(async move { let (mut child, mut stdin, mut stdout, mut err_tail) = (child, stdin, stdout, err_tail); loop {
             if let Some(mut si) = stdin.take() { let _ = si.write_all(text2.as_bytes()).await; let _ = si.shutdown().await; drop(si); }   // the prompt goes in on stdin, never on the command line
-            if let Some(so) = stdout {
+            if let Some(so) = stdout.take() {
                 let mut rd = tokio::io::BufReader::new(so);
                 let mut line = Vec::new();
                 loop {
@@ -237,12 +248,32 @@ impl Relay {
             }
             let code = child.wait().await.ok().and_then(|s| s.code());
             let has_done = j.st.lock().unwrap().events.iter().any(|x| x.s("t") == "done");
+            // nothing came of it yet (no word, no step): try again by itself instead of handing you an error
+            let again = { let mut g = j.st.lock().unwrap(); if g.stopped || has_done { None } else if let Some(w) = g.retry_in.take() { Some(w) } else if g.tries == 0 && !started_work(&g) { g.tries += 1; Some(1500) } else { None } };
+            if let Some(wait) = again {
+                me.log(&format!("run did not start well (exit {}), trying again in {} s", code.map(|c| c.to_string()).unwrap_or("null".into()), wait / 1000));
+                me.forget_try(&j, &was_len);
+                *j.pid.lock().unwrap() = None;
+                let until = std::time::Instant::now() + std::time::Duration::from_millis(wait);
+                while std::time::Instant::now() < until && !j.st.lock().unwrap().stopped { tokio::time::sleep(std::time::Duration::from_millis(200)).await; }
+                if j.st.lock().unwrap().stopped { me.finish_job(&j, Some("Stopped.".into()), &mcp2); break; }
+                let mut cmd = me.chat_command(&claude2, &args2, &cwd2, j.root_launch, want_plan);
+                match cmd.spawn() {
+                    Ok(mut c) => {
+                        *j.pid.lock().unwrap() = c.id(); if !j.sid().is_empty() { me.note_active(&j, true); } stdin = c.stdin.take(); stdout = c.stdout.take(); err_tail = tail_of(c.stderr.take()); child = c;
+                        if j.st.lock().unwrap().stopped { kill_tree(*j.pid.lock().unwrap(), j.root_launch); }
+                        continue;
+                    }
+                    Err(e) => { me.finish_job(&j, Some(format!("Could not start Claude: {e}")), &mcp2); break; }
+                }
+            }
             if !has_done {   // Claude ended without an answer: say why instead of showing nothing
                 let why = { let t = err_tail.lock().unwrap(); let w = t.split_whitespace().collect::<Vec<_>>().join(" "); let n = w.chars().count(); w.chars().skip(n.saturating_sub(300)).collect::<String>() };
                 me.log(&format!("run ended without an answer (exit {}){}", code.map(|c| c.to_string()).unwrap_or("null".into()), if why.is_empty() { String::new() } else { format!(": {why}") }));
                 me.finish_job(&j, Some(format!("Claude stopped without answering{}. Send it again.", if why.is_empty() { format!(" (exit {})", code.map(|c| c.to_string()).unwrap_or("null".into())) } else { format!(": {why}") })), &mcp2);
             } else { me.finish_job(&j, None, &mcp2); }
-        });
+            break;
+        } });
         Ok(Started { job })
     }
 
@@ -255,7 +286,7 @@ impl Relay {
                 let (wc, wk, wr, wa, wrun) = { let mut g = job.st.lock().unwrap(); g.sid = sid.clone(); (g.want_call.clone(), g.want_kind.clone(), g.want_root, g.want_auto, g.want_run.clone()) };
                 if wrun.as_object().map(|o| !o.is_empty()).unwrap_or(false) { self.set_prefs(&sid, wrun); }
                 self.jobs.lock().unwrap().insert(sid.clone(), job.clone());
-                self.note_run(&sid, &job.cwd, text);
+                self.note_run(&sid, &job.cwd, text); self.note_active(job, true);
                 if !wc.is_empty() { self.set_prefs(&sid, json!({"call": wc})); }
                 if !wk.is_empty() { self.set_prefs(&sid, json!({"kind": wk})); }
                 if wr { self.set_prefs(&sid, json!({"root": true})); }
@@ -283,6 +314,15 @@ impl Relay {
             let (err, txt) = {
                 let mut g = job.st.lock().unwrap();
                 g.error = o.t("is_error"); g.result_text = o.get("result").and_then(|r| r.as_str()).unwrap_or("").to_string();
+                if g.error && !g.stopped && !started_work(&g) && !limit_re().is_match(&g.result_text) {
+                    let said = g.result_text.clone();
+                    let own_key = self.api_key().is_some();
+                    if auth_re().is_match(&said) && g.tries < 2 && (if own_key { crate::login::logged_in() } else { crate::login::other_way(&said) }) {
+                        if own_key { self.write_cfg(json!({"useApiKey": false})); self.publish(json!({"kind": "note", "call": false, "session": g.sid, "title": "API key refused", "text": "The API key you saved in Hearth was refused, so Hearth uses your Claude login again."})); }
+                        self.log("the login was refused, trying the other one"); g.tries += 1; g.retry_in = Some(0); g.error = false; g.result_text.clear(); return;
+                    }
+                    if passing_re().is_match(&said) && g.tries < 3 { g.retry_in = Some([5_000, 20_000, 60_000][g.tries as usize]); g.tries += 1; g.error = false; g.result_text.clear(); return; }
+                }
                 if g.error && auth_re().is_match(&g.result_text) {
                     g.auth_fail = true;
                     g.result_text = format!("Claude is logged out on {}: its login expired and could not be renewed. Open a terminal on that computer and run \"claude login\", then send your message again.", self.name());
@@ -294,15 +334,87 @@ impl Relay {
                 }
                 (g.error, g.result_text.clone())
             };
+            let (err, txt) = { let mut g = job.st.lock().unwrap();
+                if err && !g.stopped && !g.limit_hit && !g.auth_fail && started_work(&g) && passing_re().is_match(&txt) && job.resume_body.n("cont") < 3.0 && g.by.is_empty() { g.cut = true; g.error = false; (false, String::new()) } else { (err, txt) } };
+            let cut = job.st.lock().unwrap().cut;
             let us = o.g("usage");
             let mut d = json!({"t": "done", "error": err, "ms": o.g("duration_ms"), "cost": o.g("total_cost_usd"), "usage": {"in": num(us.n("input_tokens")), "out": num(us.n("output_tokens")), "cr": num(us.n("cache_read_input_tokens")), "cw": num(us.n("cache_creation_input_tokens"))}});
             if err { set(&mut d, "text", json!(clip(&txt, 400))); }
+            else if cut { set(&mut d, "cut", json!(true)); }
             else if txt.trim().is_empty() && job.st.lock().unwrap().text.trim().is_empty() {
                 // Claude ended its turn without a word (it only thought, or only made its checklist): say so instead of looking finished
                 set(&mut d, "error", json!(true)); set(&mut d, "text", json!("Claude stopped without answering. Send \"continue\" and it carries on."));
                 job.st.lock().unwrap().error = true;
             }
             job.emit(d);
+        }
+    }
+
+    /// Runs that are going on now, kept in a file: what is still in there when Hearth starts was cut off (a crash, a reboot, an update).
+    fn note_active(self: &Arc<Self>, job: &Arc<Job>, on: bool) {
+        let (sid, by, routine) = { let g = job.st.lock().unwrap(); (g.sid.clone(), g.by.clone(), g.routine.clone()) };
+        if sid.is_empty() { return; }
+        let _g = self.active_lock.lock().unwrap(); let f = self.dir.join("active-runs.json");
+        let mut o = read_json(&f).filter(|v| v.is_object()).unwrap_or_else(obj);
+        if on { let again = o.g(&sid).n("again"); o[&sid] = json!({"at": now_ms(), "cwd": job.cwd, "body": job.resume_body, "pid": *job.pid.lock().unwrap(), "root": job.root_launch, "mine": by.is_empty() && routine.is_empty() && !job.resume_body.t("noRoot"), "again": again}); }
+        else { let Some(m) = o.as_object_mut() else { return }; if m.remove(&sid).is_none() { return; } }
+        write_json_private(&f, &o);
+    }
+    /// Carries on with what was cut off. At most twice for one run, and never next to a Claude that is still alive.
+    pub fn resume_cut_off(self: &Arc<Self>) {
+        let f = self.dir.join("active-runs.json");
+        let Some(Value::Object(o)) = ({ let _g = self.active_lock.lock().unwrap(); let o = read_json(&f); let _ = std::fs::remove_file(&f); o }) else { return };
+        for (sid, x) in o {
+            if now_ms() - x.n("at") > 6.0 * 3600e3 || !x.t("mine") || x.n("again") >= 2.0 || self.workflows.lock().unwrap().get(&sid).map(|w| w.s("state") == "running").unwrap_or(false) { continue; }
+            let pid = x.n("pid") as u32; if pid > 0 && is_claude(pid) { kill_tree(Some(pid), x.t("root")); std::thread::sleep(std::time::Duration::from_millis(300)); }
+            if crate::core::find_session(&sid).is_none() { continue; }
+            let mut b = x.g("body").clone(); self.sync_run_prefs(&sid, &mut b);
+            set(&mut b, "text", json!("Hearth was restarted while you were working on this. Continue where you left off."));
+            match self.start_job(&b, &sid) {
+                Ok(_) => { self.log(&format!("carried on with a chat that was cut off ({sid})")); let _g = self.active_lock.lock().unwrap(); if let Some(mut o) = read_json(&f).filter(|v| v.is_object()) { if o.g(&sid).is_object() { o[&sid]["again"] = json!(x.n("again") + 1.0); write_json_private(&f, &o); } } }
+                Err((_, m)) => self.log(&format!("could not carry on with a chat that was cut off: {m}")),
+            }
+        }
+    }
+
+    /// The command for a chat, with the login of your terminal (or your own key when you switched that on).
+    fn chat_command(self: &Arc<Self>, claude: &str, args: &[String], cwd: &str, root_launch: bool, want_plan: bool) -> tokio::process::Command {
+        let own_key = self.api_key(); let skip = own_key.is_none() && crate::login::skip_key();
+        let mut args = args.to_vec();
+        if skip { if let Some(i) = args.iter().position(|a| a == "--settings") { args[i + 1] = self.dir.join("run-settings-login.json").to_string_lossy().to_string(); } }
+        let mut cmd = if root_launch {
+            let mut c = crate::util::tcmd("sudo");
+            // keys and tokens go through the environment, never on the command line where others on this computer could read them
+            let ours: Vec<(String, String)> = std::env::vars().filter(|(k, _)| { let ku = k.to_uppercase(); (ku.starts_with("ANTHROPIC_") || ku.starts_with("CLAUDE_") || ku.starts_with("HTTP_PROXY") || ku.starts_with("HTTPS_PROXY") || ku.starts_with("NO_PROXY")) && !(skip && ku == "ANTHROPIC_API_KEY") && !crate::login::leftover(k) }).collect();
+            let secret = |k: &str| { let ku = k.to_uppercase(); ["KEY", "TOKEN", "SECRET"].iter().any(|x| ku.contains(x)) };
+            let mut keep: Vec<String> = ours.iter().filter(|(k, _)| secret(k)).map(|(k, _)| k.clone()).collect();
+            if own_key.is_some() && !keep.iter().any(|k| k == "ANTHROPIC_API_KEY") { keep.push("ANTHROPIC_API_KEY".into()); }
+            c.arg("-n"); if !keep.is_empty() { c.arg(format!("--preserve-env={}", keep.join(","))); }
+            c.args(["env", &format!("HOME={}", home().display()), &format!("PATH={}", std::env::var("PATH").unwrap_or_default())]);
+            if want_plan { c.arg("CLAUDE_CODE_ENABLE_TODO_TOOLS=1"); }
+            for (k, v) in ours.iter().filter(|(k, _)| !secret(k)) { c.arg(format!("{k}={v}")); }
+            c.arg(claude).args(&args); c.current_dir(cwd); c
+        } else { claude_command(claude, &args, cwd) };
+        // big tool output is what fills the context and makes auto-compact thrash: cap it (unless the owner set their own limits)
+        for (k, v) in [("BASH_MAX_OUTPUT_LENGTH", "30000"), ("MAX_MCP_OUTPUT_TOKENS", "20000")] { if std::env::var_os(k).is_none() { cmd.env(k, v); } }
+        // Claude Code leaves its task list tools (TaskCreate, TaskUpdate) out when it runs without a terminal: the plan needs them
+        if want_plan { cmd.env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1"); }
+        if skip { cmd.env("ANTHROPIC_API_KEY", ""); }
+        // your own Anthropic API key instead of your Claude account, when you set one and switched it on
+        if let Some(k) = own_key { cmd.env("ANTHROPIC_API_KEY", k); }
+        cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        cmd
+    }
+    /// A try that came to nothing: take what it left behind out of the chat, so the next try does not say everything twice.
+    fn forget_try(self: &Arc<Self>, job: &Arc<Job>, was: &Option<(std::path::PathBuf, u64)>) {
+        match was {
+            Some((f, len)) => { if std::fs::metadata(f).map(|m| m.len() > *len).unwrap_or(false) { if let Ok(h) = std::fs::OpenOptions::new().write(true).open(f) { let _ = h.set_len(*len); } } }
+            None => {
+                let sid = job.sid(); if sid.is_empty() { return; }
+                if let Some(f) = crate::core::find_session(&sid) { let _ = std::fs::remove_file(&f.file); }
+                self.jobs.lock().unwrap().remove(&sid); job.st.lock().unwrap().sid.clear();
+                let mut st = self.read_stubs(); if st.remove(&sid).is_some() { self.write_stubs(&st); }
+            }
         }
     }
 
@@ -314,6 +426,7 @@ impl Relay {
             let mut g = job.st.lock().unwrap();
             g.done = true;
             g.listeners.clear();
+            drop(g); self.note_active(job, false); let mut g = job.st.lock().unwrap();
             (std::mem::take(&mut g.on_done), JobView { sid: g.sid.clone(), key: job.key.clone(), error: g.error, result_text: g.result_text.clone(), limit_hit: g.limit_hit })
         };
         self.announce_done(job);
@@ -333,6 +446,7 @@ impl Relay {
         let jsid = j.sid();
         let reqs: Vec<(String, String)> = self.pending.lock().unwrap().iter().filter(|(_, p)| { let s = p.event.s("session"); s == sid || (!jsid.is_empty() && s == jsid) }).map(|(k, p)| (k.clone(), p.event.s("session"))).collect();
         for (req, s) in reqs { if self.resolve_pending(&req, Value::Null).is_some() { self.publish(json!({"kind": "resolved", "req": req, "session": s})); } }
+        j.st.lock().unwrap().stopped = true;
         kill_tree(*j.pid.lock().unwrap(), j.root_launch);
         true
     }
@@ -342,6 +456,13 @@ impl Relay {
         let (sid, limit, err, text, result) = { let g = job.st.lock().unwrap(); (g.sid.clone(), g.limit_hit, g.error, g.text.clone(), g.result_text.clone()) };
         if sid.is_empty() { return; }
         if limit { self.on_limit(job); return; }
+        if job.st.lock().unwrap().cut {   // no message to you: it goes on in a moment
+            let n = job.resume_body.n("cont"); let me = self.clone(); let b = merge(&job.resume_body, &json!({"cont": n + 1.0, "text": "The connection was lost for a moment. Continue where you left off."}));
+            self.log("the connection to Claude broke off, carrying on in a moment");
+            let wait = std::env::var("HEARTH_CUT_WAIT_MS").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or([4_000, 20_000, 60_000][(n as usize).min(2)]);
+            tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(wait)).await; if me.job_busy(&sid) { return; } let r = tokio::task::block_in_place(|| me.start_job(&b, &sid)); if let Err((_, m)) = r { me.log(&format!("carrying on: {m}")); } });
+            return;
+        }
         if thrash_re().is_match(&format!("{text}\n{result}")) && self.fresh_start(job, &sid) { return; }
         let prefs = self.get_prefs(&sid);
         let base = self.base_for(&sid, &job.cwd);

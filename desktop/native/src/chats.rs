@@ -684,7 +684,7 @@ impl App {
         let on_srv = id.is_empty() && self.val("new_srv") == "1";
         // "Separate branch": its own folder and branch, so several chats can change one project at once
         let branch = if id.is_empty() && kind == "code" && self.val("wt_on") == "1" { let mut b = json!({}); let (n, f) = (self.val("wt_name"), self.val("wt_base")); if !n.trim().is_empty() { b["branch"] = json!(n.trim()); } if !f.is_empty() { b["base"] = json!(f); } for k in ["wt_on", "wt_name", "wt_base"] { self.form.remove(k); } Some(b) } else { None };
-        self.api.send(id.to_string(), text, cwd, self.mode.clone(), self.model.clone(), self.effort.clone(), kind, on_srv, branch);
+        self.api.send(id.to_string(), text, cwd, self.mode.clone(), self.model.clone(), self.effort.clone(), kind, on_srv, branch, if on_srv { self.val("new_pc") } else { String::new() });
     }
 
     /// Reads a folder of this computer (the browser below shows it).
@@ -744,23 +744,42 @@ impl App {
     /// A new chat, on one axis: where to work first, then what to say.
     fn new_chat(&mut self, ui: &mut Ui) {
         let t = self.t;
-        let projects = self.st.lock().unwrap_or_else(|e| e.into_inner()).projects.clone();
-        if let Some(pth) = self.d("newproj_made")["path"].as_str() { self.new_cwd = pth.to_string(); self.new_talk = false; self.form.remove("newproj_open"); self.form.remove("new_srv"); self.api.put("newproj_made", serde_json::Value::Null); self.api.toast("Project made. Tell Claude what to build."); }
+        let linked = self.api.hub().0 != self.api.base; if !linked { self.form.remove("new_srv"); self.form.remove("new_pc"); }
+        let srv = self.val("new_srv") == "1"; let pc = self.val("new_pc");
+        if linked && !self.form.contains_key("new_where") {   // which computers there are, and the projects of the server
+            self.form.insert("new_where".into(), "1".into()); let a = self.api.clone();
+            std::thread::spawn(move || { a.hfetch("hubcomps", "/computers", false); a.hfetch("srv_projects", "/projects", false); });
+        }
+        let projects = if srv { let d = self.d("srv_projects"); crate::api::arr(&d["projects"]).iter().map(|p| crate::api::Proj { name: s_str(p, "name"), path: s_str(p, "path") }).filter(|p| !p.path.contains(WT_DIR)).collect() } else { self.st.lock().unwrap_or_else(|e| e.into_inner()).projects.clone() };
+        if let Some(pth) = self.d("newproj_made")["path"].as_str() { self.new_cwd = pth.to_string(); self.new_talk = false; self.form.remove("newproj_open"); self.api.put("newproj_made", serde_json::Value::Null); self.api.toast("Project made. Tell Claude what to build."); }
         if self.new_cwd.is_empty() { if let Some(p) = projects.first() { self.new_cwd = p.path.clone(); } }   // the project you worked on last: always one is visibly chosen
-        let srv = self.val("new_srv") == "1"; let full = ui.available_width(); let w = (full - 32.0).min(NEW_W);
+        let full = ui.available_width(); let w = (full - 32.0).min(NEW_W);
         ScrollArea::vertical().id_salt("newchat").auto_shrink([false, false]).show(ui, |ui| {
         let used = ui.ctx().data(|d| d.get_temp::<f32>(Id::new("new_h"))).unwrap_or(330.0); let room = ui.available_height();
         ui.add_space(((room - used) * 0.42).max(20.0)); let top = ui.cursor().top();
         ui.horizontal(|ui| { ui.add_space((full - w) / 2.0); ui.vertical(|ui| { ui.set_width(w);
             ui::centered_text(ui, RichText::new("What should Claude do?").font(ui::medium(36.0)).color(t.on_surface)); ui.add_space(14.0);
+            if linked {   // where Claude works: here, on the server, or on another computer of yours
+                let me = crate::settings::hostname(); let comps = self.d("hubcomps"); let mut wh: Vec<(String, String, bool)> = vec![("This computer".into(), "".into(), true)];
+                for c in crate::api::arr(comps.as_ref()) { let (id, name) = (s_str(&c, "id"), s_str(&c, "name")); if id == "vps" { wh.push((name, "vps".into(), true)); } else if !name.eq_ignore_ascii_case(&me) { wh.push((name, id, c["online"].as_bool() == Some(true))); } }
+                if wh.len() == 1 { wh.push(("Server".into(), "vps".into(), true)); }
+                let now = if !srv { "".to_string() } else if pc.is_empty() { "vps".into() } else { pc.clone() };
+                ui::centered_text(ui, ui::muted(&t, "Runs on", 13.0)); ui.add_space(2.0);
+                let items: Vec<(String, bool)> = wh.iter().map(|w| (if w.2 { w.0.clone() } else { format!("{} (off, starts when it is on)", w.0) }, w.1 == now)).collect();
+                if let Some(i) = ui::chips_centered(ui, &t, &items) { if wh[i].1 != now {
+                    self.new_cwd.clear(); self.form.remove("wt_base"); self.form.remove("new_srv"); self.form.remove("new_pc");
+                    if !wh[i].1.is_empty() { self.form.insert("new_srv".into(), "1".into()); if wh[i].1 != "vps" { self.form.insert("new_pc".into(), wh[i].1.clone()); } }
+                } }
+                ui.add_space(12.0);
+            }
             ui::centered_text(ui, ui::muted(&t, "Project", 13.0)); ui.add_space(2.0);
-            let shown: Vec<_> = { let mut l: Vec<_> = projects.iter().take(5).cloned().collect(); if !self.new_cwd.is_empty() && (srv || !l.iter().any(|p| p.path == self.new_cwd)) { l.insert(0, crate::api::Proj { name: format!("{}{}", folder_name(&self.new_cwd), if srv { " (server)" } else { "" }), path: self.new_cwd.clone() }); } l };
+            let shown: Vec<_> = { let mut l: Vec<_> = projects.iter().take(5).cloned().collect(); if !self.new_cwd.is_empty() && !l.iter().any(|p| p.path == self.new_cwd) { l.insert(0, crate::api::Proj { name: folder_name(&self.new_cwd), path: self.new_cwd.clone() }); } l };
             let n = shown.len(); let making = self.form.contains_key("newproj_open");
-            let mut items: Vec<(String, bool)> = shown.iter().enumerate().map(|(i, p)| (p.name.clone(), !self.new_talk && !making && p.path == self.new_cwd && (!srv || i == 0))).collect();
+            let mut items: Vec<(String, bool)> = shown.iter().map(|p| (p.name.clone(), !self.new_talk && !making && p.path == self.new_cwd)).collect();
             items.push(("Browse…".into(), false)); items.push(("New project…".into(), making)); items.push(("No project, just talk".into(), self.new_talk && !making));
             if let Some(i) = ui::chips_centered(ui, &t, &items) {
                 self.form.remove("newproj_open");
-                if i < n { self.new_talk = false; if shown[i].path != self.new_cwd { self.form.remove("wt_base"); } if !(srv && i == 0) { self.form.remove("new_srv"); } self.new_cwd = shown[i].path.clone(); }
+                if i < n { self.new_talk = false; if shown[i].path != self.new_cwd { self.form.remove("wt_base"); } self.new_cwd = shown[i].path.clone(); }
                 else if i == n { self.form.insert("fs_open".into(), "1".into()); if srv { self.form.insert("fs_srv".into(), "1".into()); } else { self.form.remove("fs_srv"); } self.new_talk = false; let p = self.new_cwd.clone(); self.fs_load(&p); }
                 else if i == n + 1 { self.new_talk = false; if !making { self.form.insert("newproj_open".into(), "1".into()); } }
                 else { self.new_talk = true; }
@@ -773,7 +792,7 @@ impl App {
                     let te = egui::Frame::none().fill(t.high).rounding(Rounding::same(20.0)).stroke(stroke).inner_margin(Margin::symmetric(16.0, 10.0)).show(ui, |ui| { ui.set_width(fw - 32.0 - 138.0); ui.add(egui::TextEdit::singleline(&mut v).id(id).hint_text("Name, e.g. budget-app").frame(false).desired_width(f32::INFINITY)) }).inner;
                     self.form.insert("newproj".into(), v.clone()); let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if (ui::button(ui, &t, "Create project", Kind::Tonal, !v.trim().is_empty()).clicked() || enter) && !v.trim().is_empty() { let (a, name) = (self.api.clone(), v.trim().to_string()); self.form.remove("newproj");
-                        std::thread::spawn(move || match a.call("POST", "/projects", Some(json!({"name": name}))) { Ok(r) => { a.put("newproj_made", r); a.load_projects(); } Err(e) => a.toast(e) }); } }));
+                        std::thread::spawn(move || match (if srv { a.hcall("POST", "/projects", Some(json!({"name": name}))) } else { a.call("POST", "/projects", Some(json!({"name": name}))) }) { Ok(r) => { a.put("newproj_made", r); if srv { a.hfetch("srv_projects", "/projects", false); } else { a.load_projects(); } } Err(e) => a.toast(e) }); } }));
             } else if self.new_talk { ui.add_space(4.0); ui::centered_text(ui, ui::muted(&t, "A conversation without files. Claude cannot change anything.", 13.0)); }
             else if !self.new_cwd.is_empty() { self.branch_picker(ui, w, srv); }
         }); });

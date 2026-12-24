@@ -103,7 +103,10 @@ impl Relay {
         let Some(root) = &self.root else {
             let mut seen: Vec<(String, f64)> = vec![];
             for s in &ss { let c = s.s("cwd"); if !c.is_empty() && !seen.iter().any(|x| x.0 == c) { seen.push((c, s.n("mtime"))); } }
-            return json!({"root": Value::Null, "projects": seen.iter().map(|(p, m)| json!({"name": basename(p), "path": p, "mtime": num(*m)})).collect::<Vec<_>>()});
+            // folders in ~/projects count too, also before there is a chat in them
+            if let Some(rd) = self.move_root.as_ref().and_then(|r| std::fs::read_dir(r).ok()) { for d in rd.flatten().filter(|d| d.path().is_dir() && !d.file_name().to_string_lossy().starts_with('.')) { let p = d.path().to_string_lossy().to_string(); if !seen.iter().any(|x| x.0 == p) { seen.push((p, d.metadata().map(|m| mtime_ms(&m)).unwrap_or(0.0))); } } }
+            seen.retain(|x| is_dir(std::path::Path::new(&x.0))); seen.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+            return json!({"root": Value::Null, "newIn": self.move_root, "projects": seen.iter().map(|(p, m)| json!({"name": basename(p), "path": p, "mtime": num(*m)})).collect::<Vec<_>>()});
         };
         let mut by_cwd: std::collections::HashMap<String, f64> = Default::default();
         for s in &ss { let e = by_cwd.entry(s.s("cwd")).or_insert(0.0); *e = e.max(s.n("mtime")); }

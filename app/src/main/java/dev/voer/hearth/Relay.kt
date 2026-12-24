@@ -95,17 +95,18 @@ object Relay {
 
     /** Machines on the local network answering the relay's discovery ping (token left empty). */
     /** The computers on this Wi-Fi. The question goes out through the Wi-Fi itself (not through a VPN such as Tailscale or mobile data, where a broadcast never reaches the computer) and to the network's own broadcast address as well. */
-    fun discover(c: android.content.Context? = null): List<Machine> {
+    fun discover(c: android.content.Context? = null, thorough: Boolean = false): List<Machine> {
         val found = LinkedHashMap<String, Machine>()
         runCatching {
             val cm = c?.getSystemService(android.net.ConnectivityManager::class.java)
             val wifi = runCatching { cm?.allNetworks?.firstOrNull { n -> cm.getNetworkCapabilities(n)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true } }.getOrNull()
-            val targets = linkedSetOf("255.255.255.255")
+            val targets = linkedSetOf("255.255.255.255"); val near = LinkedHashSet<String>()   // near: every address of this network, for routers that hold back a call to everybody
             runCatching { wifi?.let { cm?.getLinkProperties(it)?.linkAddresses } }.getOrNull()?.forEach { la ->
                 val a = la.address
                 if (a is java.net.Inet4Address && la.prefixLength in 8..30) {
                     val ip = a.address.fold(0) { acc, b -> (acc shl 8) or (b.toInt() and 255) }; val mask = (-1 shl (32 - la.prefixLength)); val bc = ip or mask.inv()
                     targets += listOf(24, 16, 8, 0).joinToString(".") { ((bc ushr it) and 255).toString() }
+                    val base = ip and (-1 shl 8); for (i in 1..254) { val h = base or i; if (h != ip) near += listOf(24, 16, 8, 0).joinToString(".") { ((h ushr it) and 255).toString() } }
                 }
             }
             DatagramSocket().use { s ->
@@ -114,13 +115,26 @@ object Relay {
                 val ping = "CLAUDE_METER_DISCOVER".toByteArray()
                 for (t in targets) runCatching { s.send(DatagramPacket(ping, ping.size, InetAddress.getByName(t), 47600)) }
                 val buf = ByteArray(512)
-                while (true) {
+                fun listen() { while (true) {
                     val p = DatagramPacket(buf, buf.size)
                     try { s.receive(p) } catch (_: SocketTimeoutException) { break }
-                    val o = JSONObject(String(p.data, 0, p.length))
-                    val host = p.address.hostAddress ?: continue
-                    found[host] = Machine(o.optString("name", host), host, o.optInt("port", 47601), "")
-                }
+                    runCatching { val o = JSONObject(String(p.data, 0, p.length)); val host = p.address.hostAddress ?: return@runCatching
+                        found[host] = Machine(o.optString("name", host), host, o.optInt("port", 47601), "") }
+                } }
+                listen()
+                // many routers do not pass on a call to everybody: ask every address of this network itself
+                if (thorough && found.isEmpty() && near.isNotEmpty()) { near.forEachIndexed { i, t -> runCatching { s.send(DatagramPacket(ping, ping.size, InetAddress.getByName(t), 47600)) }; if (i % 32 == 31) Thread.sleep(15) }; listen() }
+            }
+            // and when that is held back too: knock on Hearth's own door at every address
+            if (thorough && found.isEmpty() && near.isNotEmpty() && wifi != null) {
+                val pool = java.util.concurrent.Executors.newFixedThreadPool(48); val hits = java.util.Collections.synchronizedList(ArrayList<Machine>())
+                near.forEach { h -> pool.execute { runCatching {
+                    wifi.socketFactory.createSocket().use { k -> k.connect(java.net.InetSocketAddress(h, 47601), 500) }
+                    val con = wifi.openConnection(java.net.URL("http://$h:47601/info")) as java.net.HttpURLConnection; con.connectTimeout = 1000; con.readTimeout = 1500
+                    val o = JSONObject(con.inputStream.bufferedReader().readText()); if (o.has("claude")) hits += Machine(o.optString("name", h), h, 47601, "")
+                } } }
+                pool.shutdown(); pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS); pool.shutdownNow()
+                synchronized(hits) { hits.forEach { found[it.host] = it } }
             }
         }
         return found.values.toList()
@@ -209,7 +223,7 @@ object Relay {
     fun projects(m: Machine): Pair<String?, List<Project>> {
         val o = JSONObject(getJson(m, "/projects"))
         val a = o.getJSONArray("projects")
-        return (if (o.isNull("root")) null else o.optString("root")) to List(a.length()) { a.getJSONObject(it).let { p -> Project(p.getString("name"), p.getString("path")) } }
+        return (o.optString("root").takeIf { !o.isNull("root") && it.isNotBlank() } ?: o.optString("newIn").takeIf { !o.isNull("newIn") && it.isNotBlank() }) to List(a.length()) { a.getJSONObject(it).let { p -> Project(p.getString("name"), p.getString("path")) } }
     }
 
     fun createProject(m: Machine, name: String): String {

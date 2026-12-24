@@ -126,6 +126,8 @@ pub struct Relay {
     pub token: String,
     pub boot: String,
     pub build: String,
+    pub good_cfg: Mutex<Value>,
+    pub active_lock: Mutex<()>,
     pub cfg_lock: Mutex<()>,
     pub jobs: Mutex<HashMap<String, Arc<crate::jobs::Job>>>,
     pub pending: Mutex<HashMap<String, Pending>>,
@@ -167,12 +169,19 @@ pub struct Relay {
 impl Relay {
     // ───────── settings in relay.json ─────────
     pub fn cfg_file(&self) -> PathBuf { self.dir.join("relay.json") }
-    pub fn read_cfg(&self) -> Value { read_json(&self.cfg_file()).filter(|v| v.is_object()).unwrap_or_else(obj) }
+    /// The settings. A file that cannot be read (damaged, disk trouble) never costs you your key and your paired devices: then the last good ones count.
+    pub fn read_cfg(&self) -> Value {
+        if let Some(v) = read_json(&self.cfg_file()).filter(|v| v.is_object()) { *self.good_cfg.lock().unwrap() = v.clone(); return v; }
+        let g = self.good_cfg.lock().unwrap().clone(); if g.is_object() { return g; }
+        if !self.cfg_file().exists() { return obj(); }
+        read_json(&self.dir.join("relay.json.bak")).filter(|v| !v.s("token").is_empty()).unwrap_or_else(obj)
+    }
     pub fn write_cfg(&self, patch: Value) {
         let _g = self.cfg_lock.lock().unwrap();
         let _ = std::fs::create_dir_all(&self.dir);
-        let next = merge(&self.read_cfg(), &patch);
-        write_json_private(&self.cfg_file(), &next);
+        let old = self.read_cfg(); let next = merge(&old, &patch);
+        write_json_private(&self.cfg_file(), &next); *self.good_cfg.lock().unwrap() = next.clone();
+        let bak = self.dir.join("relay.json.bak"); if next.g("token") != old.g("token") || next.g("keys") != old.g("keys") || !bak.exists() { write_json_private(&bak, &next); }
     }
     pub fn cfg(&self, k: &str) -> Value { self.read_cfg().g(k).clone() }
     pub fn get_prefs(&self, sid: &str) -> Value {

@@ -36,7 +36,10 @@ pub fn make(o: Opts) -> Result<Arc<Relay>, String> {
     let root = match &o.projects_root { Some(p) if !p.is_empty() => { let _ = std::fs::create_dir_all(p); Some(realpath(p).ok_or_else(|| format!("The projects folder {p} cannot be used"))?) } _ => None };
     let move_root = if o.move_root.is_empty() { None } else { Some(resolve(&o.move_root).to_string_lossy().to_string()) };
     let cfg_file = dir.join("relay.json");
-    let mut cfg = read_json(&cfg_file).filter(|v| v.is_object()).unwrap_or_else(obj);
+    let bak = dir.join("relay.json.bak"); let had = cfg_file.exists();
+    let mut cfg = read_json(&cfg_file).filter(|v| v.is_object()).or_else(|| {   // damaged: the copy, so your devices stay paired
+        let b = if had { read_json(&bak).filter(|v| !v.s("token").is_empty()) } else { None }; if let Some(b) = &b { write_json_private(&cfg_file, b); } b
+    }).unwrap_or_else(obj);
     if cfg.s("token").is_empty() {
         let seed = o.seed_token.trim().to_string();
         set(&mut cfg, "token", json!(if seed.is_empty() { rand_b64url(if o.public_mode { 32 } else { 16 }) } else { seed }));
@@ -44,6 +47,7 @@ pub fn make(o: Opts) -> Result<Arc<Relay>, String> {
     }
     if cfg.s("machineId").is_empty() { set(&mut cfg, "machineId", json!(rand_hex(5))); write_json_private(&cfg_file, &cfg); }
     let token = cfg.s("token");
+    if read_json(&bak).map(|b| b.g("token") != cfg.g("token") || b.g("keys") != cfg.g("keys")).unwrap_or(true) { write_json_private(&bak, &cfg); }
     let usage = read_json(&dir.join("usage.json")).filter(|v| v.is_object()).unwrap_or_else(obj);
     let week_hist = read_json(&dir.join("weekhist.json")).and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let targets = read_json(&dir.join("weekplan.json")).filter(|d| d.g("t").is_object()).map(|d| (d.n("end"), d.g("t").as_object().cloned().unwrap_or_default())).unwrap_or((0.0, Default::default()));
@@ -54,7 +58,7 @@ pub fn make(o: Opts) -> Result<Arc<Relay>, String> {
     let hub_sync = if o.public_mode { root.as_ref().map(|r| crate::chathub::HubSync::new(&dir, r)) } else { None };
     let hub_files = if o.public_mode { root.as_ref().map(|r| crate::filehub::HubFiles::new(r)) } else { None };
     let r = Arc::new(Relay {
-        dir: dir.clone(), root, move_root, token, boot: rand_hex(4), build: build_sig(), cfg_lock: Mutex::new(()),
+        dir: dir.clone(), root, move_root, token, boot: rand_hex(4), build: build_sig(), cfg_lock: Mutex::new(()), good_cfg: Mutex::new(cfg.clone()), active_lock: Mutex::new(()),
         jobs: Mutex::new(HashMap::new()), pending: Mutex::new(HashMap::new()), pending_by_key: Mutex::new(HashMap::new()),
         ev: Mutex::new(Events { seq: 0, list: VecDeque::new(), clients: vec![], guests: vec![] }),
         hub: Mutex::new(Hub { work, agents: HashMap::new(), remote_events: HashMap::new(), remote_pending: HashMap::new(), answers_for: HashMap::new(), waiters: vec![], chat_epoch: 1 }),
@@ -77,6 +81,7 @@ fn later(secs: f64, f: impl FnOnce() + Send + 'static) { tokio::spawn(async move
 
 /// The timers of a running relay.
 pub fn timers(r: &Arc<Relay>) {
+    { let r = r.clone(); later(1.5, move || { tokio::task::block_in_place(|| r.resume_cut_off()); }); }
     crate::models::start_updates(r.dir.clone());   // new Claude models appear in the pickers by themselves
     { let r = r.clone(); every(3600.0, move || r.nightly_backup()); }
     { let r = r.clone(); every(10.0 * 60.0, move || { r.new_pair_code(); }); }

@@ -8,6 +8,7 @@ pub mod chathub;
 pub mod core;
 pub mod filehub;
 pub mod hooks;
+pub mod login;
 pub mod jobs;
 pub mod jsu;
 pub mod mcpkit;

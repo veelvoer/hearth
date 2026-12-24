@@ -80,7 +80,7 @@ def section(name, f):
 
 def first():
     sh('shell', 'am', 'start', '-n', PKG + '/.MainActivity'); time.sleep(6); shot('01-welcome')
-    check('the first screen appears', see('Get started', 40)); tap('Get started'); shot('02-connect'); swipe(); shot('02b-connect-down'); swipe(False)
+    check('the first screen appears', see('Get started', 40)); tap('Get started'); check('a computer on the same network is found by itself', see('Desk computer', 25)); shot('02-connect'); swipe(); shot('02b-connect-down'); swipe(False)
     link('hearth://pair?url=' + URL + '&token=' + KEY + '&name=Home%20server'); check('a link asks before it adds a server', see('Add this computer?')); shot('03-pair-confirm')
     any_tap('Add this computer', 'Add computer', 'Add', 'Add it'); time.sleep(3); shot('04-after-pair')
     for k in range(5):   # the rest of the setup, page by page

@@ -455,39 +455,63 @@ impl Api {
     }
 
     /// Sends a message and follows the run live. `id` empty = a new chat in `cwd`.
-    pub fn send(self: &Arc<Self>, id: String, text: String, cwd: String, mode: String, model: String, effort: String, kind: &str, on_srv: bool, branch: Option<Value>) {
+    pub fn send(self: &Arc<Self>, id: String, text: String, cwd: String, mode: String, model: String, effort: String, kind: &str, on_srv: bool, branch: Option<Value>, pc: String) {
         let key = if id.is_empty() { "new".to_string() } else { id.clone() };
         self.set(|st| { st.failed.remove(&id); st.run = Some(Run { key: key.clone(), sid: id.clone(), ..Default::default() }); });
         let me = self.clone(); let kind = kind.to_string();
         std::thread::spawn(move || {
             let mut body = json!({"text": text, "mode": mode, "model": model, "effort": effort});
-            if id.is_empty() { body["cwd"] = json!(cwd); if kind == "talk" { body["kind"] = json!("talk"); } else if let Some(b) = branch { body["worktree"] = b; } }   // worktree: its own branch in its own folder
+            if id.is_empty() { body["cwd"] = json!(cwd); if kind == "talk" { body["kind"] = json!("talk"); } else if let Some(b) = branch { body["worktree"] = b; } if !pc.is_empty() { body["run"] = json!(pc); } }   // worktree: its own branch in its own folder
             let (base, token) = if on_srv || (!id.is_empty() && me.is_hub(&id)) { me.hub() } else { (me.base.clone(), me.token.clone()) };
             let url = format!("{}/sessions/{}/send", base, if id.is_empty() { "new" } else { &id });
-            let mut had_output = false;
-            let res = Self::agent(60 * 60).post(&url).set("Authorization", &format!("Bearer {token}")).send_json(body);
+            let mut had_output = false; let mut next = 0u64;   // the number of the next event: after a lost connection the rest is asked from there
+            // reads events until the run ends; true when it did
+            let mut follow = |r: ureq::Response, had: &mut bool, next: &mut u64| -> bool {
+                for line in BufReader::new(r.into_reader()).lines() {
+                    let Ok(line) = line else { return false };
+                    let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
+                    if let Some(k) = ev.get("n").and_then(|x| x.as_u64()) { if k < *next { continue; } *next = k + 1; }
+                    if matches!(s(&ev, "t").as_str(), "session" | "delta" | "tool") { *had = true; }
+                    me.set(|st| {
+                        let Some(run) = st.run.as_mut() else { return };
+                        match s(&ev, "t").as_str() {
+                            "session" => { run.sid = s(&ev, "id"); }
+                            "delta" => { run.text.push_str(&s(&ev, "text")); }
+                            "tool" => { let i = ev.get("input").cloned().unwrap_or(Value::Null); let d = ["command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default(); run.tools.push((s(&ev, "id"), s(&ev, "name"), d)); }
+                            "done" => if b(&ev, "error") { run.error = s(&ev, "text"); },
+                            "fail" => run.error = s(&ev, "text"),
+                            _ => {}
+                        }
+                    });
+                    if s(&ev, "t") == "end" || s(&ev, "t") == "fail" { return true; }
+                }
+                false
+            };
+            // not reachable at all means it was not sent: a Hearth that is just restarting gets some seconds
+            let t0 = std::time::Instant::now();
+            let res = loop {
+                match Self::agent(60 * 60).post(&url).set("Authorization", &format!("Bearer {token}")).send_json(body.clone()) {
+                    Err(ureq::Error::Transport(t)) if t.kind() == ureq::ErrorKind::ConnectionFailed && t0.elapsed().as_secs() < 25 => std::thread::sleep(Duration::from_millis(1200)),
+                    x => break x,
+                }
+            };
             match res {
                 Ok(r) => {
-                    for line in BufReader::new(r.into_reader()).lines() {
-                        let Ok(line) = line else { break };
-                        let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
-                        if matches!(s(&ev, "t").as_str(), "session" | "delta" | "tool") { had_output = true; }
-                        me.set(|st| {
-                            let Some(run) = st.run.as_mut() else { return };
-                            match s(&ev, "t").as_str() {
-                                "session" => { run.sid = s(&ev, "id"); }
-                                "delta" => { run.text.push_str(&s(&ev, "text")); }
-                                "tool" => { let i = ev.get("input").cloned().unwrap_or(Value::Null); let d = ["command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default(); run.tools.push((s(&ev, "id"), s(&ev, "name"), d)); }
-                                "done" => if b(&ev, "error") { run.error = s(&ev, "text"); },
-                                "fail" => run.error = s(&ev, "text"),
-                                _ => {}
-                            }
-                        });
-                        if s(&ev, "t") == "end" || s(&ev, "t") == "fail" { break; }
+                    let mut ended = follow(r, &mut had_output, &mut next); let mut misses = 0;
+                    while !ended {   // the connection was lost, Claude goes on: follow it again
+                        let sid = me.st.lock().unwrap_or_else(|e| e.into_inner()).run.as_ref().map(|r| r.sid.clone()).unwrap_or_default();
+                        if sid.is_empty() || misses > 40 { break; }
+                        std::thread::sleep(Duration::from_millis(if misses == 0 { 300 } else { 1500 }));
+                        match Self::agent(60 * 60).get(&format!("{base}/sessions/{sid}/stream?from={next}")).set("Authorization", &format!("Bearer {token}")).call() {
+                            Ok(r) => { misses = 0; let was = next; ended = follow(r, &mut had_output, &mut next); if !ended && next == was { misses += 1; } }
+                            Err(ureq::Error::Status(404, _)) => { if misses > 6 { break; } misses += 1; }   // it is over, or Hearth restarted and picks it up in a moment (then its numbers start again)
+                            Err(ureq::Error::Status(..)) => break,
+                            Err(_) => { misses += 1; if misses == 2 { next = 0; me.set(|st| if let Some(r) = st.run.as_mut() { r.text.clear(); r.tools.clear(); }); } }   // Hearth itself was away: what it says from now on starts at the beginning again
+                        }
                     }
                 }
                 Err(ureq::Error::Status(c, r)) => { let e = r.into_json::<Value>().ok().map(|j| s(&j, "error")).filter(|e| !e.is_empty()).unwrap_or(format!("The relay said {c}")); me.set(|st| if let Some(r) = st.run.as_mut() { r.error = e; }); }
-                Err(e) => me.set(|st| if let Some(r) = st.run.as_mut() { r.error = format!("Cannot reach the relay: {e}"); }),
+                Err(_) => me.set(|st| if let Some(r) = st.run.as_mut() { r.error = if on_srv { "The server does not answer. Your message is back in the box.".into() } else { "Hearth on this computer does not answer. Your message is back in the box; try again in a moment.".into() }; }),
             }
             let sid = me.st.lock().unwrap_or_else(|e| e.into_inner()).run.as_ref().map(|r| r.sid.clone()).unwrap_or_default();
             me.set(|st| if let Some(r) = st.run.as_mut() { r.done = true; });
@@ -605,3 +629,35 @@ READ: sessions() (array of maps: id, title, cwd, mtime, busy, pinned, machine, t
 COMPUTER (only works when the user switched on Settings -> Mods -> Let mod scripts use this computer; otherwise the user is asked): shell(key, command) then data(key) gives #{out, err, code}; http_get(key, url) then data(key) gives #{status, body, json}; read_file(path), write_file(path, text), append_file(path, text), list_dir(path) (array of names, folders end with /).
 Errors in a script are shown in Settings -> Mods and never crash the app; a script that runs longer than 40 ms per frame is cut off. Example: `panel(\"stats\", \"top\", \"bar\", #{h: 30}); fn bar() { row(|| { label(`${sessions().len()} chats`); if button(\"New\") { new_chat(); } }); }`. Say plainly that a script mod can do nearly everything, and ask the user to switch on computer access when a mod needs it.]\n\nWHEN A SCRIPT IS NOT ENOUGH: scripts can draw, react, run commands, read and write files, use the internet and talk to the relay, so say yes to nearly everything. But some things need the app itself to be built again (a new kind of window or widget the drawing functions cannot make, a new engine feature, a new connection to a service, anything that must run inside the app before scripts start, or changes to the phone app or server code). Then do NOT fake it and do NOT write a mod that pretends. Answer plainly in the first line: `NEEDS APP BUILD:` followed by what is missing in one plain sentence, then offer the closest thing a mod can do today and say the user can ask for the change to be built into the app.";
 const PHONE_NOTE: &str = "\n\n[Note for the mod maker: this mod is for the Hearth PHONE app. The phone is changed only by a `=== phone ===` section of `key: value` lines (a mod file still needs the header; CSS and JavaScript do nothing on the phone). Keys: accent: #rrggbb (the accent colour); background: #rrggbb (the page); card: #rrggbb (the cards); text: #rrggbb (the text colour); text-scale: 0.8-1.4; theme: dark|light (whatever the phone says); corners: sharp|normal|round; animations: on|off. Use these whenever they fit what is asked; only say something cannot be done on the phone when no key fits. The phone picks the mod up the next time it is opened.]";
+
+#[cfg(test)]
+mod follow_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    /// A pretend Hearth: hangs up in the middle of the answer, is away for a moment, then goes on.
+    #[test]
+    fn a_lost_connection_in_the_middle_of_an_answer_is_picked_up_again() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); let port = l.local_addr().unwrap().port();
+        let asked = Arc::new(Mutex::new(Vec::<String>::new())); let a2 = asked.clone(); let seen = Arc::new(Mutex::new(String::new()));
+        std::thread::spawn(move || for c in l.incoming() {
+            let Ok(mut c) = c else { continue }; let a = a2.clone();
+            std::thread::spawn(move || {
+                let mut b = [0u8; 8192]; let n = c.read(&mut b).unwrap_or(0); let first = String::from_utf8_lossy(&b[..n]).lines().next().unwrap_or("").to_string();
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n";
+                let ev = |c: &mut std::net::TcpStream, v: Value| { let s = format!("{v}\n"); let _ = write!(c, "{:x}\r\n{s}\r\n", s.len()); let _ = c.flush(); };
+                if first.contains("/send") { a.lock().unwrap().push(first); let _ = c.write_all(head.as_bytes()); ev(&mut c, json!({"t": "session", "id": "s1", "n": 0})); ev(&mut c, json!({"t": "delta", "text": "one ", "n": 1})); ev(&mut c, json!({"t": "delta", "text": "two ", "n": 2})); }   // and hangs up
+                else if first.contains("/stream") {
+                    a.lock().unwrap().push(first); let _ = c.write_all(head.as_bytes());
+                    ev(&mut c, json!({"t": "delta", "text": "three", "n": 3})); std::thread::sleep(Duration::from_millis(400)); ev(&mut c, json!({"t": "done", "error": false, "n": 4})); ev(&mut c, json!({"t": "end", "n": 5})); let _ = c.write_all(b"0\r\n\r\n");
+                } else { let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]"); }
+            });
+        });
+        let st: Shared = Default::default(); let dir = std::env::temp_dir().join(format!("hearth-follow-{port}"));
+        let api = Arc::new(Api { base: format!("http://127.0.0.1:{port}"), token: "t".into(), st: st.clone(), ctx: Default::default(), focus: AtomicBool::new(true), watch: Mutex::new(String::new()), tab: std::sync::atomic::AtomicU8::new(0), dir, range: std::sync::atomic::AtomicU32::new(30), tails: Mutex::new(Default::default()) });
+        api.send(String::new(), "hi".into(), "/tmp".into(), "auto".into(), String::new(), String::new(), "code", false, None, String::new());
+        for _ in 0..200 { std::thread::sleep(Duration::from_millis(30)); let g = st.lock().unwrap(); match &g.run { Some(r) => { *seen.lock().unwrap() = r.text.clone(); assert!(r.error.is_empty(), "{}", r.error); } None => break } }
+        let a = asked.lock().unwrap().clone();
+        assert_eq!(a.len(), 2, "sent once, then followed: {a:?}"); assert!(a[1].contains("/sessions/s1/stream?from=3"), "{a:?}");
+        assert_eq!(*seen.lock().unwrap(), "one two three"); assert!(st.lock().unwrap().unsent.is_none(), "the message is not given back as if it failed");
+    }
+}

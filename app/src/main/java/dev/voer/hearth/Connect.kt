@@ -22,7 +22,7 @@ fun FindComputers(flat: Boolean = false, onConnected: (List<Machine>) -> Unit) {
     var scanning by remember { mutableStateOf(false) }
     var waiting by remember { mutableStateOf<Machine?>(null) }
     var msg by remember { mutableStateOf("") }
-    fun scan() { scope.launch { scanning = true; msg = ""; found = withContext(Dispatchers.IO) { Relay.discover(appC) }; scanning = false } }
+    fun scan() { scope.launch { scanning = true; msg = ""; found = withContext(Dispatchers.IO) { Relay.discover(appC, thorough = true) }; scanning = false } }
     LaunchedEffect(Unit) { scan() }
     fun ask(m: Machine) {
         scope.launch {
@@ -69,7 +69,7 @@ fun FindComputers(flat: Boolean = false, onConnected: (List<Machine>) -> Unit) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(12.dp)); Txt("Looking…", T.body, muted = true)
             }
-            found.isNullOrEmpty() -> Txt("No computer found. Open Hearth on your computer and make sure both are on the same Wi-Fi.", T.small, muted = true)
+            found.isNullOrEmpty() -> Txt("No computer found. Is Hearth open on your computer, and are both on the same Wi-Fi? If so, the firewall of the computer may hold it back: allow Hearth there, or scan the QR code.", T.small, muted = true)
             else -> found!!.forEach { m ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(end = 16.dp)) { Txt(m.name, T.body); Txt("On this Wi-Fi", T.small, muted = true) }

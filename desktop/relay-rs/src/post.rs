@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
 
-fn name_ok(n: &str) -> bool { regex::Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$").unwrap().is_match(n) && !n.contains("..") }
+fn name_ok(n: &str) -> bool { regex::Regex::new(r"^[\p{L}\p{N}][\p{L}\p{N}._ -]{0,63}$").unwrap().is_match(n) && !n.contains("..") }
 fn mv(from: &Path, to: &Path) -> std::io::Result<()> { if std::fs::rename(from, to).is_err() { copy_tree(from, to)?; std::fs::remove_dir_all(from)?; } Ok(()) }
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
@@ -359,10 +359,10 @@ impl Relay {
             return j(200, json!({"ok": sent}));
         }
         if p0 == "projects" && n == 1 {
-            let Some(root) = &self.root else { return j(400, json!({"error": "this computer does not manage a projects folder"})) };
+            let Some(root) = self.root.clone().or_else(|| self.move_root.clone()) else { return j(400, json!({"error": "this computer has no projects folder"})) };   // your own computer: ~/projects, made when it is not there yet
             let name = b.s("name").trim().to_string();
             if !name_ok(&name) { return j(400, json!({"error": "use letters, numbers, spaces, dots, dashes and underscores"})); }
-            let p = Path::new(root).join(&name); let _ = std::fs::create_dir_all(&p);
+            let p = Path::new(&root).join(&name); if let Err(e) = std::fs::create_dir_all(&p) { return j(500, json!({"error": format!("The folder could not be made in {root}: {e}")})); }
             return j(200, json!({"path": p.to_string_lossy(), "name": name}));
         }
         if p0 == "projects" && (p1 == "delete" || p1 == "restore") && n == 2 { return self.project_trash(&b, p1 == "restore" || b.t("restore"), gz); }

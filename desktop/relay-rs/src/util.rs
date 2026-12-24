@@ -65,14 +65,20 @@ pub fn username() -> String {
 pub fn read_json(p: &Path) -> Option<Value> { std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()) }
 /// Writes a file readable only by this user (mode 600), like `fs.writeFileSync(..., { mode: 0o600 })`.
 pub fn write_private(p: &Path, data: &[u8]) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(p)?;
-        f.write_all(data)
-    }
-    #[cfg(not(unix))]
-    { std::fs::write(p, data) }
+    // all or nothing: written next to it and then moved over it, so a power cut or a full disk never leaves an empty file where your keys and settings were
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let real = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut name = real.file_name().map(|x| x.to_os_string()).unwrap_or_default(); name.push(format!(".{}-{}.tmp", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let tmp = real.with_file_name(name);
+    let put = || -> std::io::Result<()> {
+        #[cfg(unix)]
+        let mut f = { use std::os::unix::fs::OpenOptionsExt; std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)? };
+        #[cfg(not(unix))]
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(data)?; f.sync_data()?; drop(f);
+        std::fs::rename(&tmp, &real)
+    };
+    let r = put(); if r.is_err() { let _ = std::fs::remove_file(&tmp); } r
 }
 pub fn write_json_private(p: &Path, v: &Value) { let _ = write_private(p, v.to_string().as_bytes()); }
 /// Write to a temporary file next to it, then rename: a reader never sees half a file.

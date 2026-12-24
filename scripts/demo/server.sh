@@ -7,5 +7,5 @@ git -C "$D/home/projects/notes-app" init -q && git -C "$D/home/projects/notes-ap
 printf 'export const search = (l, q) => l.filter((n) => n.text.includes(q));\n' > "$D/home/projects/notes-app/src/search.js"; printf '\n## Search\nType in the box.\n' >> "$D/home/projects/notes-app/README.md"
 NODE=$(command -v node)
 # HEARTH_RS: the Rust server instead of the Node one (that is what people run)
-[ -n "$HEARTH_RS" ] && exec env -i HOME="$D/home" PATH="$here:$(dirname "$NODE"):/usr/bin:/bin" "$HEARTH_RS" --dir "$D/data" --port "$2" --host "${3:-127.0.0.1}" --projects "$D/home/projects" --name "Home server"
-exec env -i HOME="$D/home" PATH="$here:$(dirname "$NODE"):/usr/bin:/bin" HEARTH_NO_RUST=1 "$NODE" "$here/../../desktop/relay/standalone.js" --dir "$D/data" --port "$2" --host "${3:-127.0.0.1}" --projects "$D/home/projects" --name "Home server" --no-memory-limit
+[ -n "$HEARTH_RS" ] && exec env -i HOME="$D/home" PATH="$here:$(dirname "$NODE"):/usr/bin:/bin" "$HEARTH_RS" --dir "$D/data" --port "$2" --host "${3:-127.0.0.1}" --projects "$D/home/projects" --name "${NAME:-Home server}" $EXTRA
+exec env -i HOME="$D/home" PATH="$here:$(dirname "$NODE"):/usr/bin:/bin" HEARTH_NO_RUST=1 "$NODE" "$here/../../desktop/relay/standalone.js" --dir "$D/data" --port "$2" --host "${3:-127.0.0.1}" --projects "$D/home/projects" --name "${NAME:-Home server}" $EXTRA --no-memory-limit
