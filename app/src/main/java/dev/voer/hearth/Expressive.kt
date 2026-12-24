@@ -16,6 +16,8 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -69,7 +71,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -355,6 +360,10 @@ fun GlassBack(shape: Shape, tint: Color, modifier: Modifier = Modifier, motion: 
 /** What an icon does when you tap its place in the dock. */
 enum class Tap { Wiggle, Bounce, Rewind, Turn }
 
+private val DOCK_GAP = 10.dp
+/** How wide each place can be when the add button stands next to the dock. Narrower than its name needs (large text): the button moves above the dock. */
+private fun placeBeside(width: Dp, dockH: Dp, places: Int): Dp = (width - 32.dp - DOCK_GAP - dockH - 8.dp) / places
+
 /**
  * The floating dock of Material 3: a pill that floats over the page, a round marker that glides to the chosen place and
  * can be dragged along it, every icon with its own little move when tapped, and next to it the add button, which only
@@ -377,25 +386,31 @@ fun FloatingDock(
     val cs = MaterialTheme.colorScheme
     val dark = cs.surface.luminance() < .5f
     val hap = LocalHapticFeedback.current
-    val itemW = 64.dp
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier, contentAlignment = Alignment.BottomCenter) {
+    // every place has its name under its icon, always: the dock is as wide as the names need, and with large text the add button moves above it to make room
+    val lineH = with(density) { 16.sp.toDp() }
+    val dockH = 48.dp + lineH
+    val gap = DOCK_GAP
+    val beside = placeBeside(maxWidth, dockH, items.size)
+    val stacked = beside < with(density) { 48.sp.toDp() }
+    val itemW = if (stacked) minOf((maxWidth - 40.dp) / items.size, 96.dp) else minOf(beside, 76.dp)
     val dockW = itemW * items.size + 8.dp
-    val dockH = 68.dp
-    val gap = 10.dp
-    val shift by animateDpAsState(if (showAdd) 0.dp else (dockH + gap) / 2, Spr.move(), label = "dockShift")
+    val nameSize = with(density) { minOf(12.sp.toPx(), (itemW - 4.dp).toPx() / 3.9f).toSp() }   // never wider than its place
+    val shift by animateDpAsState(if (showAdd || stacked) 0.dp else (dockH + gap) / 2, Spr.move(), label = "dockShift")
     val addAlpha by animateFloatAsState(if (showAdd) 1f else 0f, Spr.fade(), label = "addAlpha")
     val addScale by animateFloatAsState(if (showAdd) 1f else .5f, Spr.fast(), label = "addScale")
     val addTurn by animateFloatAsState(if (showAdd) 0f else -90f, Spr.move(), label = "addTurn")
     var drag by remember { mutableStateOf<Float?>(null) }   // where the finger holds the marker, in px from the dock's left
-    val density = LocalDensity.current
-    Box(modifier, contentAlignment = Alignment.Center) {
-        Row(Modifier.width(dockW + gap + dockH), horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.width(if (stacked) dockW else dockW + gap + dockH).height(if (stacked && showAdd) dockH + gap + dockH else dockH)) {
             Box(Modifier
+                .align(Alignment.BottomStart)
                 .graphicsLayer { translationX = shift.toPx() }
                 .width(dockW).height(dockH)
                 .let { if (glass) it else it.shadow(if (dark) 10.dp else 14.dp, RoundedCornerShape(50), ambientColor = if (dark) Color.Black else cs.primary.copy(alpha = .3f), spotColor = if (dark) Color.Black else cs.primary.copy(alpha = .35f)) }   // glass shows its edge, not a shadow through itself
                 .clip(RoundedCornerShape(50))
                 .let { if (glass) it else it.background(if (dark) cs.surfaceContainerHigh else cs.surfaceContainerLow) }
-                .pointerInput(items.size) {
+                .pointerInput(items.size, itemW) {
                     val w = with(density) { itemW.toPx() }; val pad = with(density) { 4.dp.toPx() }
                     detectHorizontalDragGestures(
                         onDragStart = { o -> drag = o.x; hap.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
@@ -410,22 +425,23 @@ fun FloatingDock(
                 }) {
                 if (glass) GlassBack(RoundedCornerShape(50), if (dark) cs.surfaceContainerHighest else cs.surfaceContainerLow, Modifier.matchParentSize(), motion = { shift.value }, settling = settling)
                 BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
-                    val marker = 52.dp
+                    val marker = minOf(56.dp, itemW - 4.dp); val markerH = 32.dp   // the pill behind the icon; the name stands under it
                     val held = drag?.let { with(density) { (it.toDp() - 4.dp - marker / 2).coerceIn(0.dp, itemW * (items.size - 1) + (itemW - marker)) } }
                     val target = held ?: (itemW * selected + (itemW - marker) / 2)
                     val x by animateDpAsState(target, if (held != null) spring(dampingRatio = 1f, stiffness = 1400f) else Spr.move(), label = "dockMarker")
                     // the marker stretches with its speed, like a drop of something thick
                     val stretchX by animateFloatAsState(if (held != null) 1.18f else 1f, Spr.fast(), label = "dockStretch")
-                    Box(Modifier.offset(x = x, y = (dockH - marker) / 2).size(marker).graphicsLayer { scaleX = stretchX; scaleY = 2f - stretchX }
+                    Box(Modifier.offset(x = x, y = 6.dp).size(marker, markerH).graphicsLayer { scaleX = stretchX; scaleY = 2f - stretchX }
                         .clip(CircleShape).background(cs.secondaryContainer))
                     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                         items.forEachIndexed { i, (label, glyph) ->
-                            DockIcon(label, glyph, taps.getOrElse(i) { Tap.Bounce }, selected == i, itemW) { if (selected != i) hap.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect(i) }
+                            DockIcon(label, glyph, taps.getOrElse(i) { Tap.Bounce }, selected == i, itemW, nameSize) { if (selected != i) hap.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect(i) }
                         }
                     }
                 }
             }
-            Box(addModifier
+            if (showAdd || !stacked) Box(addModifier   // above the dock it is gone when it is not shown, so it never catches a tap meant for the page
+                .align(Alignment.TopEnd)
                 .size(dockH)
                 .graphicsLayer { alpha = addAlpha; scaleX = addScale; scaleY = addScale; if (!glass) rotationZ = addTurn }   // glass does not turn: the page behind it must stay upright
                 .let { if (glass) it else it.shadow(if (showAdd) 12.dp else 0.dp, RoundedCornerShape(22.dp), ambientColor = cs.primary.copy(alpha = .4f), spotColor = cs.primary.copy(alpha = .5f)) }
@@ -435,18 +451,19 @@ fun FloatingDock(
                 if (glass) GlassBack(RoundedCornerShape(22.dp), cs.primaryContainer, Modifier.matchParentSize(), motion = { addScale }, settling = settling)
                 Glyph("plus", 28.dp, cs.onPrimaryContainer)
             }
-        }
+    }
     }
 }
 
 @Composable
-private fun RowScope.DockIcon(label: String, glyph: String, tap: Tap, on: Boolean, w: Dp, onClick: () -> Unit) {
+private fun RowScope.DockIcon(label: String, glyph: String, tap: Tap, on: Boolean, w: Dp, nameSize: TextUnit, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     var taps by remember { mutableIntStateOf(0) }
     val rot = remember { Animatable(0f) }
     val pop = remember { Animatable(1f) }
     val scale by animateFloatAsState(if (on) 1f else .92f, Spr.fast(), label = "dockScale")
     val ink by androidx.compose.animation.animateColorAsState(if (on) cs.onSecondaryContainer else cs.onSurfaceVariant, Spr.fade(), label = "dockInk")
+    val nameInk by androidx.compose.animation.animateColorAsState(if (on) cs.onSurface else cs.onSurfaceVariant, Spr.fade(), label = "dockName")
     LaunchedEffect(taps) {
         if (taps == 0 || !Fx.motion) return@LaunchedEffect
         rot.snapTo(0f)
@@ -457,16 +474,23 @@ private fun RowScope.DockIcon(label: String, glyph: String, tap: Tap, on: Boolea
             Tap.Turn -> { rot.animateTo(120f, spring(dampingRatio = 0.5f, stiffness = 220f)); rot.snapTo(0f) }
         }
     }
-    Box(Modifier.width(w).fillMaxSize()
+    Column(Modifier.width(w).fillMaxHeight()
         .semantics { contentDescription = label; this.selected = on; role = Role.Tab }
-        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { taps++; onClick() },
-        contentAlignment = Alignment.Center) {
-        Box(Modifier.graphicsLayer { val s = scale * pop.value; scaleX = s; scaleY = s; rotationZ = rot.value }) { Glyph(glyph, 26.dp, ink) }
+        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { taps++; onClick() }.padding(top = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.height(32.dp), contentAlignment = Alignment.Center) { Box(Modifier.graphicsLayer { val s = scale * pop.value; scaleX = s; scaleY = s; rotationZ = rot.value }) { Glyph(glyph, 24.dp, ink) } }
+        androidx.compose.material3.Text(label, Modifier.padding(top = 2.dp), color = nameInk, maxLines = 1, softWrap = false,
+            style = T.label.copy(fontSize = nameSize, letterSpacing = 0.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium))
     }
 }
 
-/** Room under the content of a page so the floating dock never covers its last line. */
-val DOCK_SPACE = 104.dp
+/** Room under the content of a page so the floating dock (and with large text the add button above it) never covers its last line. */
+@Composable
+fun dockSpace(): Dp {
+    val dockH = 48.dp + with(LocalDensity.current) { 16.sp.toDp() }
+    val stacked = placeBeside(minOf(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp, 840.dp), dockH, 4) < with(LocalDensity.current) { 48.sp.toDp() }
+    return dockH + 32.dp + (if (stacked && Ui.tab == 0) dockH + DOCK_GAP else 0.dp)
+}
 
 /* ── Expressive shapes: soft polar shapes (cookie, flower, burst, pill), drawn as one path; two of them blend into each other point by point ── */
 private val SHAPES: List<(Double) -> Double> = listOf(

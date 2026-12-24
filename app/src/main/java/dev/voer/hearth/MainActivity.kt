@@ -164,7 +164,8 @@ private fun Main() {
     Column(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 840.dp).fillMaxWidth().systemBarsPadding()) {   // wide screens: one readable column in the middle
         val ctx = androidx.compose.ui.platform.LocalContext.current; val own = androidx.compose.runtime.remember(Ui.machinesRev) { Store.machines(ctx).filter { !it.guest }.map { it.host + "|" + it.token.take(8) } }
         // computers that are off are normal (a laptop asleep): only warn when none of yours can be reached at all
-        if (own.isNotEmpty() && own.all { Ui.unreachable.containsKey(it) } && !Ui.chatOpen) Txt(if (own.size == 1) "Can't reach ${Ui.unreachable.values.first()} right now. Trying again by itself." else "Can't reach any of your computers right now. Trying again by itself.", T.small, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp, vertical = 6.dp))
+        val online = phoneOnline()
+        if (own.isNotEmpty() && (!online || own.all { Ui.unreachable.containsKey(it) }) && !Ui.chatOpen) Txt(if (!online) "Your phone is offline. Hearth connects again by itself when there is internet." else if (own.size == 1) "Can't reach ${Ui.unreachable.values.first()} right now. Trying again by itself." else "Can't reach any of your computers right now. Trying again by itself.", T.small, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp, vertical = 6.dp))
         Updates.release?.let { r -> androidx.compose.animation.AnimatedVisibility(!Ui.chatOpen && tab != 3, enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()) { Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary).clickable { Ui.tab = 3 }.padding(horizontal = 20.dp, vertical = 10.dp)) {
             Txt("Hearth ${r.version} is ready", T.small, color = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.weight(1f))
             Txt("Update", T.small.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = MaterialTheme.colorScheme.onPrimary)
@@ -214,17 +215,18 @@ private fun Main() {
                 Box(Modifier.fillMaxWidth().height(1.dp).background(cs.outline))
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
                     val w = maxWidth / tabs.size
+                    val nameSize = with(androidx.compose.ui.platform.LocalDensity.current) { minOf(12.sp.toPx(), (w - 4.dp).toPx() / 3.9f).toSp() }   // the names are always there and never wider than their place
                     val px by androidx.compose.animation.core.animateDpAsState(w * tab, androidx.compose.animation.core.spring(0.78f, 380f), label = "pill")   // one pill that slides to the chosen place
                     Box(Modifier.offset(x = px + (w - 60.dp) / 2, y = 2.dp).width(60.dp).height(30.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(15.dp)).background(softFill()))
                     Row(Modifier.fillMaxWidth()) {
                         tabs.forEachIndexed { i, s ->
                             val on = tab == i
                             val tint by androidx.compose.animation.animateColorAsState(if (on) cs.primary else cs.onSurfaceVariant, androidx.compose.animation.core.tween(260), label = "tint")
-                            val lab by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, androidx.compose.animation.core.tween(260), label = "label")
                             val pop by androidx.compose.animation.core.animateFloatAsState(if (on) 1.12f else 1f, androidx.compose.animation.core.spring(0.5f, 500f), label = "pop")
                             Column(Modifier.weight(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).clickable(role = androidx.compose.ui.semantics.Role.Tab, onClickLabel = s) { Ui.tab = i }.semantics { contentDescription = s; selected = on }.padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(Modifier.width(60.dp).height(30.dp), contentAlignment = Alignment.Center) { Box(Modifier.graphicsLayer { scaleX = pop; scaleY = pop }) { Glyph(listOf("chat", "home", "history", "gear")[i], 24.dp, tint) } }
-                                Txt(s, T.small.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = cs.primary, modifier = Modifier.graphicsLayer { alpha = lab; translationY = (1f - lab) * 6f })
+                                androidx.compose.material3.Text(s, Modifier.padding(top = 2.dp), color = tint, maxLines = 1, softWrap = false,
+                                    style = T.small.copy(fontSize = nameSize, lineHeight = 16.sp, fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Medium))
                             }
                         }
                     }
@@ -232,6 +234,23 @@ private fun Main() {
             }
         }
     }
+}
+
+/** Whether this phone has any network at all (Wi-Fi without internet counts: your computer may be on it). When it has none, that is what is wrong, not your server. */
+@Composable
+fun phoneOnline(): Boolean {
+    val c = androidx.compose.ui.platform.LocalContext.current
+    var on by remember { mutableStateOf(c.getSystemService(android.net.ConnectivityManager::class.java)?.let { it.activeNetwork != null } ?: true) }
+    DisposableEffect(Unit) {
+        val cm = c.getSystemService(android.net.ConnectivityManager::class.java)
+        val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) { on = true }
+            override fun onLost(network: android.net.Network) { on = false }   // the default network went and no other took its place
+        }
+        runCatching { cm?.registerDefaultNetworkCallback(cb) }
+        onDispose { runCatching { cm?.unregisterNetworkCallback(cb) } }
+    }
+    return on
 }
 
 /** A pairing link only fills this in. Nothing is saved until the person taps Add, and the server must answer with that key first. */

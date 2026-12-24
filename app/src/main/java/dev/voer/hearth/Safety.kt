@@ -94,9 +94,7 @@ fun SafetyCard() {
         Row2("Nightly backup of the chats", "Between 2 and 5 at night, the last 7 are kept. Restoring never overwrites a chat that is newer.") { Switch(bk.optBoolean("on"), { call(JSONObject().put("backups", it)) }) }
         val list = bk.optJSONArray("list")
         val last = list?.optJSONObject(0)
-        run {
-            Txt(if (last != null) "Last: " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(last.optLong("at"))) else "No backup yet", T.small, muted = true)
-        }
+        Txt(if (last != null) "Last: " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(last.optLong("at"))) else "No backup yet", T.small, muted = true)
         ActionRow {
             TextAction(if (busy) "Working…" else "Back up now") { if (!busy) call(JSONObject().put("backupNow", true)) }
             if (last != null) TextAction("Restore the last backup") { call(JSONObject().put("restoreBackup", last.optString("name"))) }

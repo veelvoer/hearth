@@ -128,7 +128,7 @@ fun tick(): State<Long> = produceState(System.currentTimeMillis()) {
 fun Screen(content: @Composable ColumnScope.() -> Unit) =
     androidx.compose.foundation.text.selection.SelectionContainer {   // press and hold on any text to select and copy it
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) { content(); if (Fx.m3 && !Ui.chatOpen) Spacer(Modifier.height(DOCK_SPACE)) }   // room for the floating dock
+            verticalArrangement = Arrangement.spacedBy(14.dp)) { content(); if (Fx.m3 && !Ui.chatOpen) Spacer(Modifier.height(dockSpace())) }   // room for the floating dock
     }
 
 @Composable
