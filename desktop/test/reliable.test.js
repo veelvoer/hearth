@@ -101,6 +101,8 @@ const login = (o = {}) => { fs.writeFileSync(path.join(HOME, '.claude', '.creden
   // only the program that watches is killed, and a new one starts at the same moment: the old server lets go of the port and the new one takes over
   await kill('SIGKILL', 0); tok = await boot(); await sleep(5000);
   ok('20 killed and started again at once: one server, and it answers', relay.exitCode === null && (await req('GET', '/status', tok)).code === 200, 'exit ' + relay.exitCode);
+  await kill(); tok = await boot(); r = await say(tok, 'a long first message');
+  ok('22 a message in the first second after a start is left alone (not taken for one that was cut off)', r.good && log().split('RUN a long first message').length === 2, JSON.stringify(r.done));
   await kill(); ok('21 nothing keeps running when the watching program is killed', (await req('GET', '/status', tok)).code === 0);
   fs.rmSync(T, { recursive: true, force: true });
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

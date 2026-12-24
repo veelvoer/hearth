@@ -361,12 +361,17 @@ impl Relay {
         write_json_private(&f, &o);
     }
     /// Carries on with what was cut off. At most twice for one run, and never next to a Claude that is still alive.
-    pub fn resume_cut_off(self: &Arc<Self>) {
+    /// `was` is the list as it stood before this Hearth took its first message: what you sent since then is not cut off.
+    pub fn resume_cut_off(self: &Arc<Self>, was: Value) {
         let f = self.dir.join("active-runs.json");
-        let Some(Value::Object(o)) = ({ let _g = self.active_lock.lock().unwrap(); let o = read_json(&f); let _ = std::fs::remove_file(&f); o }) else { return };
-        for (sid, x) in o {
+        let Value::Object(was) = was else { return };
+        let same: Vec<String> = { let _g = self.active_lock.lock().unwrap(); let mut o = read_json(&f).filter(|v| v.is_object()).unwrap_or_else(obj);
+            let l: Vec<String> = was.iter().filter(|(k, x)| o.g(k) == *x).map(|(k, _)| k.clone()).collect();
+            if let Some(m) = o.as_object_mut() { for k in &l { m.remove(k); } } write_json_private(&f, &o); l };
+        for (sid, x) in was {
             if now_ms() - x.n("at") > 6.0 * 3600e3 || !x.t("mine") || x.n("again") >= 2.0 || self.workflows.lock().unwrap().get(&sid).map(|w| w.s("state") == "running").unwrap_or(false) { continue; }
             let pid = x.n("pid") as u32; if pid > 0 && is_claude(pid) { kill_tree(Some(pid), x.t("root")); std::thread::sleep(std::time::Duration::from_millis(300)); }
+            if !same.contains(&sid) || self.job_busy(&sid) { continue; }   // you already wrote in this chat again
             if crate::core::find_session(&sid).is_none() { continue; }
             let mut b = x.g("body").clone(); self.sync_run_prefs(&sid, &mut b);
             set(&mut b, "text", json!("Hearth was restarted while you were working on this. Continue where you left off."));

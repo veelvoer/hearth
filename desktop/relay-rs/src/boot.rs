@@ -81,7 +81,7 @@ fn later(secs: f64, f: impl FnOnce() + Send + 'static) { tokio::spawn(async move
 
 /// The timers of a running relay.
 pub fn timers(r: &Arc<Relay>) {
-    { let r = r.clone(); later(1.5, move || { tokio::task::block_in_place(|| r.resume_cut_off()); }); }
+    { let was = read_json(&r.dir.join("active-runs.json")).unwrap_or(Value::Null); let r = r.clone(); later(1.5, move || { tokio::task::block_in_place(|| r.resume_cut_off(was)); }); }
     crate::models::start_updates(r.dir.clone());   // new Claude models appear in the pickers by themselves
     { let r = r.clone(); every(3600.0, move || r.nightly_backup()); }
     { let r = r.clone(); every(10.0 * 60.0, move || { r.new_pair_code(); }); }

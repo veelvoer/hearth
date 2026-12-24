@@ -933,16 +933,22 @@ function start(opts) {
   const isClaude = (pid) => { if (process.platform === 'win32') return false; try { const t = String(spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { timeout: 3000 }).stdout); return /claude/.test(t) && /--output-format/.test(t); } catch { return false; } };
   /** Carries on with what was cut off. At most twice for one run, and never next to a Claude that is still alive. */
   function resumeCutOff() {
-    const o = readActive(); try { fs.unlinkSync(activeFile); } catch { return; }
-    for (const [sid, x] of Object.entries(o)) {
+    // `was` is the list as it stood before this Hearth took its first message: what you sent since then is not cut off
+    const now = readActive(), same = Object.keys(was).filter((k) => JSON.stringify(now[k]) === JSON.stringify(was[k]));
+    if (!Object.keys(was).length) return;
+    for (const k of same) delete now[k];
+    safefile.write(activeFile, JSON.stringify(now));
+    for (const [sid, x] of Object.entries(was)) {
       if (Date.now() - x.at > 6 * 3600e3 || !x.mine || x.again >= 2 || (workflows[sid] && workflows[sid].state === 'running') || !core.findSession(sid)) continue;
       if (x.pid && isClaude(x.pid)) { try { process.kill(x.pid, 'SIGKILL'); } catch { /* gone */ } }
+      if (!same.includes(sid) || isBusy(sid)) continue;   // you already wrote in this chat again
       const b = { ...(x.body || {}) }; syncRunPrefs(sid, b);
       const r = startJob({ ...b, text: 'Hearth was restarted while you were working on this. Continue where you left off.' }, sid);
       if (r.error) { onLog('could not carry on with a chat that was cut off: ' + r.message); continue; }
       onLog('carried on with a chat that was cut off (' + sid + ')'); try { const n = readActive(); if (n[sid]) { n[sid].again = (x.again || 0) + 1; safefile.write(activeFile, JSON.stringify(n)); } } catch { /* best effort */ }
     }
   }
+  const was = readActive();
   setTimeout(() => { try { resumeCutOff(); } catch (e) { onLog('carrying on: ' + e.message); } }, 1500).unref();
   const noteRun = (sid, cwd, text) => { if (!sid) return; const o = readStubs(); o[sid] = { cwd: String(cwd || ''), text: String(text || '').slice(0, 4000), at: Date.now() }; writeStubs(o); };
   const supportText = (m) => `Support ${m.kind === 'follow-up' ? 'follow-up' : 'request'} ${m.id} (${m.category}) from ${m.from}\nTitle: ${m.title}\n\n${m.text}`;
