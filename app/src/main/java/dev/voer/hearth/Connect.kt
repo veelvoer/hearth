@@ -65,20 +65,20 @@ fun FindComputers(flat: Boolean = false, onConnected: (List<Machine>) -> Unit) {
                 Spacer(Modifier.width(12.dp))
                 Txt("Waiting for ${w.name}… press Accept on the computer.", T.body)
             }
-            scanning && found.isNullOrEmpty() -> Row(verticalAlignment = Alignment.CenterVertically) {
+            found == null || (scanning && found.isNullOrEmpty()) -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(12.dp)); Txt("Looking…", T.body, muted = true)
             }
             found.isNullOrEmpty() -> Txt("No computer found. Open Hearth on your computer and make sure both are on the same Wi-Fi.", T.small, muted = true)
             else -> found!!.forEach { m ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Txt(m.name, T.body); Txt("On this Wi-Fi", T.small, muted = true) }
+                    Column(Modifier.weight(1f).padding(end = 16.dp)) { Txt(m.name, T.body); Txt("On this Wi-Fi", T.small, muted = true) }
                     Button("Connect", Modifier) { ask(m) }
                 }
             }
         }
         if (msg.isNotBlank()) { Spacer(Modifier.height(6.dp)); Txt(msg, T.small, color = MaterialTheme.colorScheme.primary) }
-        if (waiting == null) { Spacer(Modifier.height(4.dp)); TextAction(if (scanning) "Looking…" else "Look again") { if (!scanning) scan() } }
+        if (waiting == null && !scanning) { Spacer(Modifier.height(8.dp)); TextAction("Look again") { scan() } }
     }
 }
 

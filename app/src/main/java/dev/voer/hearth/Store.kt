@@ -121,6 +121,11 @@ object Store {
     fun setHolidayShown(c: Context, v: String) = sp(c).edit().putString("holshown", v).apply()
     fun recapClosed(c: Context): Int = sp(c).getInt("recapclosed", 0)
     fun setRecapClosed(c: Context, w: Int) = sp(c).edit().putInt("recapclosed", w).apply()
+    /** The answer given in the setup to "How should Claude talk to you?" (null = not asked yet), and whether a server still has to hear it. */
+    fun plainWanted(c: Context): Boolean? = if (sp(c).contains("plain_want")) sp(c).getBoolean("plain_want", false) else null
+    fun setPlainWanted(c: Context, v: Boolean) = sp(c).edit().putBoolean("plain_want", v).putBoolean("plain_pending", true).apply()
+    fun plainPending(c: Context) = sp(c).getBoolean("plain_pending", false)
+    fun plainSent(c: Context) = sp(c).edit().putBoolean("plain_pending", false).apply()
     fun simpleView(c: Context) = sp(c).getBoolean("simpleview", false)
     fun setSimpleView(c: Context, v: Boolean) = sp(c).edit().putBoolean("simpleview", v).apply()
     fun crash(c: Context): String = sp(c).getString("crash", "") ?: ""

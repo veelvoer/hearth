@@ -2,6 +2,8 @@ package dev.voer.hearth
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,14 +57,15 @@ fun Welcome(finish: (Boolean) -> Unit) {
                 1 -> {
                     Txt("Connect to your computer", T.title)
                     Spacer(Modifier.height(10.dp))
-                    Txt("Hearth on this phone talks to the computer (or server) where Claude Code runs. Easiest: put the phone on the same Wi-Fi as the computer and open Hearth there.", T.body, muted = true)
-                    Spacer(Modifier.height(12.dp))
+                    Txt("Claude works on your computer; this phone talks to it. Open Hearth on your computer first, then connect in one of these two ways.", T.body, muted = true)
+                    Spacer(Modifier.height(16.dp))
                     if (connected) {
                         Card { Txt("✓ Connected: ${Store.machines(c).joinToString { it.name }}", T.body) }
                     } else {
                         ScanQrButton()
-                        Txt("On the computer, open Hearth and find “Connect your phone”. It shows the code to scan.", T.small, muted = true)
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Txt("On the computer, choose “Connect your phone”. It shows the code to scan.", T.small, muted = true)
+                        Spacer(Modifier.height(24.dp))
                         FindComputers { list ->
                             val had = Store.machines(c)
                             Store.saveMachines(c, had.filter { h -> list.none { it.host == h.host } } + list)
@@ -71,43 +74,40 @@ fun Welcome(finish: (Boolean) -> Unit) {
                             Toast.makeText(c, "Connected to ${list.first().name}", Toast.LENGTH_SHORT).show()
                         }
                         Spacer(Modifier.height(16.dp))
-                        Txt("Or: use a server", T.h2)
-                        Spacer(Modifier.height(6.dp))
-                        Txt("A server is a computer that is always on, far away, like a robot that never sleeps. On the server, paste this line in a terminal and press Enter. It shows an address and a 6-digit code. Type them below.", T.small, muted = true)
-                        Spacer(Modifier.height(8.dp))
-                        val cmd = "curl -fsSL https://raw.githubusercontent.com/veelvoer/hearth/main/install.sh | bash"
-                        Card {
+                        Fold("link", "Other ways to connect") {
+                            Txt("Use a server", T.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
+                            Spacer(Modifier.height(4.dp))
+                            Txt("A server is a computer that is always on, so Claude can keep working when your own computer is off. Paste this line in a terminal on the server and press Enter. It shows an address and a 6-digit code; type them below.", T.small, muted = true)
+                            Spacer(Modifier.height(8.dp))
+                            val cmd = "curl -fsSL https://raw.githubusercontent.com/veelvoer/hearth/main/install.sh | bash"
                             Txt(cmd, T.small.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
-                            Spacer(Modifier.height(6.dp))
                             TextAction("Copy the line") {
                                 (c.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Hearth", cmd))
                                 Toast.makeText(c, "Copied. Paste it on your server.", Toast.LENGTH_SHORT).show()
                             }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        AddComputer(null, scan = false) { m ->
-                            if (m != null) {
-                                val had = Store.machines(c)
-                                Store.saveMachines(c, had.filter { !(it.host == m.host && it.port == m.port) } + m)
-                                if (had.isEmpty()) Store.setCallMe(c, true)
-                                CallService.sync(c); Ui.machinesRev++; connected = true
-                                Toast.makeText(c, "Connected to ${m.name}", Toast.LENGTH_SHORT).show()
+                            Spacer(Modifier.height(16.dp))
+                            AddComputer(null, flat = true, scan = false) { m ->
+                                if (m != null) {
+                                    val had = Store.machines(c)
+                                    Store.saveMachines(c, had.filter { !(it.host == m.host && it.port == m.port) } + m)
+                                    if (had.isEmpty()) Store.setCallMe(c, true)
+                                    CallService.sync(c); Ui.machinesRev++; connected = true
+                                    Toast.makeText(c, "Connected to ${m.name}", Toast.LENGTH_SHORT).show()
+                                }
                             }
                         }
                     }
                 }
                 2 -> {
-                    var lang by remember { mutableStateOf(Store.voiceLang(c)) }
-                    Txt("Voice", T.title)
-                    Spacer(Modifier.height(10.dp))
-                    Txt("You can talk to Claude and hear it answer. Which language do you speak?", T.body, muted = true)
-                    Spacer(Modifier.height(14.dp))
-                    ChipRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Chip("English", lang == "en") { lang = "en"; Store.setVoiceLang(c, "en") }
-                        Chip("Nederlands", lang == "nl") { lang = "nl"; Store.setVoiceLang(c, "nl") }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Txt("The phone uses its own voices. If your computer has the better voices installed (Hearth on the computer can do that), the phone uses those automatically. You can change this later in Settings.", T.small, muted = true)
+                    var plain by remember { mutableStateOf(Store.plainWanted(c)) }
+                    fun choose(v: Boolean) { plain = v; Store.setPlainWanted(c, v); scope.launch { PlainTalk.push(c) } }
+                    Txt("How should Claude talk to you?", T.title)
+                    Spacer(Modifier.height(16.dp))
+                    Choice("Plain words", "Everyday language, no jargon, and no code unless you ask for it.", plain == true) { choose(true) }
+                    Spacer(Modifier.height(16.dp))
+                    Choice("Technical", "The way a developer likes it: file names, commands and code.", plain == false) { choose(false) }
+                    Spacer(Modifier.height(16.dp))
+                    Txt("You can change this later in Settings, Server, “Plain language”.", T.small, muted = true)
                 }
                 3 -> {
                     Txt("Stay in the loop", T.title)
@@ -121,7 +121,7 @@ fun Welcome(finish: (Boolean) -> Unit) {
                     Spacer(Modifier.height(20.dp))
                     Txt("You're all set", T.title)
                     Spacer(Modifier.height(10.dp))
-                    listOf("Tap New session, pick a project and say what you want.", "A project you start here is made on your server. If your laptop is off, Hearth offers to install it there the next time you open it.", "Choose Coding to build things, or Talk for a simple conversation.", "Use the options inside a chat to change the model or how much effort Claude puts in.", "You can replay this tutorial from Settings.").forEach {
+                    listOf("Tap the plus in Chats, pick a project and say what you want.", "A project you start here is made on your server. If your laptop is off, Hearth offers to install it there the next time you open it.", "Choose Coding to build things, or Talk for a simple conversation.", "Use the options inside a chat to change the model or how much effort Claude puts in.", "You can replay this tutorial from Settings.").forEach {
                         Row { Txt("•", T.body); Spacer(Modifier.width(10.dp)); Txt(it, T.body, modifier = Modifier.weight(1f)) }; Spacer(Modifier.height(6.dp))
                     }
                     Spacer(Modifier.height(8.dp))
@@ -130,11 +130,33 @@ fun Welcome(finish: (Boolean) -> Unit) {
             }
         } }
         Spacer(Modifier.height(12.dp))
-        androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterStart) { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (step in 1 until last) { TextAction("Back") { step -= 1 }; Spacer(Modifier.width(20.dp)) }
+        ActionRow(Modifier.fillMaxWidth(), spread = true) {
+            if (step in 1 until last) TextAction("Back") { step -= 1 }
             if (step < last) TextAction("Skip tutorial") { finish(false) } else TextAction("Skip the tour") { finish(false) }
-            Spacer(Modifier.weight(1f))
             Button(when (step) { 0 -> "Get started"; last -> "Show me around"; 1 -> if (connected) "Continue" else "Later"; else -> "Continue" }) { if (step == last) finish(true) else step += 1 }
-        } }
+        }
+    }
+}
+
+/** One of two answers to the question of the setup: a card with a clear border when it is chosen. */
+@Composable
+private fun Choice(title: String, about: String, on: Boolean, pick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme; val shape = RoundedCornerShape(16.dp)
+    Row(Modifier.fillMaxWidth().clip(shape).background(cs.surfaceVariant).border(if (on) 2.dp else 1.dp, if (on) cs.primary else cs.outlineVariant, shape)
+        .selectable(selected = on, role = androidx.compose.ui.semantics.Role.RadioButton, onClick = pick).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Txt(title, T.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)); Spacer(Modifier.height(4.dp)); Txt(about, T.small, muted = true) }
+        Spacer(Modifier.width(16.dp))
+        Box(Modifier.size(24.dp)) { if (on) Glyph("check", 24.dp, cs.primary) }
+    }
+}
+
+/** The answer to "How should Claude talk to you?" is the server's own "Plain language" option. It can be given before there is a server, so it waits on the phone until one took it. */
+object PlainTalk {
+    suspend fun push(c: android.content.Context) {
+        val want = Store.plainWanted(c) ?: return
+        if (!Store.plainPending(c)) return
+        val hub = Store.machines(c).let { l -> l.firstOrNull { it.secure } ?: l.firstOrNull() } ?: return
+        runCatching { withContext(Dispatchers.IO) { Relay.setSafety(hub, org.json.JSONObject().put("plain", want)) } }
+            .onSuccess { if (Store.plainWanted(c) == want) Store.plainSent(c) }
     }
 }

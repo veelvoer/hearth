@@ -133,6 +133,7 @@ private fun Root() {
     var news by remember { mutableStateOf<List<Pair<String, List<String>>>>(emptyList()) }
     val wasOnboarded = remember { Store.onboarded(c) }   // read before the tutorial marks it
     LaunchedEffect(Unit) { news = Updates.whatsNew(c, wasOnboarded) }
+    LaunchedEffect(Ui.machinesRev, Ui.resumes) { PlainTalk.push(c) }   // the answer from the setup, as soon as there is a server to tell
     if (news.isNotEmpty() && !AppLock.locked) {
         androidx.compose.material3.AlertDialog(
         containerColor = MaterialTheme.colorScheme.surfaceVariant,
