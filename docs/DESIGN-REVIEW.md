@@ -40,10 +40,9 @@ The welcome page, the exact command on the approval card, "Claude is done" messa
 
 Fixed after that round: risky commands no longer have an inviting "Allow", "On pace" next to "Limit in…", "working" while Claude waits for you, search showing a chat twice, controls touching each other, the faint effort choice and letter tiles, ideas that did not fit a project, the desktop at half a screen.
 
-## Next (not done)
-1. Phone: "+" opens a text box at once, project and branch after that.
-2. Settings: an "Advanced" page for MCP, API keys and limited keys; Lock Hearth and Plain language up front.
-3. Code: colours in code blocks, a diff in the chat for every edit, exit code and output of commands.
-4. "Claude is logged out": a button that helps to log in.
-5. A compact chat list with the model on each row.
-6. The Material 3 look keeps its floating bar; two reviewers prefer a fixed one.
+## Next
+Done in 1.56.0: the text box at once, the Advanced page, colours in code and the change of every edit; the look itself is described in MATERIAL.md.
+1. "Claude is logged out": a button that helps to log in.
+2. Exit code and output of commands in the chat.
+3. A compact chat list with the model on each row.
+4. The watch app in the same look.
