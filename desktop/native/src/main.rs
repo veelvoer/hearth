@@ -150,7 +150,7 @@ fn main() -> eframe::Result {
             }
         }
     };
-    let opts = eframe::NativeOptions { viewport: eframe::egui::ViewportBuilder::default().with_title("Hearth").with_inner_size([1180.0, 780.0]).with_min_inner_size([820.0, 540.0]).with_app_id("dev.voer.hearth").with_icon(window_icon()), ..Default::default() };
+    let opts = eframe::NativeOptions { viewport: eframe::egui::ViewportBuilder::default().with_title("Hearth").with_inner_size([1180.0, 780.0]).with_min_inner_size([600.0, 480.0]).with_app_id("dev.voer.hearth").with_icon(window_icon()), ..Default::default() };
     let base = format!("http://127.0.0.1:{port}");
     let r = eframe::run_native("Hearth", opts, Box::new(move |cc| {
         let st: api::Shared = Default::default();

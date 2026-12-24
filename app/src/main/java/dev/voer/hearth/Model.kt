@@ -78,9 +78,9 @@ fun paceWord(l: Limit?, p: Pace?): String? {
     if (l == null || p == null) return null
     val delta = l.pct - p.elapsed * 100
     return when {
-        delta > 5 -> "Ahead of pace"
-        delta < -5 -> "Under pace"
-        else -> "On pace"
+        delta > 5 -> "Using it fast"
+        delta < -5 -> "Plenty left"
+        else -> "Just about enough"
     }
 }
 

@@ -159,10 +159,10 @@ private fun EffortRow(efforts: List<ModelOpt>, value: String, onPick: (String) -
         efforts.forEachIndexed { i, e ->
             val sel = e.id == value
             if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(cs.outlineVariant))
-            Box(Modifier.weight(1f).fillMaxHeight().background(if (sel) softFill() else Color.Transparent)
+            Box(Modifier.weight(1f).fillMaxHeight().background(if (sel) cs.primary else Color.Transparent)
                 .semantics { contentDescription = "Effort " + e.name; selected = sel }
                 .clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { onPick(e.id) }.padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {
-                Text(if (e.id == "xhigh") "X-High" else e.name, style = T.label, color = if (sel) cs.onSurface else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Clip)
+                Text(if (e.id == "xhigh") "X-High" else e.name, style = T.label, color = if (sel) cs.onPrimary else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Clip)
             }
         }
     }

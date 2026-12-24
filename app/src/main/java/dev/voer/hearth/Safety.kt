@@ -78,7 +78,7 @@ fun SafetyCard() {
         Row2("Snapshot before every run", "A copy of the project folder, kept for the last 8 runs. In a chat: Options, Undo this run.") { Switch(d.optBoolean("snapshots", true), { call(JSONObject().put("snapshots", it)) }) }
         val b = d.optJSONObject("budget") ?: JSONObject()
         Spacer(Modifier.height(6.dp))
-        Label("Spending limit per day · used ${"$%.2f".format(b.optDouble("usedDay", 0.0))}")
+        Label("Limit per day · used ${"$%.2f".format(b.optDouble("usedDay", 0.0))}"); Txt("Counted at API prices. You do not pay this: it is included in your plan. Claude stops for the day when it is reached.", T.small, muted = true)
         Spacer(Modifier.height(8.dp))
         ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0, 5, 10, 25, 50, 100).forEach { v -> Chip(if (v == 0) "Off" else "$$v", b.optInt("perDay") == v) { call(JSONObject().put("budget", JSONObject().put("perDay", v).put("perChat", b.optInt("perChat")))) } }
@@ -167,7 +167,7 @@ fun RecapCard() {
 
 /** "Start with…": ready questions for a new chat, and the templates you saved. */
 @Composable
-fun StartIdeas(current: String, onPick: (String) -> Unit) {
+fun StartIdeas(current: String, code: Boolean = false, onPick: (String) -> Unit) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
@@ -175,7 +175,13 @@ fun StartIdeas(current: String, onPick: (String) -> Unit) {
     val hub = remember { hubOf(c) }
     var saved by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     LaunchedEffect(Unit) { if (hub != null) saved = runCatching { withContext(Dispatchers.IO) { Relay.templates(hub) } }.getOrDefault(emptyList()) }
-    val guided = listOf(
+    val guided = if (code) listOf(
+        "Explain this project" to "Look at this project and explain in plain words what it does and how it is built.",
+        "What is next?" to "Look at this project and suggest three useful next steps. Do not change anything yet.",
+        "Find and fix a bug" to "Something does not work in this project. Ask me what I see, then find the cause and fix it.",
+        "Review my changes" to "Look at the changes in this project and tell me what is risky or can be better.",
+        "Write tests" to "Find the most important part of this project without tests and add tests for it.",
+    ) else listOf(
         "Write an email" to "Help me write an email. Ask me who it is for and what I want to say, one question at a time.",
         "Plan a trip" to "Help me plan a trip. Ask me where, when, the budget and what I like, one question at a time, then make a day by day plan.",
         "Fix my computer" to "Something is wrong with my computer. Ask me what happens, step by step, and guide me to fix it in plain words.",
@@ -183,6 +189,7 @@ fun StartIdeas(current: String, onPick: (String) -> Unit) {
         "Review my changes" to "Look at the changes in this project and tell me what is risky or can be better.",
     )
     Label("Start with")
+    Spacer(Modifier.height(8.dp))
     ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         (saved + guided).forEach { (n, t) -> Chip(n, false) { onPick(t) } }
         if (current.isNotBlank() && hub != null) Chip("Save this as a template", false) { saving = true }

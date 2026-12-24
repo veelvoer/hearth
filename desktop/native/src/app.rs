@@ -53,6 +53,7 @@ impl App {
     /// The width of the chat list: what a mod asks for (or what you dragged it to, when the mod makes it draggable).
     pub fn list_w(&self, total: f32) -> f32 {
         let w = if self.nm_b("chat-list-resizable") == Some(true) { self.list_w_saved.or(self.nm_f("chat-list-width").map(|x| x as f32)) } else { self.nm_f("chat-list-width").map(|x| x as f32) }.unwrap_or(340.0);
+        if total < 900.0 { return (total * 0.36).clamp(220.0, w.max(220.0)); }   // half a screen: the chat gets the room
         w.clamp(240.0, 520.0).min(total * 0.45)
     }
     /// The width of the chat column.

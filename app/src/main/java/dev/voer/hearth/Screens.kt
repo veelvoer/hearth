@@ -172,7 +172,7 @@ fun LimitCard(name: String, window: String, l: Limit?, ms: Long, now: Long) {
         }
         paceWord(l, pc)?.let { w ->
             val detail = when {
-                pc?.hitsAt != null -> "At this rate you hit the limit in ${dur(pc.hitsAt - now)}."
+                pc?.hitsAt != null && w == "Using it fast" -> "At this rate you hit the limit in ${dur(pc.hitsAt - now)}."
                 pc != null && pc.projected > 0 -> "Heading for about ${pc.projected.coerceAtMost(100.0).toInt()}% by reset."
                 else -> ""
             }
@@ -430,7 +430,7 @@ fun NowScreen() {
                     val r = s.resetsAt
                     Txt(if (r != null && r > now) "Resets in ${dur(r - now)}" else "Fresh window", T.body.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onPrimary)
                     val pc = pace(s, SESSION_MS, now)
-                    paceWord(s, pc)?.let { w -> Txt(if (pc?.hitsAt != null) "$w · limit in ${dur(pc.hitsAt - now)}" else w, T.small, color = MaterialTheme.colorScheme.onPrimary) }
+                    paceWord(s, pc)?.let { w -> Txt(if (pc?.hitsAt != null && w == "Using it fast") "$w · full in ${dur(pc.hitsAt - now)}" else w, T.small, color = MaterialTheme.colorScheme.onPrimary) }
                 }
             }
         }
@@ -446,7 +446,7 @@ fun NowScreen() {
         FunFactsCard(cost?.raw, rangeLabel(range))
         cost?.takeIf { it.days.isNotEmpty() && it.total > 0 }?.let { cc ->
             Card {
-                Txt("Cost per day · " + (if (range == 0) "last 90 days" else rangeLabel(range)), T.body.copy(fontWeight = FontWeight.SemiBold))
+                Txt("Would cost via API, per day · " + (if (range == 0) "last 90 days" else rangeLabel(range)), T.body.copy(fontWeight = FontWeight.SemiBold))
                 Spacer(Modifier.height(12.dp))
                 CostBars(cc.days)
             }
@@ -675,7 +675,7 @@ private fun pin(c: Context, s: Shape) {
 fun Row2(label: String, sub: String? = null, trailing: @Composable () -> Unit) =
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 6.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {   // the label and its switch are read together by TalkBack
         Txt(label, T.body, modifier = Modifier.weight(1f).padding(end = 4.dp))
-        if (sub != null) InfoDot(label, sub)
+        if (sub != null) { InfoDot(label, sub); Spacer(Modifier.width(8.dp)) }
         trailing()
     }
 
@@ -869,6 +869,7 @@ private fun ApiKeysCard() {
         }
         Spacer(Modifier.height(12.dp))
         Label("New key")
+        Spacer(Modifier.height(8.dp))
         ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("low" to "Low usage", "high" to "High usage", "general" to "General").forEach { (v, l) -> Chip(l, kind == v) { kind = v; shownKind = "" } } }
         Txt("Models it may use", T.small, muted = true, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
         ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp), multi = true) { listOf("haiku", "sonnet", "opus").forEach { v -> Chip(v, v in models) { if (v in models) { if (models.size > 1) models.remove(v) } else models.add(v) } } }
@@ -1084,6 +1085,7 @@ fun SettingsScreen() {
             }
             Spacer(Modifier.height(10.dp))
             Label("Style")
+            Spacer(Modifier.height(8.dp))
             ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Chip("Hearth", !Fx.m3) { Fx.m3 = false; Store.setM3(c, false) }
                 Chip("Material 3", Fx.m3) { Fx.m3 = true; Store.setM3(c, true) }

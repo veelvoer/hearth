@@ -205,18 +205,18 @@ internal fun PermissionBody(e: CallEvent, maxCommand: Dp) {
 
 /** Allow and Don't allow: big, apart, clearly different, and nothing chosen beforehand. [always] is the smaller third choice below them. */
 @Composable
-internal fun DecisionButtons(enabled: Boolean, always: String?, allow: String = "Allow", onAlways: () -> Unit, onDeny: () -> Unit, onAllow: () -> Unit) {
+internal fun DecisionButtons(enabled: Boolean, always: String?, allow: String = "Allow", risky: Boolean = false, onAlways: () -> Unit, onDeny: () -> Unit, onAllow: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(if (Fx.m3) 28.dp else 14.dp)
     val role = androidx.compose.ui.semantics.Role.Button
     val strong = T.body.copy(fontWeight = FontWeight.SemiBold)
     Column(Modifier.fillMaxWidth().alpha(if (enabled) 1f else .6f)) {
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 56.dp).clip(shape).background(cs.primary).clickable(enabled = enabled, role = role, onClick = onAllow).padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-                Text(allow, style = strong, color = cs.onPrimary, textAlign = TextAlign.Center)
+            Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 56.dp).clip(shape).then(if (risky) Modifier.border(2.dp, cs.error, shape) else Modifier.background(cs.primary)).clickable(enabled = enabled, role = role, onClick = onAllow).padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                Text(if (risky && allow == "Allow") "Allow anyway" else allow, style = strong, color = if (risky) cs.error else cs.onPrimary, textAlign = TextAlign.Center)
             }
-            Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 56.dp).clip(shape).border(2.dp, cs.outlineVariant, shape).clickable(enabled = enabled, role = role, onClick = onDeny).padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-                Text("Don't allow", style = strong, color = cs.onSurface, textAlign = TextAlign.Center)
+            Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 56.dp).clip(shape).then(if (risky) Modifier.background(cs.primary) else Modifier.border(2.dp, cs.outlineVariant, shape)).clickable(enabled = enabled, role = role, onClick = onDeny).padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                Text("Don't allow", style = strong, color = if (risky) cs.onPrimary else cs.onSurface, textAlign = TextAlign.Center)
             }
         }
         if (always != null) Box(Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, role = role, onClick = onAlways).padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
@@ -501,7 +501,7 @@ class CallActivity : ComponentActivity() {
                     Spacer(Modifier.height(16.dp))
                     if (note.value.isNotEmpty()) { Txt(note.value, T.small, color = MaterialTheme.colorScheme.error); Spacer(Modifier.height(10.dp)) }
                     val locked = Store.appLock(this@CallActivity)   // app lock on: allowing goes through the lock
-                    if (req.isNotEmpty()) DecisionButtons(!busy.value, if (locked) null else Ask.always(ask), if (locked) "Open to allow" else "Allow", onAlways = { decide("allow_always") }, onDeny = { decide("deny") }) { if (locked) openChat() else decide("allow") }
+                    if (req.isNotEmpty()) DecisionButtons(!busy.value, if (locked) null else Ask.always(ask), if (locked) "Open to allow" else "Allow", risky = Ask.risk(ask) != null, onAlways = { decide("allow_always") }, onDeny = { decide("deny") }) { if (locked) openChat() else decide("allow") }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) { TextAction("Open chat") { openChat() }; TextAction("Dismiss") { finish() } }
                 } else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().padding(32.dp),

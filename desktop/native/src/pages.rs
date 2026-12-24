@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 fn now_ms() -> f64 { chrono::Utc::now().timestamp_millis() as f64 }
 /// How far ahead (+) or under (-) the even pace a limit is, in percent points.
 fn pace(l: &Limit, window_ms: f64) -> f64 { let left = (l.resets - now_ms()).max(0.0); let used_t = (1.0 - left / window_ms).clamp(0.0, 1.0) * 100.0; l.pct - used_t }
-fn pace_word(d: f64) -> &'static str { if d > 5.0 { "Ahead of pace" } else if d < -5.0 { "Under pace" } else { "On pace" } }
+fn pace_word(d: f64) -> &'static str { if d > 5.0 { "Using it fast" } else if d < -5.0 { "Plenty left" } else { "Just about enough" } }
 
 fn row(ui: &mut Ui, t: &crate::theme::Tok, k: &str, v: &str) { ui.add_space(4.0); ui.horizontal(|ui| { ui.label(ui::muted(t, k, 13.0)); ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(v).size(13.0).color(t.on_surface))); }); }
 /// A rounded text field in the surface tones.

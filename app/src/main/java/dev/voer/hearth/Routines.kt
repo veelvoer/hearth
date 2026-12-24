@@ -83,6 +83,7 @@ fun RoutinesPage() {
         }
     }
     Label("Add a routine")
+    Spacer(Modifier.height(8.dp))
     ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         READY.forEach { (n, g, s) -> Chip(n, false) { load(JSONObject().put("add", JSONObject().put("name", n).put("goal", g).put("schedule", s).put("mode", "plan"))) } }
         Chip("My own", adding) { adding = !adding }
@@ -93,6 +94,7 @@ fun RoutinesPage() {
         Field(goal, { goal = it.take(4000) }, "What should Claude do?", singleLine = false, modifier = Modifier.heightIn(min = 96.dp))
         Spacer(Modifier.height(8.dp))
         Label("When")
+        Spacer(Modifier.height(8.dp))
         ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("07:00", "08:00", "12:00", "18:00").forEach { t -> Chip("Daily $t", everyHours == 0 && at == t) { everyHours = 0; at = t } }
             listOf(1, 6, 12).forEach { h -> Chip("Every ${h}h", everyHours == h) { everyHours = h } }

@@ -206,12 +206,12 @@ impl App {
                     if live {
                         let start = l.resets - win; let el = (now - start).clamp(1.0, win); let frac = el / win;
                         let (projected, hits) = if frac < 0.04 || l.pct <= 0.0 { (l.pct, None) } else { let p = l.pct / frac; (p, if p > 100.0 { Some(start + el * 100.0 / l.pct) } else { None }) };
-                        let d = l.pct - frac * 100.0; let word = if d > 5.0 { "Ahead of pace" } else if d < -5.0 { "Under pace" } else { "On pace" };
+                        let d = l.pct - frac * 100.0; let word = if d > 5.0 { "Using it fast" } else if d < -5.0 { "Plenty left" } else { "Just about enough" };
                         ui.horizontal_wrapped(|ui| {
-                            let c = if word == "Ahead of pace" { theme::readable(Color32::from_rgb(217, 164, 65), t.high, t.on_surface, 3.0) } else { t.ok };
+                            let c = if word == "Using it fast" { theme::readable(Color32::from_rgb(217, 164, 65), t.high, t.on_surface, 3.0) } else { t.ok };
                             let g = ui.painter().layout_no_wrap(word.into(), ui::medium(12.5), t.on_surface); let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 34.0, 26.0), Sense::hover());
                             ui.painter().rect_filled(r, Rounding::same(13.0), t.high); ui.painter().circle_filled(pos2(r.left() + 13.0, r.center().y), 3.5, c); ui.painter().galley(pos2(r.left() + 24.0, r.center().y - g.size().y / 2.0), g, t.on_surface);
-                            ui.label(ui::muted(&t, &if let Some(h) = hits { format!("Limit in {}", dur_ms(h - now)) } else if projected > 0.0 { format!("~{}% by reset", projected.min(100.0).floor() as i64) } else { String::new() }, 12.5)); });
+                            ui.label(ui::muted(&t, &if let Some(h) = hits.filter(|_| word == "Using it fast") { format!("full in {}", dur_ms(h - now)) } else if projected > 0.0 { format!("~{}% by reset", projected.min(100.0).floor() as i64) } else { String::new() }, 12.5)); });
                     }
                     if win > 86400e3 * 2.0 { for (nm, k) in [("Opus", "opus"), ("Sonnet", "sonnet")] { if let Some(x) = limit_of(&usage[k]) { let v = if x.resets > 0.0 && x.resets < now { 0.0 } else { x.pct };
                         ui.add_space(6.0); ui::row2(ui, 40.0, |ui| { ui.label(ui::muted(&t, nm, 12.5)); }, |ui| { ui.label(RichText::new(format!("{}%", v.floor() as i64)).size(12.5).color(t.on_surface)); });

@@ -566,10 +566,10 @@ impl App {
                 if a.tool == "Bash" { if let Some(why) = risk(&a.detail) { ui.horizontal(|ui| { let (r, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover()); svg::icon(ui.painter(), "triangle_alert", r.center(), 15.0, t.error); ui.add(egui::Label::new(RichText::new(why).font(ui::medium(13.0)).color(t.error)).wrap()); }); } }
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
-                    let bw = ((ui.available_width() - 24.0) / 2.0).min(170.0);
-                    if ui::button_w(ui, &t, "Allow", Kind::Filled, true, Some(bw)).clicked() { self.api.decide(a.clone(), "allow".into()); }
+                    let bw = ((ui.available_width() - 24.0) / 2.0).min(170.0); let risky = a.tool == "Bash" && risk(&a.detail).is_some();   // something that cannot be undone never gets the inviting button
+                    if ui::button_w(ui, &t, if risky { "Allow anyway" } else { "Allow" }, if risky { Kind::DangerText } else { Kind::Filled }, true, Some(bw)).clicked() { self.api.decide(a.clone(), "allow".into()); }
                     ui.add_space(16.0);
-                    if ui::button_w(ui, &t, "Don't allow", Kind::Outlined, true, Some(bw)).clicked() { self.api.decide(a.clone(), "deny".into()); }
+                    if ui::button_w(ui, &t, "Don't allow", if risky { Kind::Filled } else { Kind::Outlined }, true, Some(bw)).clicked() { self.api.decide(a.clone(), "deny".into()); }
                 });
                 // for good: smaller, and only where the server can make a rule of it
                 let always = if !a.always.is_empty() { format!("Always allow “{}”", a.always) } else if matches!(a.tool.as_str(), "Edit" | "Write" | "MultiEdit" | "NotebookEdit") { "Always allow changing files in this chat".into() } else { String::new() };

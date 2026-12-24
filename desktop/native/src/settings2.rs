@@ -126,7 +126,7 @@ impl App {
             }
             let snap = sf["snapshots"].as_bool().unwrap_or(true);
             if self.sw(ui, "Snapshot before every run", "A copy of the project folder, kept for the last 8 runs.", snap) { go(self, json!({"snapshots": !snap})); }
-            for (label, key, vals) in [("Spending limit per day", "perDay", vec![0, 5, 10, 25, 50, 100]), ("Limit per chat", "perChat", vec![0, 2, 5, 10, 25])] {
+            for (label, key, vals) in [("Limit per day (at API prices, included in your plan)", "perDay", vec![0, 5, 10, 25, 50, 100]), ("Limit per chat", "perChat", vec![0, 2, 5, 10, 25])] {
                 ui.label(ui::muted(&t, &if key == "perDay" { format!("{label} · used ${:.2}", n(bu, "usedDay")) } else { label.to_string() }, 12.5)); ui.add_space(4.0);
                 let cur = n(bu, key) as i64;
                 ui.horizontal_wrapped(|ui| { for v in vals { if ui::chip(ui, &t, &if v == 0 { "Off".to_string() } else { format!("${v}") }, cur == v).clicked() {

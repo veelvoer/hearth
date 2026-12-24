@@ -450,7 +450,8 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
         if (all.isEmpty() && lists.size < machines.size + guests.size && query.isBlank()) { Skeleton(76.dp); Skeleton(76.dp); Skeleton(76.dp) }   // the list has its shape while it loads
         if (all.isEmpty() && hits.isEmpty() && offline.size < machines.size && lists.size == machines.size + guests.size) EmptyState(if (query.isNotBlank()) "No chat matches" else if (onlyWorking) "Nothing is running" else if (onlyShared) "No shared chats yet" else "No chats yet", if (query.isNotBlank() || onlyWorking || onlyShared) null else "Tap the plus to start one.")
         if (onlyShared && query.isBlank()) androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterStart) { TextAction("Join a shared chat") { join() } }
-        if (hits.isNotEmpty()) { Label("In messages"); hits.forEach { (mm, s, snip) -> Card(Modifier.pressable { open(mm, s) }) { androidx.compose.foundation.text.selection.DisableSelection { Txt(Store.chatName(c, s.id).ifBlank { s.title }, T.body.copy(fontWeight = FontWeight.SemiBold)); Spacer(Modifier.height(2.dp)); Txt(snip, T.small, muted = true) } } } }
+        val inText = hits.filter { h -> all.none { it.second.id == h.second.id } }   // a chat already in the list by its title is not shown twice
+        if (inText.isNotEmpty()) { Label("In messages"); inText.forEach { (mm, s, snip) -> Card(Modifier.pressable { open(mm, s) }) { androidx.compose.foundation.text.selection.DisableSelection { Txt(Store.chatName(c, s.id).ifBlank { s.title }, T.body.copy(fontWeight = FontWeight.SemiBold)); Spacer(Modifier.height(2.dp)); Txt(snip, T.small, muted = true) } } } }
         // what waits for you comes first, then the same as the desktop: "Pinned", then Today / Yesterday / This week / Older
         val needPart = all.filter { (mm, s) -> needs(mm, s) }
         val pinnedPart = all.filter { (mm, s) -> !needs(mm, s) && prefsRev >= 0 && Store.pinned(c, s.id) }
@@ -482,7 +483,7 @@ private fun SessionCard(s: Sess, machine: String?, now: Long, onLong: (() -> Uni
         val name = if (s.kind == "talk") "Talk" else folder(s.cwd)
         val tint = if (systemColors()) cs.primary else listOf(Color(0xFFB04D2A), Color(0xFF3A86E8), Color(0xFF2E9A4E), Color(0xFF8E3FA8), Color(0xFF5E7A92), Color(0xFFB8821F))[Math.floorMod(name.lowercase().hashCode(), 6)]   // every project has its own color, so the list reads at a glance
         Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(tint.copy(alpha = .16f)), contentAlignment = Alignment.Center) {
-            Txt(name.take(1).uppercase(), T.title.copy(fontSize = 20.sp), color = tint)
+            Txt(name.take(1).uppercase(), T.title.copy(fontSize = 20.sp), color = androidx.compose.ui.graphics.lerp(tint, if (dark) Color.White else Color.Black, if (dark) .5f else .25f))
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
@@ -686,6 +687,7 @@ private fun NewSession(machines: List<Machine>, back: () -> Unit, start: (Machin
         }
         if (machines.size > 1) {
             Label("Where should it run?")
+            Spacer(Modifier.height(8.dp))
             ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 machines.sortedBy { it.secure }.forEach { mm -> Chip(mm.name, mm == m) { sel = mm } }
             }
@@ -694,6 +696,7 @@ private fun NewSession(machines: List<Machine>, back: () -> Unit, start: (Machin
                 LaunchedEffect(m) { Ui.newRun = "vps"; runCatching { withContext(Dispatchers.IO) { Relay.computers(m) } }.onSuccess { pcs = it.filter { x -> x.kind == "computer" } } }
                 if (pcs.isNotEmpty()) {
                     Label("Which computer should work on it?")
+                    Spacer(Modifier.height(8.dp))
                     ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         (listOf("Server" to "vps") + pcs.map { (if (it.online) "● " else "○ ") + it.name to it.id }).forEach { (l, v) -> Chip(l, Ui.newRun == v) { Ui.newRun = v } }
                     }
@@ -1078,7 +1081,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
                 Text(sess.title, style = T.h2.copy(fontSize = 17.sp, lineHeight = 21.sp), color = cs.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (working) { Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(cs.primary)); Spacer(Modifier.width(6.dp)) }
-                Txt(listOf(if (guest) "Shared by ${m.label}" else if (sess.kind == "talk") "Talk" else folder(sess.cwd), if (guest) null else m.name, if (sess.root) "root" else null, if (call != "off") "will call you" else null, if (working) "working" else null).filterNotNull().joinToString(" · "), T.small.copy(fontSize = 12.sp), muted = true, modifier = Modifier.weight(1f, fill = false), maxLines = 1)
+                Txt(listOf(if (guest) "Shared by ${m.label}" else if (sess.kind == "talk") "Talk" else folder(sess.cwd), if (guest) null else m.name, if (sess.root) "root" else null, if (call != "off") "will call you" else null, if (working) (if (asks.isNotEmpty()) "waiting for your OK" else "working") else null).filterNotNull().joinToString(" · "), T.small.copy(fontSize = 12.sp), muted = true, modifier = Modifier.weight(1f, fill = false), maxLines = 1)
                 }
             }
             if (sess.id.isNotEmpty() && sharedChat) { IconAction("people", "Shared chat settings", Alignment.CenterEnd, 40.dp) { optionsOpen = true } }
@@ -1125,7 +1128,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
         androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f).clipToBounds()) {   // press and hold on any text to select and copy it
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = list, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
             if (msgs.isEmpty() && parts.isEmpty() && sess.id.isEmpty()) item { Txt(if (sess.kind == "talk") "What's on your mind?" else "What should we build in ${folder(sess.cwd)}?", T.title, modifier = Modifier.padding(top = 24.dp)) }
-            if (msgs.isEmpty() && parts.isEmpty() && sess.id.isEmpty() && !guest && sess.kind != "talk") item { StartIdeas(input) { input = it } }
+            if (msgs.isEmpty() && parts.isEmpty() && sess.id.isEmpty() && !guest && sess.kind != "talk") item { StartIdeas(input, code = sess.cwd.isNotBlank()) { input = it } }
             itemsIndexed(msgs) { idx, msg ->
               Column((if (settled.intValue in 0..idx) Modifier.appear() else Modifier).animateItem(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (msg.role) {
@@ -1173,7 +1176,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
                 }
                 if (sq.second.isEmpty()) Skeleton(24.dp) else if (sq.third) Txt(sq.second, T.small, color = MaterialTheme.colorScheme.primary) else MarkdownText(sq.second)
             } } }
-            if (working) item { WorkingIndicator() }
+            if (working) item { if (asks.isNotEmpty()) Txt("Claude waits for your answer below.", T.small, muted = true) else WorkingIndicator() }
             if (!working && sess.id.isNotEmpty() && msgs.lastOrNull { it.role != "meta" }?.role == "assistant" && parts.any { it.tool && it.name in setOf("Edit", "Write", "MultiEdit", "NotebookEdit") }) item {
                 ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Chip("Open a PR", false) { input = "Open a pull request with these changes."; send() }
@@ -1362,7 +1365,7 @@ private fun PermDock(m: Machine, a: CallEvent, hideKeyboard: Boolean, done: (Str
         Column(Modifier.fillMaxWidth().clip(shape).background(cs.surfaceVariant).border(1.dp, cs.primary, shape).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             PermissionBody(a, if (typing) 88.dp else (tall * 0.24f).dp)
             err?.let { Txt(it, T.small, color = cs.error) }
-            DecisionButtons(!busy, Ask.always(a), onAlways = { decide("allow_always") }, onDeny = { decide("deny") }) { decide("allow") }
+            DecisionButtons(!busy, Ask.always(a), risky = Ask.risk(a) != null, onAlways = { decide("allow_always") }, onDeny = { decide("deny") }) { decide("allow") }
         }
     }
 }
