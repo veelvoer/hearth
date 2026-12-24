@@ -13,12 +13,14 @@ const RANGES: [(u32, &str); 6] = [(1, "Today"), (7, "7 days"), (14, "14 days"), 
 const FAM: [(&str, &str); 4] = [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("other", "Other")];
 const WD_FULL: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 fn now_ms() -> f64 { chrono::Utc::now().timestamp_millis() as f64 }
-fn fam_color(t: &Tok, k: &str) -> Color32 { match k { "opus" => t.primary, "sonnet" => Color32::from_rgb(217, 164, 65), "haiku" => Color32::from_rgb(106, 155, 204), _ => Color32::from_rgb(156, 154, 146) } }
-fn money(v: f64) -> String { if v >= 100.0 { format!("${}", v.round() as i64) } else if v >= 1.0 { format!("${v:.2}") } else if v > 0.0 && v < 0.01 { format!("${v:.3}") } else { format!("${v:.2}") } }
+/// Four colours that stay apart from each other and from the card (3:1), dark and light.
+fn fam_color(t: &Tok, k: &str) -> Color32 { let c = match (k, t.dark) { ("opus", _) => t.primary, ("sonnet", true) => Color32::from_rgb(217, 164, 65), ("sonnet", false) => Color32::from_rgb(168, 116, 16), ("haiku", true) => Color32::from_rgb(106, 155, 204), ("haiku", false) => Color32::from_rgb(62, 112, 163), (_, true) => Color32::from_rgb(156, 154, 146), _ => Color32::from_rgb(118, 113, 102) }; theme::readable(c, t.container, t.on_surface, 3.0) }
+/// "$0.27": always cents, the same way everywhere.
+pub fn money(v: f64) -> String { if v >= 100.0 { format!("${}", v.round() as i64) } else if v > 0.0 && v < 0.005 { "under $0.01".into() } else { format!("${v:.2}") } }
 fn fmt_n(v: f64) -> String { if v >= 1e9 { format!("{:.1}B", v / 1e9) } else if v >= 1e6 { format!("{:.1}M", v / 1e6) } else if v >= 1e3 { format!("{:.0}k", v / 1e3) } else { format!("{}", v.round() as i64) } }
 fn fmt_big(v: f64) -> String { if v >= 1e9 { format!("{:.1}B", v / 1e9) } else if v >= 1e6 { format!("{:.1}M", v / 1e6) } else if v >= 1e3 { format!("{:.1}k", v / 1e3) } else { format!("{}", v.round() as i64) } }
 fn dur_ms(ms: f64) -> String { let m = (ms / 60000.0).max(0.0) as i64; if m < 60 { format!("{m}m") } else if m < 1440 { format!("{}h {}m", m / 60, m % 60) } else { format!("{}d {}h", m / 1440, (m % 1440) / 60) } }
-fn at_time(ms: f64, week: bool) -> String { chrono::DateTime::from_timestamp_millis(ms as i64).map(|d| d.with_timezone(&chrono::Local).format(if week { "%a %I:%M %p" } else { "%I:%M %p" }).to_string()).unwrap_or_default() }
+fn at_time(ms: f64, week: bool) -> String { ui::time_of(ms, week) }
 fn greeting() -> &'static str { let h = chrono::Local::now().format("%H").to_string().parse::<u32>().unwrap_or(12); if h < 5 { "Late night" } else if h < 12 { "Good morning" } else if h < 18 { "Good afternoon" } else { "Good evening" } }
 
 /// 1 .. n columns of the given widths (stacked when the page is narrow).
@@ -72,6 +74,7 @@ impl App {
         ui::lap("before");
         let hidden: Vec<String> = self.nm_s("home-hide").map(|v| v.split(',').map(|x| x.trim().to_string()).collect()).unwrap_or_default();
         let hid = |k: &str| hidden.iter().any(|x| x == k);
+        if let Ok(v) = self.val("test_scroll").parse::<f32>() { self.form.remove("test_scroll"); ui.ctx().data_mut(|d| d.insert_temp(Id::new("test_scroll"), v)); }
         page(ui, "home", |ui| {
             ui::lap("page");
             // last week at a glance, on Monday and Tuesday
@@ -89,16 +92,14 @@ impl App {
             ui::lap("recap");
             // greeting
             let sess_n = sessions.len(); let _ = sess_n;
-            ui::row2(ui, 100.0, |ui| {
+            ui::row2(ui, 120.0, |ui| {
                 let g = if self.flag("hello", false) { hello_word() } else { format!("{}.", greeting()) };
-                ui.label(RichText::new(g).font(ui::medium(44.0)).color(t.on_surface));
-                ui.label(RichText::new(format!("{}{}", chrono::Local::now().format("%A, %B %-d"), if plan_name.is_empty() { String::new() } else { format!("  ·  Claude {plan_name}") })).size(14.5).color(t.on_variant));
-            }, |ui| { if ui::icon_button(ui, &t, "refresh_cw", "Refresh the numbers now", Kind::Text, true).clicked() { let a = self.api.clone(); std::thread::spawn(move || { a.load_usage(); a.load_home(); }); } });
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                if !online { let (r, _) = ui.allocate_exact_size(vec2(160.0, 26.0), Sense::hover()); ui.painter().rect_filled(r, Rounding::same(13.0), t.high); ui.painter().circle_filled(pos2(r.left() + 14.0, r.center().y), 4.0, Color32::from_rgb(217, 164, 65)); ui.painter().text(pos2(r.left() + 26.0, r.center().y), egui::Align2::LEFT_CENTER, "Server unreachable", egui::FontId::proportional(12.5), t.on_surface); }
-                if usage["at"].is_number() { ui.label(ui::muted(&t, &format!("Usage updated {}", ui::ago_long(n(&usage, "at"))), 12.5)); }
-            });
+                ui.label(RichText::new(g).font(ui::medium(38.0)).color(t.on_surface));
+                ui.label(RichText::new(format!("{}{}", chrono::Local::now().format("%A, %B %-d"), if plan_name.is_empty() { String::new() } else { format!("  ·  Claude {plan_name}") }) + (if usage["at"].is_number() { format!("  ·  updated {}", ui::ago_long(n(&usage, "at"))) } else { String::new() }).as_str()).size(14.5).color(t.on_variant));
+            }, |ui| { if ui::icon_text(ui, &t, "refresh_cw", "Refresh", false).clicked() { let a = self.api.clone(); std::thread::spawn(move || { a.load_usage(); a.load_home(); }); } });
+            if !online { ui.add_space(8.0); ui.horizontal_wrapped(|ui| {
+                { let (r, _) = ui.allocate_exact_size(vec2(160.0, 26.0), Sense::hover()); ui.painter().rect_filled(r, Rounding::same(13.0), t.high); ui.painter().circle_filled(pos2(r.left() + 14.0, r.center().y), 4.0, Color32::from_rgb(217, 164, 65)); ui.painter().text(pos2(r.left() + 26.0, r.center().y), egui::Align2::LEFT_CENTER, "Server unreachable", egui::FontId::proportional(12.5), t.on_surface); }
+            }); }
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| { ui.label(ui::muted(&t, "Show", 12.5)); for (v, l) in RANGES { if ui::chip(ui, &t, l, hr == v).clicked() { self.set_setting("homeRange", json!(v)); self.api.range.store(v, Ordering::Relaxed); let a = self.api.clone(); std::thread::spawn(move || a.load_home()); } } });
             ui.add_space(14.0);
@@ -194,12 +195,12 @@ impl App {
         let t = self.t; let now = now_ms();
         ui::card(ui, &t, t.container, R_L, 22.0, |ui| { ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                let pct = l.as_ref().map(|l| if l.resets > 0.0 && l.resets < now { 0.0 } else { l.pct }).unwrap_or(0.0);
+                let pct = l.as_ref().map(|l| if l.resets > 0.0 && l.resets < now { 0.0 } else { l.pct });
                 ui::ring(ui, &t, Id::new(("ring", name)), pct, 150.0);
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new(name).font(ui::medium(17.0)).color(t.on_surface)); ui.add_space(4.0);
-                    let Some(l) = l else { ui.label(ui::muted(&t, "No data yet", 13.0)); return; };
+                    let Some(l) = l else { ui.label(ui::muted(&t, "Send Claude a message and your limit shows up here.", 13.5)); return; };
                     let live = l.resets > now;
                     ui.horizontal_wrapped(|ui| { ui.label(RichText::new(if live { format!("Resets in {}", dur_ms(l.resets - now)) } else { "Fresh window".into() }).size(14.5).color(t.on_surface)); if live { ui.label(ui::muted(&t, &format!("· {}", at_time(l.resets, win > 86400e3 * 2.0)), 12.0)); } });
                     if live {
@@ -207,7 +208,7 @@ impl App {
                         let (projected, hits) = if frac < 0.04 || l.pct <= 0.0 { (l.pct, None) } else { let p = l.pct / frac; (p, if p > 100.0 { Some(start + el * 100.0 / l.pct) } else { None }) };
                         let d = l.pct - frac * 100.0; let word = if d > 5.0 { "Ahead of pace" } else if d < -5.0 { "Under pace" } else { "On pace" };
                         ui.horizontal_wrapped(|ui| {
-                            let c = if word == "Ahead of pace" { Color32::from_rgb(217, 164, 65) } else { t.ok };
+                            let c = if word == "Ahead of pace" { theme::readable(Color32::from_rgb(217, 164, 65), t.high, t.on_surface, 3.0) } else { t.ok };
                             let g = ui.painter().layout_no_wrap(word.into(), ui::medium(12.5), t.on_surface); let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 34.0, 26.0), Sense::hover());
                             ui.painter().rect_filled(r, Rounding::same(13.0), t.high); ui.painter().circle_filled(pos2(r.left() + 13.0, r.center().y), 3.5, c); ui.painter().galley(pos2(r.left() + 24.0, r.center().y - g.size().y / 2.0), g, t.on_surface);
                             ui.label(ui::muted(&t, &if let Some(h) = hits { format!("Limit in {}", dur_ms(h - now)) } else if projected > 0.0 { format!("~{}% by reset", projected.min(100.0).floor() as i64) } else { String::new() }, 12.5)); });
@@ -222,76 +223,65 @@ impl App {
     }
 
     // ───────── the week, day by day ─────────
+    /// Seven columns of the same width, oldest day first: what a day used (filled) and what it may use (outlined). Drag inside a column, or choose a day and press − and +.
     fn week_plan(&mut self, ui: &mut Ui, p: &Value) {
         let t = self.t;
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::row2(ui, 190.0, |ui| { ui.label(ui::label_m(&t, "Your week, day by day", 13.5).color(t.on_variant)); }, |ui| { if p["days"].is_array() { ui.label(ui::muted(&t, "Drag a handle to plan a day", 12.5)); } });
-            ui.add_space(6.0);
+            ui.label(ui::label_m(&t, "Your week, day by day", 13.5).color(t.on_variant)); ui.add_space(4.0);
             if p.is_null() { ui.label(ui::muted(&t, "Loading…", 13.0)); return; }
             if let Some(e) = p["_error"].as_str() { ui.label(RichText::new(e).size(13.0).color(t.error)); return; }
             if p["unavailable"].is_string() { ui.label(ui::muted(&t, &s(p, "unavailable"), 13.0)); return; }
-            let days = arr(&p["days"]); if days.is_empty() { ui.label(ui::muted(&t, "No weekly reading yet.", 13.0)); return; }
+            let days = week_days(&arr(&p["days"])); if days.is_empty() { ui.label(ui::muted(&t, "No weekly reading yet.", 13.0)); return; }
+            let left = n(p, "left");
+            ui.add(egui::Label::new(RichText::new(week_line(n(p, "used"), left, n(p, "end"), now_ms())).font(ui::medium(18.0)).color(t.on_surface)).wrap()); ui.add_space(12.0);
             if let Some(t0) = self.wp_hold { if std::sync::Arc::as_ptr(&self.d("weekplan")) as usize != self.wp_ptr || t0.elapsed().as_secs() > 6 { self.wp_hold = None; self.wp_drag = None; } else { ui.ctx().request_repaint_after(std::time::Duration::from_millis(60)); } }
-            let mut planned: Vec<f64> = days.iter().map(|d| n(d, "planned").max(0.0)).collect();
-            if let Some((k, v)) = self.wp_drag.filter(|(k, _)| *k < days.len()) { // the days after the dragged handle share what is left, evenly
-                let before: f64 = planned[..k].iter().sum(); planned[k] = v;
-                let fixed_after: f64 = (k + 1..days.len()).filter(|i| b(&days[*i], "fixed") && s(&days[*i], "state") != "past").map(|i| planned[i]).sum();
-                let free: Vec<usize> = (k + 1..days.len()).filter(|i| !b(&days[*i], "fixed") && s(&days[*i], "state") != "past").collect();
-                let rest = (100.0 - before - v - fixed_after).max(0.0); for i in &free { planned[*i] = rest / free.len().max(1) as f64; } }
-            let w = ui.available_width(); let (r0, _) = ui.allocate_exact_size(vec2(w, 58.0), Sense::hover()); let bar = r0;
-            let tint = theme::mix(t.primary, t.container, 24.0);
-            let mut at = 0.0f64; let mut centers = vec![]; let mut bounds = vec![];
+            let real: Vec<f64> = days.iter().map(|d| d.planned).collect(); let mut planned = real.clone();
+            if let Some((k, v)) = self.wp_drag.filter(|(k, _)| *k < days.len()) { planned = week_share(&days, left, k, v); }
+            // the height of a column: the biggest day fills it (it stands still while you drag)
+            let top = days.iter().zip(&real).map(|(d, v)| v.max(d.used)).fold(20.0, f64::max) * 1.08;
+            let (w, h, gap) = (ui.available_width(), 132.0f32, 8.0f32); let cw = (w - gap * 6.0) / 7.0; let mut drag_end: Option<(usize, f64)> = None;
+            let (area, _) = ui.allocate_exact_size(vec2(w, 22.0 + h + 28.0), Sense::hover()); let (y0, y1) = (area.top() + 22.0, area.top() + 22.0 + h);
+            let tint = theme::mix(t.primary, t.container, 22.0);
             for (k, d) in days.iter().enumerate() {
-                let wv = planned[k]; let x0 = bar.left() + (at / 100.0) as f32 * w; let x1 = bar.left() + ((at + wv) / 100.0) as f32 * w;
-                let seg = egui::Rect::from_min_max(pos2(x0 + if k == 0 { 0.0 } else { 1.0 }, bar.top()), pos2(x1 - if k == days.len() - 1 { 0.0 } else { 1.0 }, bar.bottom()));
-                let rd = Rounding { nw: if k == 0 { 16.0 } else { 3.0 }, sw: if k == 0 { 16.0 } else { 3.0 }, ne: if k == days.len() - 1 { 16.0 } else { 3.0 }, se: if k == days.len() - 1 { 16.0 } else { 3.0 } };
-                if seg.width() > 0.5 {
-                    ui.painter().rect_filled(seg, rd, tint);
-                    let u = if wv > 0.0 { (n(d, "used") / wv).clamp(0.0, 1.0) as f32 } else { 0.0 };
-                    if u > 0.0 { ui.painter().rect_filled(egui::Rect::from_min_size(seg.min, vec2(seg.width() * u, seg.height())), rd, t.primary); }
-                    if s(d, "state") == "today" || b(d, "fixed") { ui.painter().rect_stroke(seg, rd, egui::Stroke::new(1.5, if b(d, "fixed") { t.on_surface.gamma_multiply(0.6) } else { t.primary })); }
-                }
-                centers.push((x0 + x1) / 2.0); bounds.push(x1); at += wv;
-            }
-            // the handles between two days
-            let mut drag_end: Option<(usize, f64)> = None;
-            for k in 0..days.len().saturating_sub(1) { let d = &days[k]; if s(d, "state") == "past" || b(d, "start") { continue; }
-                let kr = egui::Rect::from_center_size(pos2(bounds[k], bar.center().y), vec2(24.0, 40.0)); let id = Id::new(("wpknob", k));
-                let resp = ui.interact(kr, id, Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
-                if resp.dragged() { if let Some(pp) = resp.interact_pointer_pos() { let before: f64 = (0..k).map(|i| n(&days[i], "planned")).sum(); let xp = ((pp.x - bar.left()) / w * 100.0) as f64;
-                    let v = (((xp - before).clamp(n(d, "used"), 100.0 - before)) * 2.0).round() / 2.0; self.wp_drag = Some((k, v)); } }
+                let x = area.left() + k as f32 * (cw + gap); let col = egui::Rect::from_min_max(pos2(x, area.top()), pos2(x + cw, area.bottom())); let sel = self.wp_sel == Some(d.wd) && !d.past;
+                let resp = ui.interact(col, Id::new(("wpcol", k)), if d.past { Sense::hover() } else { Sense::click_and_drag() });
+                if sel || (!d.past && resp.hovered()) { ui.painter().rect_filled(col.expand2(vec2(3.0, 3.0)), Rounding::same(12.0), if sel { t.highest } else { t.high }); }
+                let bw = cw.min(72.0); let bx = col.center().x - bw / 2.0; let yy = |v: f64| y1 - (h * (v / top).clamp(0.0, 1.0) as f32); let r8 = Rounding::same(7.0);
+                let v = if d.past { d.used } else { planned[k] };
+                if !d.past && v > 0.0 { let r = egui::Rect::from_min_max(pos2(bx, yy(v).min(y1 - 4.0)), pos2(bx + bw, y1)); ui.painter().rect(r, r8, tint, egui::Stroke::new(1.5, t.outline)); }
+                if d.used > 0.0 { let r = egui::Rect::from_min_max(pos2(bx, yy(d.used).min(y1 - 4.0)), pos2(bx + bw, y1)); ui.painter().rect_filled(r, r8, t.primary); }
+                ui.painter().line_segment([pos2(bx, y1), pos2(bx + bw, y1)], egui::Stroke::new(if d.today { 3.0 } else { 1.5 }, if d.today { t.primary } else { t.outline }));
+                let lab = if d.past && d.used <= 0.0 { "0%".to_string() } else { pct_s(v) };
+                ui.painter().text(pos2(col.center().x, yy(v.max(d.used)).min(y1 - 4.0) - 10.0), egui::Align2::CENTER_CENTER, lab, ui::medium(13.0), if d.past { t.on_variant } else { t.on_surface });
+                ui.painter().text(pos2(col.center().x, y1 + 15.0), egui::Align2::CENTER_CENTER, if d.today && cw > 58.0 { "Today".to_string() } else { WD_FULL[d.wd as usize % 7][..3].to_string() }, if d.today { ui::medium(13.0) } else { egui::FontId::proportional(13.0) }, if d.past { t.on_variant } else { t.on_surface });
+                if d.fixed { ui.painter().circle_filled(pos2(col.center().x, y1 + 26.0), 2.5, t.primary); }
+                if d.past { continue; }
+                if resp.drag_started() { self.wp_sel = Some(d.wd); ui.ctx().data_mut(|m| m.insert_temp(Id::new("wp_from"), planned[k] as f32)); }
+                if resp.dragged() { let from = ui.ctx().data(|m| m.get_temp::<f32>(Id::new("wp_from"))).unwrap_or(planned[k] as f32); let origin = ui.input(|i| i.pointer.press_origin()).map(|p| p.y); if let (Some(o), Some(pp)) = (origin, resp.interact_pointer_pos()) {
+                    let v = (from as f64 + ((o - pp.y) / h) as f64 * top).clamp(d.used, d.used + left).round(); self.wp_drag = Some((k, v)); } }
                 if resp.drag_stopped() { drag_end = self.wp_drag; }
-                ui.painter().rect_filled(kr, Rounding::same(12.0), t.lowest); for dx in [-2.5f32, 2.5] { ui.painter().line_segment([pos2(kr.center().x + dx, kr.center().y - 7.0), pos2(kr.center().x + dx, kr.center().y + 7.0)], egui::Stroke::new(1.6, t.on_surface.gamma_multiply(if resp.hovered() || resp.dragged() { 1.0 } else { 0.7 }))); }
-                if resp.dragged() { if let Some((_, v)) = self.wp_drag { ui.painter().text(pos2(bounds[k], bar.top() - 10.0), egui::Align2::CENTER_BOTTOM, format!("{} {}%", WD_FULL[n(d, "wd") as usize % 7], v), ui::medium(12.5), t.on_surface); } } }
-            if let Some((k, v)) = drag_end.filter(|(k, _)| *k < days.len()) { self.wp_post(n(&days[k], "wd"), json!(v)); }
-            // the names under their own piece of the bar; names that would touch step down a line
-            let mut last = [-1e9f32; 3]; let mut rows = 1usize; let mut label_rects = vec![];
-            for (k, d) in days.iter().enumerate() { let c = centers[k]; let mut r = 0; while r < 2 && c - last[r] < 46.0 { r += 1; } last[r] = c; rows = rows.max(r + 1);
-                label_rects.push(egui::Rect::from_center_size(pos2(c, bar.bottom() + 8.0 + r as f32 * 40.0 + 20.0), vec2(46.0, 38.0))); let _ = d; }
-            ui.add_space(8.0); let (_, _) = ui.allocate_exact_size(vec2(w, rows as f32 * 40.0 + 4.0), Sense::hover());
-            for (k, d) in days.iter().enumerate() {
-                let lr = label_rects[k]; let past = s(d, "state") == "past" || b(d, "start"); let wd = n(d, "wd") as i64; let sel = self.wp_sel == Some(wd);
-                let resp = ui.interact(lr, Id::new(("wplabel", k)), if past { Sense::hover() } else { Sense::click() });
-                if sel || resp.hovered() { ui.painter().rect_filled(lr, Rounding::same(10.0), if sel { t.secondary_container } else { t.on_surface.gamma_multiply(0.06) }); }
-                let nm = format!("{}{}", s(d, "name"), if b(d, "fixed") { " •" } else { "" });
-                ui.painter().text(pos2(lr.center().x, lr.top() + 11.0), egui::Align2::CENTER_CENTER, nm, ui::medium(12.0), if past { t.on_variant } else { t.on_surface });
-                ui.painter().text(pos2(lr.center().x, lr.top() + 27.0), egui::Align2::CENTER_CENTER, format!("{}%", if past { n(d, "used") } else { planned[k] }), ui::medium(12.0), if past { t.on_variant } else { t.on_surface });
-                if !past && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.wp_sel = if sel { None } else { Some(wd) }; }
+                if resp.on_hover_cursor(egui::CursorIcon::ResizeVertical).clicked() { self.wp_sel = if sel { None } else { Some(d.wd) }; }
             }
+            if let Some((k, v)) = drag_end.filter(|(k, _)| *k < days.len()) { self.wp_post(days[k].wd as f64, json!(v)); }
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| { for (c, l) in [(t.primary, "Used"), (tint, "Planned")] { let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover()); ui.painter().rect(r, Rounding::same(3.0), c, egui::Stroke::new(1.0, t.outline)); ui.label(ui::muted(&t, l, 12.5)); ui.add_space(8.0); }
+                if days.iter().any(|d| d.fixed) { let (r, _) = ui.allocate_exact_size(vec2(8.0, 12.0), Sense::hover()); ui.painter().circle_filled(r.center(), 2.5, t.primary); ui.label(ui::muted(&t, "Set by you. The other days share the rest.", 12.5)); } });
             ui.add_space(6.0);
-            ui.label(ui::muted(&t, &format!("{}% left{}.", n(p, "left"), if n(p, "autoDays") > 0.0 { format!(" · the {} day{} without a pin share it evenly, {}% each", n(p, "autoDays"), if n(p, "autoDays") > 1.0 { "s" } else { "" }, n(p, "autoEach")) } else { String::new() }), 12.0));
-            ui.horizontal_wrapped(|ui| { for (c, l) in [(t.primary, "Already used"), (tint, "Planned")] { let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover()); ui.painter().rect_filled(r, Rounding::same(3.0), c); ui.label(ui::muted(&t, l, 12.0)); ui.add_space(8.0); } ui.label(ui::muted(&t, "• pinned by you", 12.0)); });
-            if let Some(wd) = self.wp_sel { if let Some(d) = days.iter().find(|d| n(d, "wd") as i64 == wd) { if s(d, "state") != "past" && !b(d, "start") {
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(format!("{}: share of the whole week", WD_FULL[wd as usize % 7])).size(13.0).color(t.on_surface));
-                    if !self.form.contains_key("wp_val") { self.form.insert("wp_val".into(), format!("{}", if b(d, "fixed") { n(d, "target") } else { n(d, "planned").round() })); }
-                    let mut v = self.val("wp_val"); ui.add(egui::TextEdit::singleline(&mut v).desired_width(70.0)); self.form.insert("wp_val".into(), v);
-                    ui.label(ui::muted(&t, "%", 13.0));
-                                        if ui::button(ui, &t, "Pin", Kind::Filled, true).clicked() { if let Ok(x) = self.val("wp_val").trim().parse::<f64>() { if (0.0..=100.0).contains(&x) { self.wp_post(wd as f64, json!(x)); self.wp_sel = None; self.form.remove("wp_val"); } } }
-                    if b(d, "fixed") && ui::button(ui, &t, "Share evenly", Kind::Outlined, true).clicked() { self.wp_post(wd as f64, Value::Null); self.wp_sel = None; self.form.remove("wp_val"); }
-                    if ui::button(ui, &t, "Close", Kind::Outlined, true).clicked() { self.wp_sel = None; self.form.remove("wp_val"); }
-                }); } } }
+            match self.wp_sel.and_then(|wd| days.iter().position(|d| d.wd == wd && !d.past)) {
+                None => { ui.label(ui::muted(&t, "To plan a day, press it, or drag its column up or down.", 13.0)); }
+                Some(k) => { let d = &days[k]; let cur = planned[k];
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(ui::label_m(&t, &format!("{} may use", if d.today { "Today" } else { WD_FULL[d.wd as usize % 7] }), 14.0));
+                        // steps of five, on the fives
+                        let (lo, hi) = (d.used, d.used + left); let mut set = None;
+                        if ui::icon_button(ui, &t, "minus", "Less", Kind::Tonal, cur > lo + 0.05).clicked() { set = Some((((cur - 0.05) / 5.0).floor() * 5.0).max(lo)); }
+                        let (r, _) = ui.allocate_exact_size(vec2(52.0, 40.0), Sense::hover()); ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, pct_s(cur), ui::medium(18.0), t.on_surface);
+                        if ui::icon_button(ui, &t, "plus", "More", Kind::Tonal, cur < hi - 0.05).clicked() { set = Some((((cur + 0.05) / 5.0).ceil() * 5.0).min(hi)); }
+                        ui.label(ui::muted(&t, "of the week", 13.0));
+                        if let Some(v) = set { self.wp_drag = Some((k, v)); self.wp_post(d.wd as f64, json!((v * 10.0).round() / 10.0)); }
+                        if d.fixed && ui::button(ui, &t, "Share evenly again", Kind::Text, true).clicked() { self.wp_post(d.wd as f64, Value::Null); }
+                    }); }
+            }
         });
     }
 
@@ -307,7 +297,7 @@ impl App {
             ui.add_space(6.0);
             let first = n(tt, "first"); let since = chrono::DateTime::from_timestamp_millis(first as i64).map(|d| d.format("since %-d %b %Y").to_string()).unwrap_or_default();
             let tiles: Vec<(&str, String, String)> = vec![
-                ("API value", money(n(tt, "cost")), "what it would cost per token".into()), ("Tokens used", fm(n(tt, "tokens")), format!("{} written · {} read fresh", fm(n(tt, "out")), fm(n(tt, "in") + n(tt, "cw")))),
+                ("API value", money(n(tt, "cost")), "included in your plan, this is what the API would cost".into()), ("Tokens used", fm(n(tt, "tokens")), format!("{} written · {} read fresh", fm(n(tt, "out")), fm(n(tt, "in") + n(tt, "cw")))),
                 ("Cached reads", fm(n(tt, "cr")), format!("saved about {}", money(n(tt, "cacheSaved")))), ("Sessions", format!("{}", n(tt, "sessions") as i64), format!("{} active days", n(tt, "activeDays") as i64)),
                 ("Messages", fm(n(tt, "messages")), format!("{} prompts from you", n(tt, "prompts") as i64)), ("Longest streak", format!("{} {}", n(tt, "longestStreak") as i64, if n(tt, "longestStreak") == 1.0 { "day" } else { "days" }), if n(tt, "currentStreak") > 0.0 { format!("now {}", n(tt, "currentStreak") as i64) } else { "not today".into() }),
                 ("Favorite model", if s(r, "favorite").is_empty() { "–".into() } else { s(r, "favorite") }, arr(&r["models"]).first().map(|m| format!("{}% of the cost", (n(m, "cost") / n(tt, "cost").max(0.0001) * 100.0).round() as i64)).unwrap_or_default()),
@@ -329,7 +319,7 @@ impl App {
                 ("By project", arr(&r["projects"]).iter().take(6).map(|p| (s(p, "cwd").trim_end_matches('/').rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/"), n(p, "cost"), format!("{} tok · {} chats", fm(n(p, "tokens")), n(p, "sessions") as i64), n(p, "cost"))).collect())];
             for (title, list) in rows { if list.is_empty() { continue; } ui.label(ui::muted(&t, title, 12.5)); ui.add_space(4.0);
                 for (name, cost, sub, _) in list { ui.horizontal(|ui| { let (nr, _) = ui.allocate_exact_size(vec2(130.0, 22.0), Sense::hover()); ui::fit_text(ui.painter(), pos2(nr.left(), nr.center().y), egui::Align2::LEFT_CENTER, &name, egui::FontId::proportional(13.0), t.on_surface, 126.0);
-                    let wbar = (ui.available_width() - 250.0).clamp(30.0, 400.0); let (br, _) = ui.allocate_exact_size(vec2(wbar, 8.0), Sense::hover()); ui.painter().rect_filled(br, Rounding::same(4.0), t.highest);
+                    let wbar = (ui.available_width() - 250.0).clamp(30.0, 400.0); let (br, _) = ui.allocate_exact_size(vec2(wbar, 8.0), Sense::hover()); ui.painter().rect(br, Rounding::same(4.0), t.highest, egui::Stroke::new(1.0, t.outline_variant));
                     ui.painter().rect_filled(egui::Rect::from_min_size(br.min, vec2(br.width() * (cost / total.max(0.0001)).clamp(0.02, 1.0) as f32, 8.0)), Rounding::same(4.0), t.primary);
                     ui.label(ui::muted(&t, &sub, 11.5)); ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(money(cost)).font(ui::medium(13.0)).color(t.on_surface))); }); } ui.add_space(8.0); }
             ui.label(ui::muted(&t, &s(r, "note"), 11.5));
@@ -401,6 +391,34 @@ impl App {
     }
 }
 
+/// One column of the week.
+#[derive(Clone, Debug)]
+struct WDay { wd: i64, used: f64, planned: f64, past: bool, today: bool, fixed: bool }
+/// Seven days: when the week resets in the middle of a day, that weekday comes twice (its last hours first, its first hours at the end); they are one column, at the end.
+fn week_days(l: &[Value]) -> Vec<WDay> {
+    let mut out: Vec<WDay> = vec![]; let mut early = 0.0; let mut early_wd = -1;
+    for d in l { let x = WDay { wd: n(d, "wd") as i64, used: n(d, "used"), planned: n(d, "planned").max(0.0), past: s(d, "state") == "past", today: s(d, "state") == "today", fixed: b(d, "fixed") };
+        if b(d, "start") && l.len() > 7 && x.past { early = x.used; early_wd = x.wd; continue; }
+        out.push(x); }
+    if early > 0.0 { if let Some(d) = out.iter_mut().rev().find(|d| d.wd == early_wd) { d.used += early; d.planned += early; } }
+    out
+}
+/// While a day is dragged: that day gets `v`, the days nobody set share what is left, in the same proportions as before.
+fn week_share(days: &[WDay], left: f64, k: usize, v: f64) -> Vec<f64> {
+    let mut out: Vec<f64> = days.iter().map(|d| d.planned).collect(); let more = |d: &WDay| (d.planned - d.used).max(0.0);
+    let fixed: f64 = days.iter().enumerate().filter(|(i, d)| *i != k && !d.past && d.fixed).map(|(_, d)| more(d)).sum();
+    let free: Vec<usize> = days.iter().enumerate().filter(|(i, d)| *i != k && !d.past && !d.fixed).map(|(i, _)| i).collect();
+    let rest = (left - fixed - (v - days[k].used)).max(0.0); let sum: f64 = free.iter().map(|i| more(&days[*i])).sum();
+    out[k] = v; for i in &free { out[*i] = days[*i].used + if sum > 0.0 { rest * more(&days[*i]) / sum } else { rest / free.len() as f64 }; }
+    out
+}
+fn pct_s(v: f64) -> String { format!("{}%", v.round() as i64) }
+/// "You used 61% this week. 39% left until Sunday."
+fn week_line(used: f64, left: f64, end: f64, now: f64) -> String {
+    let day = |ms: f64| chrono::DateTime::from_timestamp_millis(ms as i64).map(|d| d.with_timezone(&chrono::Local)); let when = match (day(end), day(now)) { (Some(e), Some(n)) if e.date_naive() == n.date_naive() => format!("today {}", ui::time_of(end, false)), (Some(e), _) => e.format("%A").to_string(), _ => "the reset".into() };
+    if left <= 0.0 { format!("You used all of this week. It starts again {}{when}.", if when.starts_with("today") { "" } else { "on " }) } else { format!("You used {} this week. {} left until {when}.", pct_s(used), pct_s(left)) }
+}
+
 fn limit_of(v: &Value) -> Option<api::Limit> { v.is_object().then(|| api::Limit { pct: n(v, "pct"), resets: n(v, "resetsAt") }) }
 fn hello_word() -> String {
     const H: [&str; 12] = ["Hello!", "Olá!", "Hola!", "Bonjour!", "Ciao!", "Hallo!", "Hej!", "Merhaba!", "Salut!", "Namaste!", "Konnichiwa!", "Hei!"];
@@ -409,4 +427,21 @@ fn hello_word() -> String {
 fn pep_line() -> &'static str {
     const P: [&str; 8] = ["You are doing better than you think.", "Small steps still count.", "One thing at a time. You got this.", "Take a sip of water and carry on.", "Good work does not have to be loud.", "Ship it, then rest.", "Today is a good day to finish something.", "Breathe. The tests will pass."];
     let d = chrono::Local::now().format("%j").to_string().parse::<usize>().unwrap_or(0); P[d % P.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample() -> Vec<Value> { let d = |wd: i32, st: &str, used: f64, planned: f64, start: bool| json!({"wd": wd, "state": st, "used": used, "planned": planned, "fixed": false, "start": start});
+        vec![d(0, "past", 3.0, 3.0, true), d(1, "past", 0.0, 0.0, false), d(2, "past", 0.0, 0.0, false), d(3, "past", 0.0, 0.0, false), d(4, "today", 58.0, 66.7, false), d(5, "future", 0.0, 13.0, false), d(6, "future", 0.0, 13.0, false), d(0, "future", 0.0, 4.3, false)] }
+    #[test]
+    fn a_week_is_always_seven_columns() { let w = week_days(&sample()); assert_eq!(w.len(), 7); assert_eq!(w[0].wd, 1); assert_eq!((w[6].wd, w[6].used), (0, 3.0)); assert!((w[6].planned - 7.3).abs() < 1e-9); }
+    #[test]
+    fn a_dragged_day_takes_from_the_others() {
+        let w = week_days(&sample()); let p = week_share(&w, 39.0, 4, 25.0); assert_eq!(p[4], 25.0);
+        let rest: f64 = p.iter().zip(&w).map(|(v, d)| v - d.used).sum(); assert!((rest - 39.0).abs() < 1e-6, "{rest}"); assert!(p[3] >= w[3].used);
+        let all = week_share(&w, 39.0, 4, 39.0); assert!((all[3] - 58.0).abs() < 1e-6);
+    }
+    #[test]
+    fn the_week_in_one_sentence() { let now = 1_798_102_436_420.0; let e = now + 3.0 * 86_400_000.0; let l = week_line(61.0, 39.0, e, now); assert!(l.starts_with("You used 61% this week. 39% left until ") && l.ends_with("day."), "{l}"); assert_eq!(money(0.274), "$0.27"); }
 }

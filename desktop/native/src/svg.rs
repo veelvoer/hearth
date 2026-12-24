@@ -8,6 +8,13 @@ use std::sync::{Mutex, OnceLock};
 type Poly = (Vec<Pos2>, bool);   // points in the 24x24 box, closed?
 static CACHE: OnceLock<Mutex<HashMap<String, std::sync::Arc<Vec<Poly>>>>> = OnceLock::new();
 static SRC: OnceLock<Value> = OnceLock::new();
+/// The icons in the file, and the few that are only used here (Lucide too).
+fn source() -> &'static Value { SRC.get_or_init(|| { let mut v: Value = serde_json::from_str(include_str!("../assets/icons.json")).unwrap_or(Value::Null);
+    if let Some(o) = v.as_object_mut() {
+        o.insert("house".into(), Value::from(r#"<path d="M15 21v-8a1 1 0 0 0 -1 -1h-4a1 1 0 0 0 -1 1v8"/><path d="M3 10a2 2 0 0 1 .709 -1.528l7 -5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2z"/>"#));
+        o.insert("minus".into(), Value::from(r#"<path d="M5 12h14"/>"#));
+        o.insert("git_branch".into(), Value::from(r#"<line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1 -9 9"/>"#));
+    } v }) }
 
 fn attr(tag: &str, name: &str) -> Option<String> {
     let k = format!("{name}=\""); let mut from = 0;
@@ -99,7 +106,7 @@ fn texture(ctx: &egui::Context, name: &str, px: u32) -> Option<egui::TextureId> 
     let tex = TEX.get_or_init(|| Mutex::new(HashMap::new()));
     let mut g = tex.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(h) = g.get(&(name.to_string(), px)) { return Some(h.id()); }
-    let src = SRC.get_or_init(|| serde_json::from_str(include_str!("../assets/icons.json")).unwrap_or(Value::Null));
+    let src = source();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let polys = { let mut c = cache.lock().unwrap_or_else(|e| e.into_inner()); c.entry(name.to_string()).or_insert_with(|| std::sync::Arc::new(src.get(name).and_then(|v| v.as_str()).map(parse).unwrap_or_default())).clone() };
     let mut pm = tiny_skia::Pixmap::new(px, px)?;
@@ -140,7 +147,7 @@ pub fn icon_ex(pt: &Painter, name: &str, c: Pos2, size: f32, col: Color32, angle
 
 /// The names of all icons.
 pub fn names() -> Vec<&'static str> {
-    let src = SRC.get_or_init(|| serde_json::from_str(include_str!("../assets/icons.json")).unwrap_or(Value::Null));
+    let src = source();
     let mut v: Vec<&'static str> = src.as_object().map(|o| o.keys().map(|k| &*Box::leak(k.clone().into_boxed_str())).collect()).unwrap_or_default(); v.sort(); v
 }
 

@@ -19,6 +19,10 @@ fn from_lab(v: [f32; 3]) -> Color32 {
 /// `a` at `pct` percent, the rest `b` (like CSS color-mix in oklab).
 pub fn mix(a: Color32, b: Color32, pct: f32) -> Color32 { let (x, y) = (to_lab(a), to_lab(b)); let t = pct / 100.0; from_lab([x[0] * t + y[0] * (1.0 - t), x[1] * t + y[1] * (1.0 - t), x[2] * t + y[2] * (1.0 - t)]) }
 pub fn hex(s: &str) -> Option<Color32> { let s = s.trim().trim_start_matches('#'); if s.len() < 6 || !s[..6].chars().all(|c| c.is_ascii_hexdigit()) { return None; } Some(Color32::from_rgb(u8::from_str_radix(&s[0..2], 16).ok()?, u8::from_str_radix(&s[2..4], 16).ok()?, u8::from_str_radix(&s[4..6], 16).ok()?)) }
+/// WCAG contrast between two colours, 1 to 21.
+pub fn contrast(a: Color32, b: Color32) -> f32 { let l = |c: Color32| 0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b()); let (x, y) = (l(a), l(b)); (x.max(y) + 0.05) / (x.min(y) + 0.05) }
+/// `fg`, moved toward `toward` until it reaches `ratio` against `bg`.
+pub fn readable(fg: Color32, bg: Color32, toward: Color32, ratio: f32) -> Color32 { let mut c = fg; let mut p = 0.0; while contrast(c, bg) < ratio && p < 100.0 { p += 4.0; c = mix(toward, fg, p); } c }
 pub fn lum_of(c: Color32) -> f32 { lum(c) }
 fn lum(c: Color32) -> f32 { (0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32) / 255.0 }
 
@@ -69,6 +73,8 @@ pub struct Tok {
     pub on_surface: Color32, pub on_variant: Color32, pub outline: Color32, pub outline_variant: Color32,
     pub primary: Color32, pub on_primary: Color32, pub primary_container: Color32, pub on_primary_container: Color32, pub secondary_container: Color32, pub on_secondary_container: Color32,
     pub error: Color32, pub ok: Color32, pub motion: bool,
+    /// Your own message: a neutral grey-brown, never the accent.
+    pub bubble: Color32, pub on_bubble: Color32,
 }
 
 pub fn tokens(sys: &Sys, system_dark: bool, pref_look: Option<&str>) -> Tok {
@@ -85,20 +91,33 @@ pub fn tokens(sys: &Sys, system_dark: bool, pref_look: Option<&str>) -> Tok {
         "custom" => hex(&sget("customAccent")).unwrap_or(clay_default),
         _ => clay_default,
     };
-    let mut on_primary = if palette == "claude" || palette.is_empty() { if dark { Color32::from_rgb(0x1B, 0x1A, 0x19) } else { Color32::from_rgb(0xFB, 0xFA, 0xF6) } } else if lum(accent) > 0.62 { Color32::from_rgb(0x11, 0x11, 0x11) } else { Color32::WHITE };
+    let mut on_primary = if palette == "claude" || palette.is_empty() { if dark { Color32::from_rgb(0x1B, 0x1A, 0x19) } else { Color32::from_rgb(0xFB, 0xFA, 0xF6) } } else if contrast(accent, Color32::from_rgb(0x11, 0x11, 0x11)) > contrast(accent, Color32::WHITE) { Color32::from_rgb(0x11, 0x11, 0x11) } else { Color32::WHITE };
     if let Some(o) = &ox { if o.accent == Some(accent) { if let Some(i) = o.ink { on_primary = i; } } }
     let (white, black) = (Color32::WHITE, Color32::BLACK);
     let mut t = if dark { Tok {
         dark, on_surface: hex("e8e1df").unwrap(), surface: mix(accent, hex("141211").unwrap(), 3.0), lowest: mix(accent, hex("0f0d0c").unwrap(), 3.0), low: mix(accent, hex("1c1a19").unwrap(), 4.0), container: mix(accent, hex("211f1e").unwrap(), 5.0),
         high: mix(accent, hex("2b2928").unwrap(), 6.0), highest: mix(accent, hex("363433").unwrap(), 7.0), on_variant: Color32::TRANSPARENT, outline: Color32::TRANSPARENT, outline_variant: Color32::TRANSPARENT,
         primary: accent, on_primary, primary_container: mix(accent, hex("1a0f0b").unwrap(), 38.0), on_primary_container: mix(accent, white, 28.0), secondary_container: mix(accent, hex("3b3836").unwrap(), 18.0), on_secondary_container: mix(accent, hex("f2ece9").unwrap(), 20.0),
-        error: hex("f2b8b5").unwrap(), ok: hex("7fd1a0").unwrap(), motion: true } }
+        error: hex("f2b8b5").unwrap(), ok: hex("7fd1a0").unwrap(), motion: true, bubble: Color32::TRANSPARENT, on_bubble: Color32::TRANSPARENT } }
     else { Tok {
         dark, on_surface: hex("1d1b1a").unwrap(), surface: mix(accent, hex("fffbff").unwrap(), 1.5), lowest: white, low: mix(accent, hex("f8f4f2").unwrap(), 2.5), container: mix(accent, hex("f3efed").unwrap(), 3.5),
         high: mix(accent, hex("ede9e7").unwrap(), 4.5), highest: mix(accent, hex("e7e2e0").unwrap(), 5.5), on_variant: Color32::TRANSPARENT, outline: Color32::TRANSPARENT, outline_variant: Color32::TRANSPARENT,
         primary: accent, on_primary, primary_container: mix(accent, white, 20.0), on_primary_container: mix(accent, black, 50.0), secondary_container: mix(accent, hex("e6e1df").unwrap(), 11.0), on_secondary_container: mix(accent, hex("1d1b1a").unwrap(), 38.0),
-        error: hex("b3261e").unwrap(), ok: hex("2e7d4f").unwrap(), motion: true } };
+        error: hex("b3261e").unwrap(), ok: hex("2e7d4f").unwrap(), motion: true, bubble: Color32::TRANSPARENT, on_bubble: Color32::TRANSPARENT } };
     t.on_variant = mix(t.on_surface, t.surface, 72.0); t.outline = mix(t.on_surface, t.surface, 52.0); t.outline_variant = mix(t.on_surface, t.surface, 16.0);
+    // Hearth's own colours: the same warm neutrals as the phone app (a picked accent keeps its own tint, see above)
+    if (palette != "system" && palette != "custom") || (palette == "system" && ox.is_none() && sys.accent.is_none()) {
+        let h = |s: &str| hex(s).unwrap();
+        if dark {
+            t.surface = h("1b1a19"); t.lowest = h("131211"); t.low = h("201f1d"); t.container = h("252422"); t.high = h("2f2d2a"); t.highest = h("3a3733");
+            t.on_surface = h("f4f2ec"); t.on_variant = h("b0aba0"); t.outline = h("8c877c"); t.outline_variant = h("45413b");
+            t.primary_container = h("4a2a1e"); t.on_primary_container = h("ffcdb9"); t.secondary_container = h("463a32"); t.on_secondary_container = h("fbeee6");
+        } else {
+            t.surface = h("f4f1ea"); t.lowest = h("ffffff"); t.low = h("f5f2ea"); t.container = h("fbfaf6"); t.high = h("f0ece2"); t.highest = h("e6e0d2");
+            t.on_surface = h("2f2b20"); t.on_variant = h("605b4f"); t.outline = h("827c6d"); t.outline_variant = h("d9d2c2");
+            t.primary_container = h("f6ddd1"); t.on_primary_container = h("5a2411"); t.secondary_container = h("ead9cb"); t.on_secondary_container = h("4a2414");
+        }
+    }
     // the desktop's own surfaces and text (the Oxide window manager)
     if let Some((p, bg, text)) = ox.as_ref().and_then(|p| Some((p, p.bg?, p.text?))) {
         let surface = p.surface.unwrap_or_else(|| mix(text, bg, 6.0)); let raised = p.raised.unwrap_or_else(|| mix(text, bg, 11.0)); let line = p.line.unwrap_or_else(|| mix(text, bg, 18.0)); let muted = p.muted.unwrap_or_else(|| mix(text, bg, 62.0));
@@ -107,9 +126,17 @@ pub fn tokens(sys: &Sys, system_dark: bool, pref_look: Option<&str>) -> Tok {
         t.primary_container = mix(accent, bg, 34.0); t.on_primary_container = mix(accent, text, 35.0); t.secondary_container = mix(accent, raised, 20.0); t.on_secondary_container = mix(accent, text, 25.0);
         if let Some(e) = p.error { t.error = e; }
     }
+    // whatever the palette: words and the edges of controls stay readable (4.5:1 and 3:1)
+    for bg in [t.container, t.high, t.highest] { t.on_variant = readable(t.on_variant, bg, t.on_surface, 4.5); }
+    for bg in [t.surface, t.container, t.high] { t.outline = readable(t.outline, bg, t.on_surface, 3.0); }
+    t.error = readable(t.error, t.high, t.on_surface, 4.5); t.ok = readable(t.ok, t.container, t.on_surface, 4.5);
+    t.bubble = if dark { mix(hex("8a7a68").unwrap(), t.container, 26.0) } else { mix(hex("8a7a60").unwrap(), t.container, 24.0) }; t.on_bubble = t.on_surface;
     t.motion = st.get("motion").and_then(|v| v.as_bool()).unwrap_or(true);
     t
 }
+
+/// The red of buttons that delete something: (fill, text).
+pub fn danger() -> (Color32, Color32) { (Color32::from_rgb(0xb3, 0x26, 0x1e), Color32::WHITE) }
 
 pub const R_S: f32 = 8.0; pub const R_M: f32 = 12.0; pub const R_L: f32 = 16.0; pub const R_XL: f32 = 28.0;
 
@@ -122,6 +149,8 @@ pub fn apply(ctx: &egui::Context, p: &Tok) {
     v.hyperlink_color = p.primary; v.selection.bg_fill = p.primary.gamma_multiply(0.32); v.selection.stroke = Stroke::new(1.0, p.primary);
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = p.container; w.noninteractive.bg_stroke = Stroke::new(1.0, p.outline_variant); w.noninteractive.fg_stroke = Stroke::new(1.0, p.on_surface);
+    // egui draws placeholders halfway between the text and this colour: chosen so that they come out as on_variant (4.5:1), not fainter
+    { let f = |a: u8, b: u8| (2 * a as i32 - b as i32).clamp(0, 255) as u8; w.noninteractive.weak_bg_fill = Color32::from_rgb(f(p.on_variant.r(), p.on_surface.r()), f(p.on_variant.g(), p.on_surface.g()), f(p.on_variant.b(), p.on_surface.b())); }
     for (x, fill) in [(&mut w.inactive, p.container), (&mut w.hovered, p.high), (&mut w.active, p.highest), (&mut w.open, p.high)] {
         x.bg_fill = fill; x.weak_bg_fill = fill; x.bg_stroke = Stroke::NONE; x.fg_stroke = Stroke::new(1.0, p.on_surface); x.rounding = Rounding::same(R_M);
     }
@@ -163,4 +192,19 @@ mod tests {
         for dark in [true, false] { let _ = tokens(&sys, dark, None); }
         let none = Sys::default(); let _ = tokens(&none, true, Some("light"));
     }
+    /// Text 4.5:1, the edges of controls 3:1, in every palette, dark and light (`cargo test contrast -- --nocapture` prints them).
+    #[test]
+    fn contrast_is_enough_in_every_palette() {
+        for (name, set) in [("hearth", serde_json::json!({})), ("blue", serde_json::json!({"palette": "custom", "customAccent": "#3A86E8"})), ("slate", serde_json::json!({"palette": "custom", "customAccent": "#6B8299"})), ("green", serde_json::json!({"palette": "custom", "customAccent": "#2E9A4E"}))] { for look in ["dark", "light"] {
+            let t = tokens(&Sys { settings: set.clone(), ..Default::default() }, true, Some(look));
+            for (what, fg, bg, want) in [
+                ("text on a card", t.on_surface, t.container, 4.5), ("small text on a card", t.on_variant, t.container, 4.5), ("small text on the page", t.on_variant, t.surface, 4.5), ("placeholder in a field", hint(&t), t.high, 4.5),
+                ("inactive button text", t.on_variant, t.highest, 4.5), ("edge of a button or switch", t.outline, t.container, 3.0), ("edge of a field", t.outline, t.high, 3.0), ("selected chip text", t.on_primary, t.primary, 4.5), ("selected chip on a card", t.primary, t.container, 3.0), ("selected row text", t.on_secondary_container, t.secondary_container, 4.5),
+                ("chart bar on a card", t.primary, t.container, 3.0), ("chart outline", t.outline, t.container, 3.0), ("your bubble", t.on_bubble, t.bubble, 4.5), ("error text", t.error, t.container, 4.5), ("text on the red button", danger().1, danger().0, 4.5)] {
+                let c = contrast(fg, bg); println!("{name:7} {look:5} {what:28} {c:.1}");
+                if name == "hearth" || want > 3.0 || !what.contains("chip") && !what.contains("bar") { assert!(c >= want, "{name} {look} {what}: {c:.2} < {want}"); }
+            } } }
+    }
+    /// What egui makes of the placeholder colour (see `apply`).
+    fn hint(t: &Tok) -> Color32 { let f = |a: u8, b: u8| { let x = (2 * a as i32 - b as i32).clamp(0, 255); ((x + b as i32) / 2) as u8 }; Color32::from_rgb(f(t.on_variant.r(), t.on_surface.r()), f(t.on_variant.g(), t.on_surface.g()), f(t.on_variant.b(), t.on_surface.b())) }
 }

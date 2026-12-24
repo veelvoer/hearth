@@ -7,7 +7,6 @@ use crate::ui::{self, Kind};
 use eframe::egui::{self, pos2, vec2, Align, Color32, Id, Layout, Margin, RichText, Rounding, ScrollArea, Sense, Shape, Ui};
 use serde_json::{json, Value};
 
-const INSET: f32 = 104.0;
 /// id, title, what it shows
 pub const FUN_FEATURES: [(&str, &str, &str); 16] = [
     ("water", "Water used", "A rough guess of the water that cooling the data centres took for what Claude wrote."),
@@ -38,16 +37,16 @@ pub const FUN_TOYS: [(&str, &str, &str); 6] = [
 pub fn fun_icon(id: &str) -> &'static str { match id { "water" => "droplets", "energy" => "zap", "coffee" => "coffee", "words" => "type", "streak" | "ember" => "flame", "favorite" => "star", "busiest" => "calendar_days", "weekend" => "sun", "longest" => "timer", "cache" => "database", "co2" => "cloud", "timesaved" => "hourglass", "bulb" => "bulb", "bottles" => "cup_soda", "pizza" => "pizza", "perprompt" => "receipt", "confetti" => "party", "sounds" => "volume", "pep" => "heart", "hello" => "hand", "verbs" => "wand_sparkles", _ => "sparkle" } }
 /// id, icon, label, group, words the search also looks at
 const NAV: [(&str, &str, &str, &str, &str); 11] = [
-    ("devices", "devices", "Devices", "Connection", "sync your devices computers servers phone pair projects chats"),
+    ("devices", "devices", "Computers and servers", "Connection", "sync your devices computers servers phone pair projects chats access lost remove"),
     ("updates", "cloud_download", "Updates", "Connection", "update version github release"),
     ("mods", "puzzle", "Mods", "App", "mods add-on look change theme code share export import mod maker ai"),
     ("phone", "smartphone", "Phone mods", "App", "phone mods mobile android app accent colour text size dark light corners animations mod maker ai"),
-    ("notifications", "bell", "Notifications", "App", "alerts call me notify needs your ok question done test"),
-    ("look", "paint", "Appearance", "App", "mode theme dark light accent color animations startup login"),
+    ("notifications", "bell", "Notifications and alerts", "App", "alerts call me notify needs your ok question done test"),
+    ("look", "paint", "Look and feel", "App", "appearance mode theme dark light accent color animations startup login"),
     ("routines", "calendar_clock", "Routines", "Server", "routine schedule remember notes memory what it did"),
     ("server", "server", "Server", "Server", "memory usage runs out health check safety backup budget spending plan improve never allow"),
-    ("tools", "key_round", "Keys and permissions", "Server", "api key keys permissions root full auto tool command"),
-    ("help", "support", "Help", "More", "support contact email bug"),
+    ("tools", "tool", "Tools for Claude", "Server", "api key keys limited permissions root full auto tool command"),
+    ("help", "support", "Help and support", "More", "support contact email bug"),
     ("about", "info", "About", "More", "version source release notes"),
 ];
 
@@ -101,13 +100,13 @@ impl App {
         self.last_fetch = std::time::Instant::now();
         let (a, page) = (self.api.clone(), self.set_page.clone());
         std::thread::spawn(move || match page.as_str() {
-            "devices" => { a.hfetch("sync", "/sync/status", true); a.hfetch("hubstatus", "/status", false); a.hfetch("computers", "/computers", true); }
+            "devices" => { a.hfetch("sync", "/sync/status", true); a.hfetch("hubstatus", "/status", false); a.hfetch("computers", "/computers", true); a.hfetch("keys", "/keys", false); }
             "updates" => { a.hfetch("status", "/status", true); a.hfetch("hubstatus", "/status", false); }
             "mods" => { a.load_mods(); }
             "phone" => { a.hfetch("phonemods", "/mods?full=1", false); }
             "routines" => { a.hfetch("routines", "/routines", false); a.hfetch("timeline", "/routines/timeline?tail=12", false); a.hfetch("notes", "/memory", false); }
             "server" => { a.hfetch("memory", "/admin/memory", false); a.hfetch("opts", "/admin/options", false); a.hfetch("safety2", "/admin/safety", false); a.hfetch("decisions", "/admin/decisions?tail=12", false); }
-            "tools" => { a.hfetch("apikeys", "/admin/apikeys", false); a.hfetch("opts", "/admin/options", false); a.hfetch("mcp", "/mcp/catalog", false); }
+            "tools" => { a.hfetch("keys", "/keys", false); a.hfetch("apikeys", "/admin/apikeys", false); a.hfetch("opts", "/admin/options", false); a.hfetch("mcp", "/mcp/catalog", false); }
             _ => {}
         });
     }
@@ -121,19 +120,21 @@ impl App {
         ui.allocate_ui_at_rect(nav, |ui| self.settings_nav(ui));
         ui.allocate_ui_at_rect(body, |ui| {
             let t = self.t; let avail = ui.available_width(); let w = (avail - 24.0).min(760.0);
-            ScrollArea::vertical().id_source("settings").auto_shrink([false, false]).show(ui, |ui| {
+            if let Ok(v) = self.val("test_scroll").parse::<f32>() { if self.app_t0.elapsed().as_secs() > 5 { self.form.remove("test_scroll"); } else { ui.ctx().data_mut(|d| d.insert_temp(Id::new("test_scroll"), v)); } }
+            let mut sa = ScrollArea::vertical().id_salt(("settings", &self.set_page)).auto_shrink([false, false]); if self.form.contains_key("test_scroll") { sa = sa.vertical_scroll_offset(self.val("test_scroll").parse().unwrap_or(0.0)); }
+            sa.show(ui, |ui| {
                 ui.horizontal(|ui| { ui.add_space(4.0); ui.vertical(|ui| {
                     ui.set_width(w); ui.add_space(20.0);
                     let q = self.set_search.trim().to_lowercase();
                     let pages = self.nav_items();
                     let shown: Vec<&(String, &str, &str, &str, &str)> = pages.iter().filter(|p| q.is_empty() || (p.2.to_string() + " " + p.4).to_lowercase().contains(&q)).collect();
-                    let title = if q.is_empty() { pages.iter().find(|p| p.0 == self.set_page).map(|p| p.2).unwrap_or("Devices") } else { "Search results" };
+                    let title = if q.is_empty() { pages.iter().find(|p| p.0 == self.set_page).map(|p| p.2).unwrap_or("Computers and servers") } else { "Search results" };
                     ui::enter(ui, 0.0, ui::page_age(ui.ctx()), 18.0, |ui| ui.label(RichText::new(title).font(ui::medium(24.0)).color(t.on_surface)));
                     ui.add_space(12.0);
                     if q.is_empty() { let id = self.set_page.clone(); self.draw_page(ui, &id); }
                     else if shown.is_empty() { ui.label(ui::muted(&t, &format!("Nothing matches “{}”.", self.set_search), 13.0)); }
                     else { let ids: Vec<String> = shown.iter().map(|p| p.0.clone()).collect(); for id in ids { self.draw_page(ui, &id); } }
-                    ui.add_space(INSET + 20.0);
+                    ui.add_space(28.0);
                 }); });
             });
         });
@@ -147,40 +148,42 @@ impl App {
 
     fn settings_nav(&mut self, ui: &mut Ui) {
         let t = self.t;
-        ui.set_max_height(ui.max_rect().height() - INSET);
         ui.label(RichText::new("Settings").font(ui::medium(30.0)).color(t.on_surface));
         ui.add_space(14.0);
-        egui::Frame::none().fill(t.high).rounding(Rounding::same(26.0)).inner_margin(Margin::symmetric(18.0, 14.0)).show(ui, |ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.set_search).hint_text("Find a setting").frame(false).desired_width(f32::INFINITY));
+        let sid = Id::new("setsearch"); let sst = ui::focus_ring(ui, &t, sid, ui.memory(|m| m.has_focus(sid)));
+        egui::Frame::none().fill(t.high).rounding(Rounding::same(24.0)).stroke(sst).inner_margin(Margin::symmetric(18.0, 12.0)).show(ui, |ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.set_search).id(sid).hint_text("Find a setting").frame(false).desired_width(f32::INFINITY));
         });
         ui.add_space(10.0);
         let q = self.set_search.trim().to_lowercase();
         let items = self.nav_items();
         let marker_id = Id::new("snav_marker");
         let before = ui.ctx().data(|d| d.get_temp::<(f32, f32)>(marker_id)).map(|x| x.0);
-        let slot = ui.painter().add(Shape::Noop);
-        let mut sel: Option<egui::Rect> = None; let mut last = ""; let mut go: Option<String> = None;
+        let mut last = ""; let mut go: Option<String> = None;
         ScrollArea::vertical().id_source("snav").auto_shrink([false, false]).show(ui, |ui| {
+            // the marker lives inside the list (it is cut off and scrolls with it, so it never stands empty below it); its place counts from the top of the list
+            let slot = ui.painter().add(Shape::Noop); let top = ui.cursor().top(); let mut sel: Option<egui::Rect> = None;
             for p in items.iter().filter(|p| q.is_empty() || (p.2.to_string() + " " + p.4).to_lowercase().contains(&q)) {
                 if q.is_empty() && p.3 != last { last = p.3; ui.add_space(12.0); ui.label(ui::label_m(&t, p.3, 12.5).color(t.on_variant)); ui.add_space(4.0); }
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
                 let on = p.0 == self.set_page && q.is_empty();
                 if on { sel = Some(r); }
                 let (h, pr, _) = ui::state(ui, &resp, on, &p.0);
-                let near = before.map(|y| (1.0 - (y - r.top()).abs() / 48.0).clamp(0.0, 1.0)).unwrap_or(if on { 1.0 } else { 0.0 });
+                let near = before.map(|y| (1.0 - (y + top - r.top()).abs() / 48.0).clamp(0.0, 1.0)).unwrap_or(if on { 1.0 } else { 0.0 });
                 ui.painter().rect_filled(r.shrink(pr), Rounding::same(24.0), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.07), h * (1.0 - near)));
                 let c = ui::lerp(t.on_variant, t.on_secondary_container, near);
                 ui::ripple(ui, &resp, r.shrink(pr), c.gamma_multiply(0.16), &t);
                 svg::icon(ui.painter(), p.1, pos2(r.left() + 26.0, r.center().y), 20.0 * (1.0 + 0.08 * h), c);
-                ui.painter().text(pos2(r.left() + 52.0, r.center().y), egui::Align2::LEFT_CENTER, p.2, ui::medium(14.5), ui::lerp(t.on_surface, t.on_secondary_container, near));
+                ui::fit_text(ui.painter(), pos2(r.left() + 52.0, r.center().y), egui::Align2::LEFT_CENTER, p.2, ui::medium(14.5), ui::lerp(t.on_surface, t.on_secondary_container, near), r.width() - 62.0);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { go = Some(p.0.clone()); }
             }
+            if let Some(r) = sel {
+                let (y, v) = ui::spring(ui.ctx(), marker_id, r.top() - top, 0.8, 380.0, t.motion); let y = y + top;
+                let stretch = (v.abs() * 0.02).min(14.0);
+                ui.painter().set(slot, Shape::rect_filled(egui::Rect::from_min_max(pos2(r.left(), y - stretch * 0.5), pos2(r.right(), y + 48.0 + stretch * 0.5)), Rounding::same(24.0), t.secondary_container));
+                if self.val("nav_shown") != self.set_page { self.form.insert("nav_shown".into(), self.set_page.clone()); ui.scroll_to_rect(r.expand2(vec2(0.0, 24.0)), None); }   // the chosen place is always in view
+            }
         });
-        if let Some(r) = sel {
-            let (y, v) = ui::spring(ui.ctx(), marker_id, r.top(), 0.8, 380.0, t.motion);
-            let stretch = (v.abs() * 0.02).min(14.0);
-            ui.painter().set(slot, Shape::rect_filled(egui::Rect::from_min_max(pos2(r.left(), y - stretch * 0.5), pos2(r.right(), y + 48.0 + stretch * 0.5)), Rounding::same(24.0), t.secondary_container));
-        }
         if let Some(id) = go { self.goto_setting(&id); }
     }
 
@@ -237,6 +240,8 @@ impl App {
         });
         self.gap(ui);
         self.computers_card(ui);
+        self.gap(ui);
+        self.access_card(ui);
     }
 
     // ───────── Updates ─────────
@@ -290,7 +295,7 @@ impl App {
     fn p_look(&mut self, ui: &mut Ui) {
         let t = self.t;
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "paint", "Appearance", "Auto follows your desktop and switches between light and dark by itself. “My desktop” uses your desktop’s accent color. The app icon follows the color you choose.");
+            ui::card_head(ui, &t, "paint", "Colours", "Auto follows your desktop and switches between light and dark by itself. “My desktop” uses your desktop’s accent color. The app icon follows the color you choose.");
             ui.label(ui::label_m(&t, "Mode", 13.0).color(t.on_variant)); ui.add_space(4.0);
             let cur = self.setting("theme").as_str().unwrap_or("system").to_string();
             ui.horizontal(|ui| { for (k, l) in [("light", "Light"), ("system", "Auto"), ("dark", "Dark")] { if ui::chip(ui, &t, l, cur == k).clicked() { self.set_setting("theme", json!(k)); } } });
@@ -323,7 +328,7 @@ impl App {
             });
             ui.add_space(12.0); ui.label(ui::label_m(&t, "Preview", 13.0).color(t.on_variant)); ui.add_space(6.0);
             egui::Frame::none().fill(t.lowest).rounding(Rounding::same(R_M)).inner_margin(Margin::same(14.0)).show(ui, |ui| { ui.set_width(ui.available_width());
-                ui.with_layout(Layout::right_to_left(Align::Min), |ui| { egui::Frame::none().fill(t.primary_container).rounding(Rounding { nw: 18.0, ne: 18.0, sw: 18.0, se: 6.0 }).inner_margin(Margin::symmetric(12.0, 8.0)).show(ui, |ui| { ui.label(RichText::new("Can you fix the tests?").color(t.on_primary_container)); }); });
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| { egui::Frame::none().fill(t.bubble).rounding(Rounding { nw: 18.0, ne: 18.0, sw: 18.0, se: 6.0 }).inner_margin(Margin::symmetric(12.0, 8.0)).show(ui, |ui| { ui.label(RichText::new("Can you fix the tests?").color(t.on_bubble)); }); });
                 ui.add_space(6.0); ui.label(RichText::new("Done — all 48 pass.").color(t.on_surface)); ui.add_space(6.0);
                 ui::button(ui, &t, "Primary button", Kind::Filled, true);
             });

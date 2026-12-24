@@ -206,14 +206,14 @@ impl App {
         if tpl.is_null() && self.val("tpl_asked").is_empty() { self.form.insert("tpl_asked".into(), "1".into()); let a = self.api.clone(); std::thread::spawn(move || a.hfetch("templates", "/templates", false)); }
         let list = arr(&tpl["templates"]);
         if list.is_empty() && self.composer.trim().is_empty() { return; }
-        ui.horizontal_wrapped(|ui| {
-            for x in list.iter().take(8) { let name = s(x, "name"); let resp = ui::chip(ui, &t, &name, false); if resp.clicked() { self.composer = s(x, "text"); } resp.on_hover_text(s(x, "text").chars().take(200).collect::<String>()); }
-            if !self.composer.trim().is_empty() && !self.new_talk { let sv = self.val("tpl_save").is_empty();
-                if sv { if ui::chip(ui, &t, "Save as template", false).clicked() { self.form.insert("tpl_save".into(), "1".into()); } }
-                else { let mut nm = self.val("tpl_name"); ui.add(egui::TextEdit::singleline(&mut nm).hint_text("Name").desired_width(120.0)); self.form.insert("tpl_name".into(), nm.clone());
-                    if ui::button(ui, &t, "Save", Kind::Tonal, !nm.trim().is_empty()).clicked() { let (a, name, text) = (self.api.clone(), nm.trim().to_string(), self.composer.clone()); self.form.remove("tpl_save"); self.form.remove("tpl_name");
-                        std::thread::spawn(move || { match a.hcall("POST", "/templates", Some(json!({"add": {"name": name, "text": text}}))) { Ok(v) => { a.put("templates", v); a.toast("Template saved."); } Err(e) => a.toast(e) } }); } } }
-        });
+        let save = !self.composer.trim().is_empty() && !self.new_talk; let open = !self.val("tpl_save").is_empty(); let k = list.len().min(8);
+        let mut items: Vec<(String, bool)> = list.iter().take(8).map(|x| (s(x, "name"), false)).collect(); if save { items.push(("Save as template…".into(), open)); }
+        if let Some(i) = ui::chips_centered(ui, &t, &items) { if i < k { self.composer = s(&list[i], "text"); } else if open { self.form.remove("tpl_save"); } else { self.form.insert("tpl_save".into(), "1".into()); } }
+        if save && open { ui.add_space(8.0); let full = ui.available_width(); let (row, _) = ui.allocate_exact_size(vec2(full, 42.0), Sense::hover());
+            ui.allocate_ui_at_rect(egui::Rect::from_center_size(row.center(), vec2(300.0f32.min(full), 42.0)), |ui| ui.horizontal(|ui| { let mut nm = self.val("tpl_name"); let id = Id::new("tpl_in"); let st = ui::focus_ring(ui, &t, id, ui.memory(|m| m.has_focus(id)));
+                egui::Frame::none().fill(t.high).rounding(Rounding::same(20.0)).stroke(st).inner_margin(Margin::symmetric(14.0, 9.0)).show(ui, |ui| { ui.add(egui::TextEdit::singleline(&mut nm).id(id).hint_text("Name of the template").frame(false).desired_width(180.0)); }); self.form.insert("tpl_name".into(), nm.clone());
+                if ui::button(ui, &t, "Save", Kind::Tonal, !nm.trim().is_empty()).clicked() { let (a, name, text) = (self.api.clone(), nm.trim().to_string(), self.composer.clone()); self.form.remove("tpl_save"); self.form.remove("tpl_name");
+                    std::thread::spawn(move || { match a.hcall("POST", "/templates", Some(json!({"add": {"name": name, "text": text}}))) { Ok(v) => { a.put("templates", v); a.toast("Template saved."); } Err(e) => a.toast(e) } }); } })); }
         let _ = (n, R_L);
     }
 }

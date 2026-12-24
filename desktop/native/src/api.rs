@@ -11,6 +11,8 @@ pub fn n(v: &Value, k: &str) -> f64 { v.get(k).and_then(|x| x.as_f64()).unwrap_o
 pub fn b(v: &Value, k: &str) -> bool { v.get(k).and_then(|x| x.as_bool()).unwrap_or(false) }
 /// The name the relay will keep for a server (letters, digits, dash, underscore), so the app can find it again after saving.
 pub fn clean_server_name(s: &str) -> String { s.trim().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect::<String>().trim_matches('_').chars().take(30).collect() }
+/// Text as part of an address.
+pub fn q(s: &str) -> String { s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect() }
 pub fn arr(v: &Value) -> Vec<Value> { v.as_array().cloned().unwrap_or_default() }
 
 static HUB_FAILS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);   // connect failures in a row: a dead server is not hammered (2, 4, 8, 15 s apart)
@@ -23,7 +25,9 @@ pub struct Msg { pub role: String, pub text: String, pub name: String, pub detai
 #[derive(Clone, Default)]
 pub struct Step { pub text: String, pub status: String }
 #[derive(Clone, Default)]
-pub struct Ask { pub req: String, pub kind: String, pub session: String, pub title: String, pub text: String, pub options: Vec<String>, pub tool: String }
+pub struct Ask { pub req: String, pub kind: String, pub session: String, pub title: String, pub text: String, pub options: Vec<String>, pub tool: String, pub cwd: String,
+    /// The exact command (or file, or address), what Claude says it is for, the rule "always allow" would make, and whether the server (not this computer) is asking.
+    pub detail: String, pub desc: String, pub always: String, pub hub: bool }
 #[derive(Clone, Default)]
 pub struct Limit { pub pct: f64, pub resets: f64 }
 #[derive(Clone, Default)]
@@ -45,6 +49,8 @@ pub struct Store {
     pub days: Vec<Day>, pub total_cost: f64,
     pub projects: Vec<Proj>, pub root: String,
     pub run: Option<Run>,
+    /// Chats whose last run from this window ended with an error.
+    pub failed: std::collections::HashSet<String>,
     pub safety: Value,
     pub toast: Option<(String, Instant)>,
     pub improved: Option<String>, pub improving: bool, pub unsent: Option<String>,
@@ -108,6 +114,7 @@ impl Api {
             let res = match &body { Some(b) => req.send_json(b.clone()), None => req.call() };
             match res {
                 Ok(r) => { HUB_FAILS.store(0, std::sync::atomic::Ordering::Relaxed); *HUB_GATE.lock().unwrap_or_else(|e| e.into_inner()) = None; return r.into_json::<Value>().map_err(|e| e.to_string()); }
+                Err(ureq::Error::Status(403, r)) if r.header("content-type").map(|c| c.contains("json")).unwrap_or(false) => return Err(r.into_json::<Value>().ok().map(|j| s(&j, "error")).filter(|e| !e.is_empty()).unwrap_or("The server does not allow this.".into())),   // a wrong key is 401; this is "not for you" and says nothing about the connection
                 Err(ureq::Error::Status(401 | 403, _)) => { let m = "The server does not accept this key. Pair again in Settings → Computers and servers."; gate(600, m); return Err(m.into()); }
                 Err(ureq::Error::Status(429, r)) => { let wait = r.header("retry-after").and_then(|x| x.parse::<u64>().ok()).unwrap_or(300).clamp(30, 900); let m = "The server has paused this computer for a few minutes because too many wrong keys reached it. Hearth tries again by itself."; gate(wait, m); return Err(m.into()); }
                 Err(ureq::Error::Status(c, r)) => return Err(r.into_json::<Value>().ok().map(|j| s(&j, "error")).filter(|e| !e.is_empty()).unwrap_or(format!("The server said {c}"))),
@@ -195,14 +202,24 @@ impl Api {
         });
     }
     pub fn load_asks(&self) {
-        if let Ok(v) = self.call("GET", "/pending", None) {
-            let l: Vec<Ask> = arr(&v).iter().filter(|x| ["permission", "question"].contains(&s(x, "kind").as_str()) && !s(x, "req").is_empty()).map(|x| Ask { req: s(x, "req"), kind: s(x, "kind"), session: s(x, "session"), title: s(x, "title"), text: s(x, "text"), tool: s(x, "tool"),
-                options: arr(x.get("options").unwrap_or(&Value::Null)).iter().map(|o| o.get("label").and_then(|l| l.as_str()).map(|l| l.to_string()).or_else(|| o.as_str().map(|t| t.to_string())).unwrap_or_default()).collect() }).collect();
-            self.set(|st| st.asks = l);
-        }
+        let parse = |v: &Value, hub: bool| -> Vec<Ask> {
+            arr(v).iter().filter(|x| ["permission", "question"].contains(&s(x, "kind").as_str()) && !s(x, "req").is_empty()).map(|x| Ask { req: s(x, "req"), kind: s(x, "kind"), session: s(x, "session"), title: s(x, "title"), text: s(x, "text"), tool: s(x, "tool"), cwd: s(x, "cwd"), hub,
+                detail: ["command", "file_path", "notebook_path", "url", "query", "pattern", "path"].iter().map(|k| s(&x["input"], k)).find(|v| !v.is_empty()).unwrap_or_default(), desc: s(&x["input"], "description"), always: s(&x["suggest"], "label"),
+                options: arr(x.get("options").unwrap_or(&Value::Null)).iter().map(|o| o.get("label").and_then(|l| l.as_str()).map(|l| l.to_string()).or_else(|| o.as_str().map(|t| t.to_string())).unwrap_or_default()).collect() }).collect()
+        };
+        if let Ok(v) = self.call("GET", "/pending", None) { let mine = parse(&v, false); self.set(move |st| { let hub: Vec<Ask> = st.asks.iter().filter(|a| a.hub && !mine.iter().any(|m| m.req == a.req)).cloned().collect(); st.asks = mine; st.asks.extend(hub); }); }
+        // a chat that runs on the server asks there: those questions belong in this window too
+        if self.hub().0 != self.base { if let Ok(v) = self.hcall("GET", "/pending", None) { let theirs = parse(&v, true); self.set(move |st| { st.asks.retain(|a| !a.hub); for a in theirs { if !st.asks.iter().any(|x| x.req == a.req) { st.asks.push(a); } } }); } }
+        else { self.set(|st| st.asks.retain(|a| !a.hub)); }
+    }
+    /// The limits: what this computer knows, else what the server knows (the account is the same).
+    fn usage_any(&self) -> Result<Value, String> {
+        let r = self.call("GET", "/usage", None); let has = |v: &Value| v["session"].is_object() || v["week"].is_object();
+        if r.as_ref().map(|v| has(v)).unwrap_or(false) || self.hub().0 == self.base { return r; }
+        match self.hcall("GET", "/usage", None) { Ok(v) if has(&v) => Ok(v), _ => r }
     }
     pub fn load_usage(&self) {
-        if let Ok(u) = self.call("GET", "/usage", None) {
+        if let Ok(u) = self.usage_any() {
             let lim = |k: &str| u.get(k).filter(|x| x.is_object()).map(|x| Limit { pct: n(x, "pct"), resets: n(x, "resetsAt") });
             self.set(|st| { st.session = lim("session"); st.week = lim("week"); });
         }
@@ -225,7 +242,7 @@ impl Api {
         let hr = self.range.load(Ordering::Relaxed); let days = if hr == 0 { 3650 } else { hr };
         self.fetch("stats", &format!("/stats?days={days}"));
         if hr > 0 { self.fetch("stats2", &format!("/stats?days={}", hr * 2)); }
-        self.fetch("recap", "/recap?days=7"); self.fetch("usage", "/usage");
+        self.fetch("recap", "/recap?days=7"); if let Ok(u) = self.usage_any() { self.put("usage", u); }
         self.hfetch("weekplan", &format!("/weekplan?tz={}", -chrono::Local::now().offset().local_minus_utc() / 60), false);
         self.hfetch("report", &format!("/usage-report?days={days}"), false);
         if let Ok(t) = std::fs::read_to_string(self.dir.join("state.json")) { if let Ok(j) = serde_json::from_str::<Value>(&t) { self.put("history", j.get("history").cloned().unwrap_or(Value::Null)); } }
@@ -237,7 +254,8 @@ impl Api {
     pub fn decide(self: &Arc<Self>, a: Ask, answer: String) {
         let me = self.clone();
         std::thread::spawn(move || {
-            let r = if a.kind == "permission" { me.call("POST", "/decision", Some(json!({"req": a.req, "behavior": answer}))) } else { me.call("POST", "/answer", Some(json!({"req": a.req, "answer": answer}))) };
+            let (path, body) = if a.kind == "permission" { ("/decision", json!({"req": a.req, "behavior": answer})) } else { ("/answer", json!({"req": a.req, "answer": answer})) };
+            let r = if a.hub { me.hcall("POST", path, Some(body)) } else { me.call("POST", path, Some(body)) };
             if let Err(e) = r { me.toast(e); }
             me.set(|st| st.asks.retain(|x| x.req != a.req));
             me.load_asks();
@@ -435,13 +453,13 @@ impl Api {
     }
 
     /// Sends a message and follows the run live. `id` empty = a new chat in `cwd`.
-    pub fn send(self: &Arc<Self>, id: String, text: String, cwd: String, mode: String, model: String, effort: String, kind: &str, on_srv: bool) {
+    pub fn send(self: &Arc<Self>, id: String, text: String, cwd: String, mode: String, model: String, effort: String, kind: &str, on_srv: bool, branch: Option<Value>) {
         let key = if id.is_empty() { "new".to_string() } else { id.clone() };
-        self.set(|st| st.run = Some(Run { key: key.clone(), sid: id.clone(), ..Default::default() }));
+        self.set(|st| { st.failed.remove(&id); st.run = Some(Run { key: key.clone(), sid: id.clone(), ..Default::default() }); });
         let me = self.clone(); let kind = kind.to_string();
         std::thread::spawn(move || {
             let mut body = json!({"text": text, "mode": mode, "model": model, "effort": effort});
-            if id.is_empty() { body["cwd"] = json!(cwd); if kind == "talk" { body["kind"] = json!("talk"); } }
+            if id.is_empty() { body["cwd"] = json!(cwd); if kind == "talk" { body["kind"] = json!("talk"); } else if let Some(b) = branch { body["worktree"] = b; } }   // worktree: its own branch in its own folder
             let (base, token) = if on_srv || (!id.is_empty() && me.is_hub(&id)) { me.hub() } else { (me.base.clone(), me.token.clone()) };
             let url = format!("{}/sessions/{}/send", base, if id.is_empty() { "new" } else { &id });
             let mut had_output = false;
@@ -474,7 +492,7 @@ impl Api {
             me.load_sessions(); if !sid.is_empty() { me.load_msgs(&sid); }
             // a failed send says why and gives the text back instead of leaving the screen silent
             let failed = me.st.lock().unwrap_or_else(|e| e.into_inner()).run.as_ref().map(|r| r.error.clone()).filter(|e| !e.is_empty());
-            if let Some(e) = failed { if !had_output { me.set({ let t = text.clone(); move |st| st.unsent = Some(t) }); } me.toast(e); }
+            if let Some(e) = failed { let fid = sid.clone(); if !fid.is_empty() { me.set(move |st| { st.failed.insert(fid); }); } if !had_output { me.set({ let t = text.clone(); move |st| st.unsent = Some(t) }); } me.toast(e); }
             me.set(|st| { st.run = None; });
         });
     }
@@ -499,7 +517,7 @@ impl Api {
                 if !me.focus.load(Ordering::Relaxed) && t % 15 != 0 { continue; }   // in the background: once in 15 s, enough for the title and the badge
                 let running = me.st.lock().unwrap_or_else(|e| e.into_inner()).run.is_some();
                 let watch = me.watch.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                if t % 3 == 0 || running { me.load_asks(); }
+                if t % 3 == 0 || running { let m = me.clone(); static ASKING: AtomicBool = AtomicBool::new(false); if !ASKING.swap(true, Ordering::SeqCst) { std::thread::spawn(move || { m.load_asks(); ASKING.store(false, Ordering::SeqCst); }); } }   // apart: a slow server must not hold up the rest
                 if !watch.is_empty() && (running || t % 5 == 0) { me.load_msgs(&watch); }
                 if t % 6 == 0 { me.load_sessions(); }
                 if t % 5 == 1 { if let Ok(v) = me.call("GET", "/pair/requests", None) { me.put("pairreq", v); } }

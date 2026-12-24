@@ -26,7 +26,7 @@ impl App {
                 if selecting {
                     if ui::button(ui, &t, if picked.len() == list.len() { "Select none" } else { "Select all" }, Kind::Outlined, true).clicked() { for m in &list { let k = format!("mod_pick_{}", s(m, "id")); if picked.len() == list.len() { self.form.remove(&k); } else { self.form.insert(k, "1".into()); } } }
                     ui.label(ui::muted(&t, &format!("{} selected", picked.len()), 12.5));
-                    for (k, l) in [("on", "Switch on"), ("off", "Switch off"), ("export", "Export"), ("delete", "Delete")] { if ui::button(ui, &t, l, Kind::Outlined, !picked.is_empty()).clicked() { match k {
+                    for (k, l) in [("on", "Switch on"), ("off", "Switch off"), ("export", "Export"), ("delete", "Delete")] { if ui::button(ui, &t, l, if k == "delete" { Kind::DangerText } else { Kind::Outlined }, !picked.is_empty()).clicked() { match k {
                         "export" => { let texts: Vec<String> = picked.iter().filter_map(|id| self.mod_text(id).ok()).collect(); self.export_text(&if picked.len() == 1 { format!("{}.hearthmod", picked[0]) } else { "mods.hearthmod.txt".into() }, &texts.join("\n\n"), ui); }
                         "delete" => { for id in &picked { self.mod_post(json!({"id": id, "delete": true})); } self.form.retain(|k, _| !k.starts_with("mod_pick_")); }
                         _ => for id in &picked { self.mod_post(json!({"id": id, "enabled": k == "on"})); } } } }
@@ -42,10 +42,10 @@ impl App {
                     ui.horizontal_wrapped(|ui| {
                         if ui::button(ui, &t, "Edit", if self.form.contains_key(&format!("mod_ask_{id}")) { Kind::Tonal } else { Kind::Outlined }, true).clicked() { let k = format!("mod_ask_{id}"); if self.form.contains_key(&k) { self.form.remove(&k); } else { self.form.insert(k, String::new()); } }
                         if ui::button(ui, &t, "Export", Kind::Outlined, true).clicked() { match self.mod_text(&id) { Ok(tx) => self.export_text(&format!("{id}.hearthmod"), &tx, ui), Err(e) => self.api.toast(e) } }
-                        if ui::button(ui, &t, "Delete", Kind::Outlined, true).clicked() { self.form.insert(format!("mod_del_{id}"), "1".into()); }
+                        if ui::button(ui, &t, "Delete", Kind::DangerText, true).clicked() { self.form.insert(format!("mod_del_{id}"), "1".into()); }
                     });
                     if !self.val(&format!("mod_del_{id}")).is_empty() { ui.add_space(6.0); ui.horizontal_wrapped(|ui| { ui.label(RichText::new(format!("Delete “{}”? Export it first if you want to keep it.", s(m, "name"))).size(12.5).color(t.on_surface));
-                        if ui::button(ui, &t, "Delete", Kind::Filled, true).clicked() { self.mod_post(json!({"id": id.clone(), "delete": true})); self.form.remove(&format!("mod_del_{id}")); }
+                        if ui::button(ui, &t, "Delete", Kind::Danger, true).clicked() { self.mod_post(json!({"id": id.clone(), "delete": true})); self.form.remove(&format!("mod_del_{id}")); }
                         if ui::button(ui, &t, "Cancel", Kind::Text, true).clicked() { self.form.remove(&format!("mod_del_{id}")); } }); }
                     // Edit: just tell the AI what should change
                     let ak = format!("mod_ask_{id}");
@@ -96,7 +96,7 @@ impl App {
             egui::ScrollArea::vertical().id_source("modlog").max_height(260.0).stick_to_bottom(true).auto_shrink([true, true]).show(ui, |ui| {
                 if log.is_empty() { ui.label(ui::muted(&t, "Tell the AI what to change: “make the chat text bigger”, “use a blue accent”, “make the chat wider”. It writes a mod, you can switch it off any time.", 12.5)); }
                 for m in &log { let you = s(m, "role") == "user"; let build = !you && s(m, "text").trim_start().to_uppercase().starts_with("NEEDS APP BUILD");
-                    egui::Frame::none().fill(if you { t.primary_container } else if build { t.secondary_container } else { t.low }).rounding(Rounding::same(R_M)).inner_margin(Margin::symmetric(12.0, 8.0)).show(ui, |ui| { ui.set_width(ui.available_width()); if build { ui.label(ui::label_m(&t, "THIS NEEDS A NEW BUILD OF THE APP", 11.0).color(t.on_secondary_container)); ui.add_space(3.0); } ui.label(RichText::new(s(m, "text")).size(13.0).color(if you { t.on_primary_container } else if build { t.on_secondary_container } else { t.on_surface })); }); ui.add_space(6.0); }
+                    egui::Frame::none().fill(if you { t.bubble } else if build { t.secondary_container } else { t.low }).rounding(Rounding::same(R_M)).inner_margin(Margin::symmetric(12.0, 8.0)).show(ui, |ui| { ui.set_width(ui.available_width()); if build { ui.label(ui::label_m(&t, "THIS NEEDS A NEW BUILD OF THE APP", 11.0).color(t.on_secondary_container)); ui.add_space(3.0); } ui.label(RichText::new(s(m, "text")).size(13.0).color(if you { t.on_bubble } else if build { t.on_secondary_container } else { t.on_surface })); }); ui.add_space(6.0); }
                 if busy { ui.horizontal(|ui| { ui::spinner(ui, &t, 14.0); ui.label(ui::muted(&t, &if s(&ai, "status").is_empty() { "Working…".to_string() } else { s(&ai, "status") }, 12.5)); }); }
             });
             ui.add_space(6.0);

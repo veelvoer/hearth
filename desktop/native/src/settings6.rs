@@ -55,10 +55,10 @@ impl App {
                     ui.horizontal_wrapped(|ui| {
                         if ui::button(ui, &t, "Edit", if self.form.contains_key(&ak) { Kind::Tonal } else { Kind::Outlined }, true).clicked() { if self.form.contains_key(&ak) { self.form.remove(&ak); } else { self.form.insert(ak.clone(), String::new()); } }
                         if ui::button(ui, &t, "Export", Kind::Outlined, true).clicked() { match self.api.hcall("GET", &format!("/mods/{id}"), None) { Ok(v) => self.export_phone(ui, &id, &s(&v, "text")), Err(e) => self.api.toast(e) } }
-                        if ui::button(ui, &t, "Delete", Kind::Outlined, true).clicked() { self.form.insert(format!("ph_del_{id}"), "1".into()); }
+                        if ui::button(ui, &t, "Delete", Kind::DangerText, true).clicked() { self.form.insert(format!("ph_del_{id}"), "1".into()); }
                     });
                     if !self.val(&format!("ph_del_{id}")).is_empty() { ui.add_space(6.0); ui.horizontal_wrapped(|ui| { ui.label(RichText::new(format!("Delete “{}”?", s(m, "name"))).size(12.5).color(t.on_surface));
-                        if ui::button(ui, &t, "Delete", Kind::Filled, true).clicked() { self.phone_post(json!({"id": id.clone(), "delete": true})); self.form.remove(&format!("ph_del_{id}")); }
+                        if ui::button(ui, &t, "Delete", Kind::Danger, true).clicked() { self.phone_post(json!({"id": id.clone(), "delete": true})); self.form.remove(&format!("ph_del_{id}")); }
                         if ui::button(ui, &t, "Cancel", Kind::Text, true).clicked() { self.form.remove(&format!("ph_del_{id}")); } }); }
                     if self.form.contains_key(&ak) { ui.add_space(8.0); let busy = b(&ai, "busy");
                         egui::Frame::none().fill(t.high).rounding(Rounding::same(R_M)).inner_margin(Margin::symmetric(14.0, 10.0)).show(ui, |ui| { let txt = self.form.get_mut(&ak).unwrap(); ui.add(egui::TextEdit::multiline(txt).hint_text("What should change on the phone? e.g. “a warmer accent” or “make the corners rounder”").desired_rows(2).desired_width(f32::INFINITY).frame(false)); });
@@ -79,7 +79,7 @@ impl App {
             egui::ScrollArea::vertical().id_source("phlog").max_height(240.0).stick_to_bottom(true).auto_shrink([true, true]).show(ui, |ui| {
                 if log.is_empty() { ui.label(ui::muted(&t, "Say what the phone should look like: “a green accent”, “dark with round corners”, “bigger text”. It writes a mod, and you can switch it off any time.", 12.5)); }
                 for m in &log { let you = s(m, "role") == "user";
-                    egui::Frame::none().fill(if you { t.primary_container } else { t.low }).rounding(Rounding::same(R_M)).inner_margin(Margin::symmetric(12.0, 8.0)).show(ui, |ui| { ui.set_width(ui.available_width()); ui.label(RichText::new(s(m, "text")).size(13.0).color(if you { t.on_primary_container } else { t.on_surface })); }); ui.add_space(6.0); }
+                    egui::Frame::none().fill(if you { t.bubble } else { t.low }).rounding(Rounding::same(R_M)).inner_margin(Margin::symmetric(12.0, 8.0)).show(ui, |ui| { ui.set_width(ui.available_width()); ui.label(RichText::new(s(m, "text")).size(13.0).color(if you { t.on_bubble } else { t.on_surface })); }); ui.add_space(6.0); }
                 if busy { ui.horizontal(|ui| { ui::spinner(ui, &t, 14.0); ui.label(ui::muted(&t, &if s(&ai, "status").is_empty() { "Working…".to_string() } else { s(&ai, "status") }, 12.5)); }); }
             });
             ui.add_space(6.0);

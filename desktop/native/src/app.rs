@@ -114,7 +114,7 @@ impl App {
         let (n_perm, n_q, n_done) = (self.flag("notifyPerm", true), self.flag("notifyQuestion", true), self.flag("notifyDone", true));
         let focused_perm = focused || !n_perm; let focused_q = focused || !n_q; let focused_done = focused || !n_done;
         let (asks, titles, busy, loaded) = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); (st.asks.clone(), st.sessions.iter().map(|s| (s.id.clone(), s.title.clone())).collect::<HashMap<_, _>>(), st.sessions.iter().filter(|s| s.busy).map(|s| s.id.clone()).collect::<HashSet<_>>(), st.loaded) };
-        for a in &asks { if self.seen_asks.insert(a.req.clone()) && !(if a.kind == "permission" { focused_perm } else { focused_q }) && loaded { notify(&format!("{}: {}", titles.get(&a.session).cloned().unwrap_or_else(|| "Claude".into()), if a.kind == "permission" { "needs your OK" } else { "has a question" }), &a.text); } }
+        for a in &asks { if self.seen_asks.insert(a.req.clone()) && !(if a.kind == "permission" { focused_perm } else { focused_q }) && loaded { notify(&format!("{}: {}", titles.get(&a.session).cloned().unwrap_or_else(|| "Claude".into()), if a.kind == "permission" { "needs your OK" } else { "has a question" }), &if a.kind == "permission" { crate::chats::wants(&a.tool, &a.detail, &a.desc) } else { a.text.clone() }); } }
         if loaded { for id in self.busy_before.difference(&busy) { if self.first_poll_done && !focused_done && self.notified.get(id).map(|t| t.elapsed().as_secs() > 20).unwrap_or(true) { self.notified.insert(id.clone(), std::time::Instant::now()); notify(&titles.get(id).cloned().unwrap_or_else(|| "Claude".into()), "Claude is done"); } } self.first_poll_done = true; self.busy_before = busy; }
     }
 }
@@ -165,26 +165,36 @@ impl App {
         let dropped: Vec<String> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.as_ref().map(|p| p.to_string_lossy().to_string())).collect()); if !dropped.is_empty() { self.tab = Tab::Chats; for f in dropped { self.add_file(&f); } }
         self.notify_changes();
         self.mods_sync(ctx); self.mods_frame(ctx);
-        // test hook: HEARTH_UI=home|history|settings|chat|new|send:text
+        // test hook: HEARTH_UI=home|home:plan|history|settings|chat|new|new:branch|new:project|model|model:all|open:title|open:title:menu|open:title:panel|open:title:steps|needs|send:text
         if let Ok(v) = std::env::var("HEARTH_UI") { std::env::remove_var("HEARTH_UI");
             if let Some(x) = v.strip_prefix("attach:") { self.tab = Tab::Chats; self.newc = true; for f in x.split(',') { self.add_file(f); } self.composer = "Look at these".into(); }
             else if v == "browse" { self.tab = Tab::Chats; self.newc = true; self.form.insert("fs_open".into(), "1".into()); let r = hearth_relay::util::home().join("projects").to_string_lossy().to_string(); self.fs_load(&r); }
-            else if let Some(x) = v.strip_prefix("open:") { let id = self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().find(|s| s.title.to_lowercase().contains(&x.to_lowercase())).map(|s| s.id.clone()); if let Some(id) = id { self.open(&id); } else { std::env::set_var("HEARTH_UI", &v); } }
+            else if v == "home:plan" { self.tab = Tab::Home; self.wp_sel = Some((chrono::Local::now().format("%w").to_string().parse::<i64>().unwrap_or(0) + 1) % 7); }
+            else if let Some(x) = v.strip_prefix("home:") { self.tab = Tab::Home; self.form.insert("test_scroll".into(), x.into()); }
+            else if v == "new:branch" { self.newc = true; self.form.insert("wt_on".into(), "1".into()); }
+            else if v == "new:project" { self.newc = true; self.form.insert("newproj_open".into(), "1".into()); }
+            else if v == "needs" { self.form.insert("needs_only".into(), "1".into()); }
+            else if v == "model" || v == "model:all" { self.newc = true; self.form.insert("model_open".into(), "1".into()); if v == "model:all" { self.form.insert("model_all".into(), "1".into()); } }
+            else if let Some(x) = v.strip_prefix("open:") { let (x, extra) = x.split_once(':').unwrap_or((x, "")); let id = self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().find(|s| s.title.to_lowercase().contains(&x.to_lowercase())).map(|s| s.id.clone()); if let Some(id) = id { self.open(&id); match extra { "panel" => self.panel = true, "menu" => { self.form.insert("chatmenu_open".into(), "1".into()); } "model" => { self.form.insert("model_open".into(), "1".into()); } "steps" => { self.form.insert("steps_open".into(), "1".into()); } _ => {} } } else { std::env::set_var("HEARTH_UI", &v); } }
             else if v == "paste" { self.tab = Tab::Chats; self.newc = true; self.composer = (1..=24).map(|i| format!("line {i} of a long pasted text that goes on a bit")).collect::<Vec<_>>().join("\n"); }
             else if let Some(x) = v.strip_prefix("send:") { self.tab = Tab::Chats; self.newc = true; self.new_talk = true; self.composer = x.to_string(); self.submit("", false); }
-            else if let Some(x) = v.strip_prefix("settings:") { self.tab = Tab::Settings; let (pg, extra) = x.split_once(':').unwrap_or((x, "")); self.set_page = pg.to_string(); if extra == "add" { self.form.insert("pair_open".into(), "1".into()); } }
+            else if let Some(x) = v.strip_prefix("settings:") { self.tab = Tab::Settings; let (pg, extra) = x.split_once(':').unwrap_or((x, "")); self.set_page = pg.to_string(); if extra == "add" { self.form.insert("pair_open".into(), "1".into()); } else if !extra.is_empty() { self.form.insert("test_scroll".into(), extra.into()); } }
             else { match v.as_str() { "icons" => self.form.insert("icons".into(), "1".into()).map(|_| ()).unwrap_or(()), "home" => self.tab = Tab::Home, "history" => self.tab = Tab::History, "settings" => self.tab = Tab::Settings, "new" => { self.newc = true; }
                 "chat" => { let id = self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().find(|s| !s.busy).map(|s| s.id.clone()); if let Some(id) = id { self.open(&id); } else { std::env::set_var("HEARTH_UI", "chat"); } } _ => {} } } }
         // a new chat that got its id: follow it
         let follow = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); if (self.newc || self.sel.is_none()) && self.following { st.run.as_ref().filter(|r| !r.sid.is_empty()).map(|r| r.sid.clone()) } else { None } };
         if let Some(sid) = follow { self.following = false; self.open(&sid); }
         // the next queued message goes out when Claude is free
-        if let Some(id) = self.sel.clone() { if !self.is_busy(&id) { if let Some(next) = self.queue.get_mut(&id).and_then(|q| if q.is_empty() { None } else { Some(q.remove(0)) }) { self.api.send(id.clone(), next, String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), "code", false); } } }
+        if let Some(id) = self.sel.clone() { if !self.is_busy(&id) { if let Some(next) = self.queue.get_mut(&id).and_then(|q| if q.is_empty() { None } else { Some(q.remove(0)) }) { self.api.send(id.clone(), next, String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), "code", false, None); } } }
 
         self.mod_panels(ctx);
         egui::CentralPanel::default().frame(egui::Frame::none().fill(t.surface)).show(ctx, |ui| {
+            // the dock has its own strip under every page but Chats (there it stands at the foot of the list): a page ends above it
+            let mut room = ui.max_rect(); if !self.dock_side() { room.max.y -= Self::DOCK_H; ui.painter().line_segment([pos2(ui.max_rect().left(), room.max.y), pos2(ui.max_rect().right(), room.max.y)], Stroke::new(1.0, t.outline_variant)); }
+            ui.allocate_ui_at_rect(room, |ui| { ui.set_clip_rect(room.intersect(ui.clip_rect()));
             if self.mod_page.is_some() { self.mod_page_view(ui); return; }
             match self.tab { Tab::Chats => self.chats_page(ui), Tab::Home => self.home_page(ui), Tab::History => self.history_page(ui), Tab::Settings => self.settings_page(ui) }
+            });
         });
         let slow = std::env::var("HEARTH_SLOWMO").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
         let sage = self.slide_t0.elapsed().as_secs_f32() / slow;
@@ -213,20 +223,28 @@ impl App {
 
 // ───────────────────────── the floating dock ─────────────────────────
 impl App {
+    /// Is the dock at the foot of the chat list (Chats), or on its own strip at the bottom of the window (everywhere else)?
+    pub fn dock_side(&self) -> bool { self.tab == Tab::Chats && self.mod_page.is_none() }
+    /// The room the dock takes at the bottom: nothing of a page is ever drawn there.
+    pub const DOCK_H: f32 = 92.0;
+    /// A list that a mod made very narrow has no room for the button in the dock: it moves to the top of the list.
+    pub fn dock_fab(&self, total: f32) -> bool { !self.dock_side() || self.list_w(total) >= 322.0 }
+    pub fn start_new_chat(&mut self) { self.tab = Tab::Chats; self.mod_page = None; self.newc = true; self.following = false; self.sel = None; self.composer.clear(); self.files.clear(); *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = String::new(); }
+
     fn dock(&mut self, ctx: &egui::Context) {
         let t = self.t;
         let (online, asks, hub_state, hub_linked) = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); (st.online, st.asks.len(), st.hub_state, st.hub_linked) };
         // the pill says how the server is doing; a miss or two is "reconnecting", not "unreachable"
         let state = if !online { 2 } else if hub_linked { hub_state } else { 0 };
-        // on Chats the dock sits at the foot of the chat list; elsewhere it is centered. It glides between the two.
-        let sr = ctx.screen_rect(); let lw = self.list_w(sr.width());
-        let side = self.tab == Tab::Chats && lw >= 236.0;
-        let align = self.nm_s("dock-align").unwrap_or_default(); let pill_off = self.nm_b("dock-status") == Some(false);
-        let target = if side { sr.left() + (12.0 + lw) / 2.0 } else { match align.as_str() { "left" => sr.left() + 20.0 + 330.0, "right" => sr.right() - 20.0 - 330.0, _ => sr.center().x } };
+        let sr = ctx.screen_rect(); let lw = self.list_w(sr.width()); let side = self.dock_side(); let fab = self.dock_fab(sr.width());
+        let room = lw - 12.0; let tw = if side { ((room - if fab { 74.0 } else { 0.0 } - 8.0) / 4.0).clamp(44.0, 62.0) } else { 74.0 };   // the width of one tab
+        let bar_w = 4.0 * tw + 8.0;
+        let align = self.nm_s("dock-align").unwrap_or_default(); let pill_off = self.nm_b("dock-status") == Some(false) || sr.width() < 560.0;
+        let target = if side { sr.left() + 12.0 + room / 2.0 } else { match align.as_str() { "left" => sr.left() + 20.0 + 330.0, "right" => sr.right() - 20.0 - 330.0, _ => sr.center().x } };
         let (dx, _) = ui::spring(ctx, Id::new("dock_x"), target, 0.8, 300.0, t.motion);
         let pa = if pill_off { 0.0 } else if t.motion { ctx.animate_bool_with_time_and_easing(Id::new("dock_pill"), !side, 0.25, egui::emath::easing::cubic_out) } else if side { 0.0 } else { 1.0 };
-        egui::Area::new(Id::new("dock")).order(egui::Order::Foreground).pivot(Align2::CENTER_BOTTOM).fixed_pos(pos2(dx, sr.bottom() - 18.0 + if t.motion { (1.0 - ui::spring_p(self.app_t0.elapsed().as_secs_f32() - 0.1)) * 90.0 } else { 0.0 })).show(ctx, |ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0 * pa, 0.0);
+        egui::Area::new(Id::new("dock")).order(egui::Order::Middle).pivot(Align2::CENTER_BOTTOM).fixed_pos(pos2(dx, sr.bottom() - 12.0 + if t.motion { (1.0 - ui::spring_p(self.app_t0.elapsed().as_secs_f32() - 0.1)) * 90.0 } else { 0.0 })).show(ctx, |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
             ui.horizontal_centered(|ui| {
                 // the status of the server
                 let label = match state { 0 => "Server online", 1 => "Reconnecting…", _ => "Server unreachable" };
@@ -235,16 +253,16 @@ impl App {
                     let full_w = g.size().x + 44.0;
                     let (r, _) = ui.allocate_exact_size(vec2(full_w * pa, 40.0), Sense::hover());
                     let pt = ui.painter().with_clip_rect(r);
-                    pt.rect_filled(egui::Rect::from_min_size(r.min, vec2(full_w, 40.0)), Rounding::same(20.0), t.high.gamma_multiply(pa));
                     pt.circle_filled(pos2(r.left() + 18.0, r.center().y), 4.0, (match state { 0 => t.ok, 1 => egui::Color32::from_rgb(217, 164, 65), _ => t.error }).gamma_multiply(pa));
                     pt.galley(pos2(r.left() + 32.0, r.center().y - g.size().y / 2.0), g, t.on_variant.gamma_multiply(pa));
                 }
                 // the places: one marker glides to the chosen place, flicks into a stretch on its way and can be dragged
-                let (rect, _) = ui.allocate_exact_size(vec2(4.0 * 60.0 + 12.0, 64.0), Sense::hover());
-                ui.painter().rect_filled(rect, Rounding::same(32.0), t.high);
-                let tabs = [(Tab::Chats, "sessions", "Chats"), (Tab::Home, "dashboard", "Home"), (Tab::History, "history", "History"), (Tab::Settings, "settings", "Settings")];
+                let (rect, _) = ui.allocate_exact_size(vec2(bar_w, 68.0), Sense::hover());
+                ui.painter().rect_filled(rect, Rounding::same(24.0), t.high);
+                let tabs = [(Tab::Chats, "sessions", "Chats"), (Tab::Home, "house", "Home"), (Tab::History, "history", "History"), (Tab::Settings, "settings", "Settings")];
                 let idx = tabs.iter().position(|x| x.0 == self.tab).unwrap_or(0);
-                let cx = |i: usize| 36.0 + i as f32 * 60.0;   // relative to the dock, so the marker rides along while the dock itself glides
+                let cx = |i: usize| 4.0 + tw / 2.0 + i as f32 * tw;   // relative to the dock, so the marker rides along while the dock itself glides
+                let iy = rect.top() + 25.0; let mw = (tw - 8.0).min(56.0);
                 let drag_on = ctx.data(|d| d.get_temp::<bool>(Id::new("dock_drag"))).unwrap_or(false);
                 let m_id = Id::new("dock_marker"); let s_id = Id::new("dock_marker_s");
                 let seen = ctx.data(|d| d.get_temp::<usize>(Id::new("dock_pill_tab"))).unwrap_or(idx);
@@ -254,41 +272,45 @@ impl App {
                 let (mx, _) = if drag_on { ui::spring_eps(ctx, m_id, drag_x.unwrap_or(cx(idx)), 1.0, 1600.0, t.motion, 0.05, 1.0) } else { ui::spring(ctx, m_id, cx(idx), 0.8, 380.0, t.motion) };
                 let (sv, _) = ui::spring_eps(ctx, s_id, if drag_on { 1.14 } else { 1.0 }, 0.6, 800.0, t.motion, 0.002, 0.02);
                 let sv = if t.motion { sv } else { 1.0 };
-                ui.painter().rect_filled(Rect::from_center_size(pos2(rect.left() + mx, rect.center().y), vec2(52.0 * sv, 52.0 * (2.0 - sv))), Rounding::same(26.0 * (2.0 - sv).min(sv).max(0.6)), t.secondary_container);
+                ui.painter().rect_filled(Rect::from_center_size(pos2(rect.left() + mx, iy), vec2(mw * sv, 32.0 * (2.0 - sv))), Rounding::same(16.0 * (2.0 - sv).min(sv).max(0.6)), t.secondary_container);
                 let mut dragging_now = false; let mut dropped: Option<usize> = None;
-                for (i, (tab, icon, tip)) in tabs.into_iter().enumerate() {
-                    let r = Rect::from_min_size(rect.min + vec2(6.0 + i as f32 * 60.0, 6.0), vec2(60.0, 52.0));
+                for (i, (tab, icon, name)) in tabs.into_iter().enumerate() {
+                    let r = Rect::from_min_size(rect.min + vec2(4.0 + i as f32 * tw, 2.0), vec2(tw, 64.0));
                     let resp = ui.interact(r, Id::new(("tab", i)), Sense::click_and_drag());
                     let (h, _, _) = ui::state(ui, &resp, self.tab == tab, "d");
-                    let near = (1.0 - (rect.left() + mx - r.center().x).abs() / 60.0).clamp(0.0, 1.0);
-                    let c = Rect::from_center_size(r.center(), vec2(52.0, 52.0));
-                    ui.painter().circle_filled(c.center(), c.width() / 2.0, ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.08), h * (1.0 - near)));
+                    let near = (1.0 - (rect.left() + mx - r.center().x).abs() / tw).clamp(0.0, 1.0);
+                    let c = Rect::from_center_size(pos2(r.center().x, iy), vec2(mw, 32.0));
+                    ui.painter().rect_filled(c, Rounding::same(16.0), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.08), h * (1.0 - near)));
                     ui::ripple(ui, &resp, c, t.on_surface.gamma_multiply(0.16), &t);
                     // every icon has its own little move when you pick its place
                     let click_t = ctx.data(|d| d.get_temp::<f64>(Id::new(("tabclick", i)))).unwrap_or(-9.0); let el = (ctx.input(|i| i.time) - click_t) as f32;
                     let (ang, sc) = if t.motion { tab_tap(icon, el) } else { (0.0, 1.0) }; if el < 0.8 { ctx.request_repaint(); }
-                    svg::icon_ex(ui.painter(), icon, r.center(), 26.0 * sc * (1.0 + 0.06 * h), ui::lerp(t.on_variant, t.on_secondary_container, near), ang);
-                    if tab == Tab::Chats && asks > 0 { ui.painter().circle_filled(pos2(r.center().x + 13.0, r.center().y - 13.0), 5.0, t.error); }
+                    svg::icon_ex(ui.painter(), icon, c.center(), 22.0 * sc * (1.0 + 0.06 * h), ui::lerp(t.on_variant, t.on_secondary_container, near), ang);
+                    ui.painter().text(pos2(r.center().x, rect.top() + 53.0), Align2::CENTER_CENTER, name, ui::medium(if tw < 52.0 { 10.0 } else { 11.5 }), ui::lerp(t.on_variant, t.on_surface, near));
+                    if tab == Tab::Chats && asks > 0 { let p = pos2(r.center().x + 15.0, iy - 10.0); ui.painter().circle_filled(p, 8.0, theme::danger().0); ui.painter().text(p, Align2::CENTER_CENTER, asks.min(9).to_string(), ui::medium(10.5), theme::danger().1); }
                     if resp.drag_started() { let cur = ctx.data(|d| d.get_temp::<(f32, f32)>(m_id)).map(|x| x.0).unwrap_or(cx(idx)); let px = ctx.input(|i| i.pointer.interact_pos().map(|p| p.x - rect.left())).unwrap_or(cur); ctx.data_mut(|d| { d.insert_temp(Id::new("dock_drag_off"), cur - px); }); }
                     if resp.dragged() { dragging_now = true; let off = ctx.data(|d| d.get_temp::<f32>(Id::new("dock_drag_off"))).unwrap_or(0.0); if let Some(p) = ctx.input(|i| i.pointer.interact_pos()) {
                         let (first, last) = (cx(0), cx(3)); let mut x = p.x - rect.left() + off;
                         if x < first { x = first - (first - x).sqrt() * 3.0; } else if x > last { x = last + (x - last).sqrt() * 3.0; }   // past the ends it gets heavy
                         ctx.data_mut(|d| d.insert_temp(Id::new("dock_drag_x"), x)); ctx.request_repaint(); } }
                     if resp.drag_stopped() { let x = ctx.data(|d| d.get_temp::<f32>(Id::new("dock_drag_x"))).unwrap_or(cx(idx)); dropped = Some((0..4).min_by(|a, b| (cx(*a) - x).abs().partial_cmp(&(cx(*b) - x).abs()).unwrap()).unwrap_or(idx)); }
-                    if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.tab = tab; let now = ctx.input(|i| i.time); ctx.data_mut(|d| d.insert_temp(Id::new(("tabclick", i)), now)); }
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.tab = tab; self.mod_page = None; let now = ctx.input(|i| i.time); ctx.data_mut(|d| d.insert_temp(Id::new(("tabclick", i)), now)); }
                 }
                 ctx.data_mut(|d| d.insert_temp(Id::new("dock_drag"), dragging_now));
                 if let Some(i) = dropped { let tabs2 = [Tab::Chats, Tab::Home, Tab::History, Tab::Settings]; if tabs2[i] != self.tab { self.tab = tabs2[i]; let now = ctx.input(|i| i.time); ctx.data_mut(|d| d.insert_temp(Id::new(("tabclick", i)), now)); } }
-                // a new chat
-                let (r, resp) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::click());
-                let (h, _, _) = ui::state(ui, &resp, false, "f");
-                let rr = ui::elastic_rect(ui, &resp, r, &t);
-                ui.painter().rect_filled(rr, Rounding::same(22.0), ui::lerp(t.primary_container, t.on_primary_container.gamma_multiply(0.9), h * 0.12));
-                ui::glow(ui, &resp, rr, t.on_primary_container, &t); ui::ripple(ui, &resp, rr, t.on_primary_container.gamma_multiply(0.25), &t);
-                // the plus turns a quarter turn on a quick spring while you hover (and a touch more when pressed)
-                let (spin, _) = ui::spring_eps(ctx, Id::new("fab_spin"), if resp.hovered() { std::f32::consts::FRAC_PI_2 } else { 0.0 }, 0.62, 650.0, t.motion, 0.002, 0.02);
-                svg::icon_ex(ui.painter(), "plus", rr.center(), 28.0, t.on_primary_container, spin);
-                if resp.on_hover_text("New chat").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.tab = Tab::Chats; self.newc = true; self.following = false; self.sel = None; self.composer.clear(); self.files.clear(); *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = String::new(); }
+                // a new chat: the main action, in the accent
+                if fab {
+                    let (r, resp) = ui.allocate_exact_size(vec2(66.0, 68.0), Sense::click());
+                    let (h, _, _) = ui::state(ui, &resp, false, "f");
+                    let rr = ui::elastic_rect(ui, &resp, r, &t);
+                    ui.painter().rect_filled(rr, Rounding::same(24.0), ui::lerp(t.primary, t.on_primary, h * 0.12));
+                    ui::glow(ui, &resp, rr, t.on_primary, &t); ui::ripple(ui, &resp, rr, t.on_primary.gamma_multiply(0.25), &t);
+                    // the plus turns a quarter turn on a quick spring while you hover (and a touch more when pressed)
+                    let (spin, _) = ui::spring_eps(ctx, Id::new("fab_spin"), if resp.hovered() { std::f32::consts::FRAC_PI_2 } else { 0.0 }, 0.62, 650.0, t.motion, 0.002, 0.02);
+                    svg::icon_ex(ui.painter(), "plus", pos2(rr.center().x, rr.top() + 25.0), 26.0, t.on_primary, spin);
+                    ui.painter().text(pos2(rr.center().x, rr.top() + 53.0), Align2::CENTER_CENTER, "New chat", ui::medium(11.5), t.on_primary);
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.start_new_chat(); }
+                }
             });
         });
     }
@@ -358,7 +380,7 @@ fn tab_tap(icon: &str, el: f32) -> (f32, f32) {
     let d2r = std::f32::consts::PI / 180.0;
     match icon {
         "sessions" => (sample(0.46, &[(0.0, 0.0), (0.2, -12.0), (0.45, 10.0), (0.7, -5.0), (1.0, 0.0)]) * d2r, 1.0),
-        "dashboard" => (0.0, sample(0.56, &[(0.0, 1.0), (0.18, 0.72), (0.48, 1.16), (0.72, 0.95), (1.0, 1.0)])),
+        "dashboard" | "house" => (0.0, sample(0.56, &[(0.0, 1.0), (0.18, 0.72), (0.48, 1.16), (0.72, 0.95), (1.0, 1.0)])),
         "history" => (if el >= 0.76 { 0.0 } else { sample(0.76, &[(0.0, 0.0), (0.7, -380.0), (0.86, -355.0), (1.0, -360.0)]) * d2r }, 1.0),
         _ => (if el >= 0.56 { 0.0 } else { sample(0.56, &[(0.0, 0.0), (0.6, 140.0), (0.82, 112.0), (1.0, 135.0)]) * d2r }, 1.0),   // the gear has eight teeth, so 135° looks like 0°: it never stays tilted
     }

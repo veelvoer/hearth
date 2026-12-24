@@ -35,7 +35,7 @@ impl App {
                     ui::row2(ui, 62.0, |ui| { ui.label(ui::label_m(&t, &s(&x, "name"), 14.0)); ui.label(ui::muted(&t, &format!("{}{}", when(&x["schedule"]), if s(&x, "mode") == "plan" { " · reads only" } else { " · can edit files" }), 12.5)); },
                         |ui| { if ui::toggle(ui, &t, b(&x, "enabled")) { self.act("/routines", json!({"update": {"id": id.clone(), "enabled": !b(&x, "enabled")}}), "routines", "/routines"); } });
                     ui.label(ui::muted(&t, &s(&x, "goal"), 12.5)); ui.add_space(6.0);
-                    ui.horizontal(|ui| { if self.small_btn(ui, "Run now") { self.act("/routines", json!({"run": id.clone()}), "routines", "/routines"); } if self.small_btn(ui, "Delete") { self.act("/routines", json!({"remove": id.clone()}), "routines", "/routines"); } });
+                    ui.horizontal(|ui| { if self.small_btn(ui, "Run now") { self.act("/routines", json!({"run": id.clone()}), "routines", "/routines"); } if ui::button(ui, &t, "Delete", Kind::DangerText, true).clicked() { self.act("/routines", json!({"remove": id.clone()}), "routines", "/routines"); } });
                 });
                 ui.add_space(8.0);
             }
@@ -136,7 +136,7 @@ impl App {
             let on = b(bk, "on");
             if self.sw(ui, "Nightly backup of the chats", "Between 2 and 5 at night, the last 7 are kept. Restoring never overwrites a chat that is newer.", on) { go(self, json!({"backups": !on})); }
             let last = arr(&bk["list"]).into_iter().next();
-            ui.label(ui::muted(&t, &match &last { Some(l) => format!("Last: {}", chrono::DateTime::from_timestamp_millis(n(l, "at") as i64).map(|d| d.with_timezone(&chrono::Local).format("%d %b %H:%M").to_string()).unwrap_or_default()), None => "No backup yet".into() }, 12.5)); ui.add_space(4.0);
+            ui.label(ui::muted(&t, &match &last { Some(l) => format!("Last: {}", chrono::DateTime::from_timestamp_millis(n(l, "at") as i64).map(|d| d.with_timezone(&chrono::Local).format("%-d %b").to_string() + " " + ui::time_of(n(l, "at"), false).as_str()).unwrap_or_default()), None => "No backup yet".into() }, 12.5)); ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| { if self.small_btn(ui, "Back up now") { go(self, json!({"backupNow": true})); } if let Some(l) = &last { if self.small_btn(ui, "Restore the last") { go(self, json!({"restoreBackup": s(l, "name")})); } } });
         });
         self.gap(ui);
@@ -153,31 +153,18 @@ impl App {
         });
     }
 
-    // ───────── Keys and permissions ─────────
+    // ───────── Tools for Claude: tools, permissions, keys ─────────
     pub fn p_tools(&mut self, ui: &mut Ui) {
         let t = self.t;
         let (keys, opts, mcp) = (self.d("apikeys"), self.d("opts"), self.d("mcp"));
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "key_round", "API keys", "Keys for your own apps. They use your plan's usage instead of credits. Low usage keys may only use light models, high usage keys the strong ones, general keys everything.");
-            if self.failed(ui, &keys) { return; }
-            if !keys["keys"].is_array() { ui.label(ui::muted(&t, "This server has no API keys yet. Update it first.", 13.0)); return; }
-            let fresh = self.d("freshkey");
-            if fresh.is_object() { ui::card(ui, &t, t.secondary_container, R_M, 12.0, |ui| { ui.set_width(ui.available_width()); ui.label(RichText::new("Copy your key now. It is shown only once.").font(ui::medium(13.0)).color(t.on_secondary_container)); ui.label(RichText::new(s(&fresh, "key")).monospace().size(12.0).color(t.on_secondary_container));
-                ui.horizontal(|ui| { if ui::button(ui, &t, "Copy", Kind::Filled, true).clicked() { ui.ctx().copy_text(s(&fresh, "key")); self.api.toast("Key copied"); } if ui::button(ui, &t, "Done", Kind::Text, true).clicked() { self.api.put("freshkey", Value::Null); } }); }); ui.add_space(8.0); }
-            let list = arr(&keys["keys"]);
-            for k in &list { let id = s(k, "id");
-                ui::row2(ui, 170.0, |ui| { ui.label(ui::label_m(&t, &s(k, "name"), 14.0)); ui.label(ui::muted(&t, &format!("{} · …{} · {} today{}{}", s(k, "kind"), s(k, "ends"), n(k, "usedToday"), if n(k, "perDay") > 0.0 { format!("/{}", n(k, "perDay")) } else { String::new() }, if b(k, "revoked") { " · revoked" } else { "" }), 12.0)); },
-                    |ui| { if self.small_btn(ui, "Delete") { self.act("/admin/apikeys/delete", json!({"id": id.clone()}), "apikeys", "/admin/apikeys"); } if !b(k, "revoked") && self.small_btn(ui, "Revoke") { self.act("/admin/apikeys/revoke", json!({"id": id.clone()}), "apikeys", "/admin/apikeys"); } });
+            ui::card_head(ui, &t, "tool", "Add a tool for Claude", "Ready-made tools that you add with one tap. New chats can use them. Some need a key from the service.");
+            if self.failed(ui, &mcp) { return; }
+            for tl in arr(&mcp["tools"]) { let id = s(&tl, "id"); let needs = s(&tl, "needs"); let fk = format!("tool_{id}");
+                ui::row2(ui, 90.0, |ui| { ui.label(RichText::new(s(&tl, "name")).size(14.0).color(t.on_surface)); ui.label(ui::muted(&t, &s(&tl, "about"), 12.5)); },
+                    |ui| { if self.small_btn(ui, "Add") && (needs.is_empty() || !self.val(&fk).trim().is_empty()) { let (a, body) = (self.api.clone(), json!({"id": id.clone(), "secret": self.val(&fk).trim()})); std::thread::spawn(move || match a.hcall("POST", "/mcp/install", Some(body)) { Ok(r) => a.toast(if s(&r, "text").is_empty() { "Added.".into() } else { s(&r, "text") }), Err(e) => a.toast(e) }); } });
+                if !needs.is_empty() { self.input(ui, &fk, &format!("Needs {needs}. Paste it here"), true); }
                 ui.add_space(6.0); }
-            if list.is_empty() { ui.label(ui::muted(&t, "No keys yet.", 13.0)); ui.add_space(6.0); }
-            ui.label(ui::muted(&t, "New key", 12.5)); ui.add_space(4.0);
-            let kind = if self.val("nk_kind").is_empty() { "low".to_string() } else { self.val("nk_kind") };
-            ui.horizontal_wrapped(|ui| { for (v, l) in [("low", "Low usage"), ("high", "High usage"), ("general", "General")] { if ui::chip(ui, &t, l, kind == v).clicked() { self.form.insert("nk_kind".into(), v.into()); } } });
-            ui.add_space(6.0); self.input(ui, "nk_name", "Name, e.g. my bot", false); self.input(ui, "nk_days", "Expires in days (empty: never)", false); self.input(ui, "nk_perday", "Requests a day (empty: no limit)", false);
-            if ui::button(ui, &t, "Make key", Kind::Filled, true).clicked() {
-                let body = json!({"kind": kind, "name": self.val("nk_name"), "expiresInDays": self.val("nk_days").trim().parse::<u32>().unwrap_or(0), "perDay": self.val("nk_perday").trim().parse::<u32>().unwrap_or(0)});
-                let a = self.api.clone(); std::thread::spawn(move || { match a.hcall("POST", "/admin/apikeys", Some(body)) { Ok(r) => a.put("freshkey", r), Err(e) => a.toast(e) } a.hfetch("apikeys", "/admin/apikeys", false); });
-            }
         });
         self.gap(ui);
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
@@ -193,20 +180,35 @@ impl App {
                 ui.add_space(6.0); ui.horizontal_wrapped(|ui| { if self.small_btn(ui, "Check again") { go(self, json!({"recheck": true})); } if !b(rr, "ok") && !s(rr, "line").is_empty() && self.small_btn(ui, "Copy the sudoers line") { ui.ctx().copy_text(s(rr, "line")); self.api.toast("Copied. Add it with: sudo visudo"); } }); ui.add_space(8.0); }
             ui.label(ui::label_m(&t, "Commands allowed for good", 13.0).color(t.on_variant)); ui.add_space(4.0);
             let rules = arr(&opts["rules"]);
-            if rules.is_empty() { ui.label(ui::muted(&t, "None yet. When Claude asks to run a command, choose “Yes, and don’t ask again”.", 12.5)); }
+            if rules.is_empty() { ui.label(ui::muted(&t, "None yet. When Claude asks to run a command, choose “Always allow”.", 12.5)); }
             for r in rules { let id = s(&r, "id"); ui::row2(ui, 100.0, |ui| { ui.label(RichText::new(if s(&r, "label").is_empty() { s(&r, "prefix") } else { s(&r, "label") }).monospace().size(13.0).color(t.on_surface)); }, |ui| { if self.small_btn(ui, "Remove") { go(self, json!({"removeRule": id.clone()})); } }); ui.add_space(4.0); }
             ui.add_space(4.0); self.input(ui, "allow", "Add a command, e.g. npm test", false);
             if ui::button(ui, &t, "Add", Kind::Outlined, !self.val("allow").trim().is_empty()).clicked() { go(self, json!({"addPrefix": self.val("allow").trim()})); self.form.remove("allow"); }
         });
         self.gap(ui);
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
-            ui::card_head(ui, &t, "tool", "Add a tool for Claude", "Ready-made tools that you add with one tap. New chats can use them. Some need a key from the service.");
-            if self.failed(ui, &mcp) { return; }
-            for tl in arr(&mcp["tools"]) { let id = s(&tl, "id"); let needs = s(&tl, "needs"); let fk = format!("tool_{id}");
-                ui::row2(ui, 90.0, |ui| { ui.label(RichText::new(s(&tl, "name")).size(14.0).color(t.on_surface)); ui.label(ui::muted(&t, &s(&tl, "about"), 12.5)); },
-                    |ui| { if self.small_btn(ui, "Add") && (needs.is_empty() || !self.val(&fk).trim().is_empty()) { let (a, body) = (self.api.clone(), json!({"id": id.clone(), "secret": self.val(&fk).trim()})); std::thread::spawn(move || match a.hcall("POST", "/mcp/install", Some(body)) { Ok(r) => a.toast(if s(&r, "text").is_empty() { "Added.".into() } else { s(&r, "text") }), Err(e) => a.toast(e) }); } });
-                if !needs.is_empty() { self.input(ui, &fk, &format!("Needs {needs}. Paste it here"), true); }
+            ui::card_head(ui, &t, "key_round", "API keys", "Keys for your own apps. They use your plan's usage instead of credits. Low usage keys may only use light models, high usage keys the strong ones, general keys everything.");
+            if self.failed(ui, &keys) { return; }
+            if !keys["keys"].is_array() { ui.label(ui::muted(&t, "This server has no API keys yet. Update it first.", 13.0)); return; }
+            let fresh = self.d("freshkey");
+            if fresh.is_object() { ui::card(ui, &t, t.secondary_container, R_M, 12.0, |ui| { ui.set_width(ui.available_width()); ui.label(RichText::new("Copy your key now. It is shown only once.").font(ui::medium(13.0)).color(t.on_secondary_container)); ui.label(RichText::new(s(&fresh, "key")).monospace().size(12.0).color(t.on_secondary_container));
+                ui.horizontal(|ui| { if ui::button(ui, &t, "Copy", Kind::Filled, true).clicked() { ui.ctx().copy_text(s(&fresh, "key")); self.api.toast("Key copied"); } if ui::button(ui, &t, "Done", Kind::Text, true).clicked() { self.api.put("freshkey", Value::Null); } }); }); ui.add_space(8.0); }
+            let list = arr(&keys["keys"]);
+            for k in &list { let id = s(k, "id");
+                ui::row2(ui, 170.0, |ui| { ui.label(ui::label_m(&t, &s(k, "name"), 14.0)); ui.label(ui::muted(&t, &format!("{} · …{} · {} today{}{}", s(k, "kind"), s(k, "ends"), n(k, "usedToday"), if n(k, "perDay") > 0.0 { format!("/{}", n(k, "perDay")) } else { String::new() }, if b(k, "revoked") { " · revoked" } else { "" }), 12.0)); },
+                    |ui| { if ui::button(ui, &t, "Delete", Kind::DangerText, true).clicked() { self.act("/admin/apikeys/delete", json!({"id": id.clone()}), "apikeys", "/admin/apikeys"); } if !b(k, "revoked") && self.small_btn(ui, "Revoke") { self.act("/admin/apikeys/revoke", json!({"id": id.clone()}), "apikeys", "/admin/apikeys"); } });
                 ui.add_space(6.0); }
+            if list.is_empty() { ui.label(ui::muted(&t, "No keys yet.", 13.0)); ui.add_space(6.0); }
+            ui.label(ui::muted(&t, "New key", 12.5)); ui.add_space(4.0);
+            let kind = if self.val("nk_kind").is_empty() { "low".to_string() } else { self.val("nk_kind") };
+            ui.horizontal_wrapped(|ui| { for (v, l) in [("low", "Low usage"), ("high", "High usage"), ("general", "General")] { if ui::chip(ui, &t, l, kind == v).clicked() { self.form.insert("nk_kind".into(), v.into()); } } });
+            ui.add_space(6.0); self.input(ui, "nk_name", "Name, e.g. my bot", false); self.input(ui, "nk_days", "Expires in days (empty: never)", false); self.input(ui, "nk_perday", "Requests a day (empty: no limit)", false);
+            if ui::button(ui, &t, "Make key", Kind::Filled, true).clicked() {
+                let body = json!({"kind": kind, "name": self.val("nk_name"), "expiresInDays": self.val("nk_days").trim().parse::<u32>().unwrap_or(0), "perDay": self.val("nk_perday").trim().parse::<u32>().unwrap_or(0)});
+                let a = self.api.clone(); std::thread::spawn(move || { match a.hcall("POST", "/admin/apikeys", Some(body)) { Ok(r) => a.put("freshkey", r), Err(e) => a.toast(e) } a.hfetch("apikeys", "/admin/apikeys", false); });
+            }
         });
+        self.gap(ui);
+        self.limited_card(ui);
     }
 }

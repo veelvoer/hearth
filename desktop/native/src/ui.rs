@@ -61,13 +61,13 @@ pub fn count(ui: &Ui, id: Id, target: f64, motion: bool) -> f64 {
     if first { ui.ctx().data_mut(|d| d.insert_temp(id.with("c0"), true)); return ui.ctx().animate_value_with_time(id, 0.0, 0.0) as f64 * 0.0; }
     ui.ctx().animate_value_with_time(id, target as f32, 0.9) as f64
 }
-/// A field's outline that turns to the accent while you type in it.
+/// A field's outline: always there (3:1, so you can see where to type), in the accent while you type in it.
 pub fn focus_ring(ui: &Ui, t: &Tok, id: Id, focused: bool) -> Stroke {
     let a = if t.motion { ui.ctx().animate_bool_with_time(id.with("fr"), focused, 0.18) } else if focused { 1.0 } else { 0.0 };
-    Stroke::new(1.0 + a, lerp(Color32::TRANSPARENT, t.primary, a))
+    Stroke::new(1.0 + a, lerp(t.outline, t.primary, a))
 }
 
-#[derive(Clone, Copy, PartialEq)] pub enum Kind { Filled, Tonal, Outlined, Text }
+#[derive(Clone, Copy, PartialEq)] pub enum Kind { Filled, Tonal, Outlined, Text, Danger, DangerText }
 
 pub fn button(ui: &mut Ui, t: &Tok, label: &str, kind: Kind, enabled: bool) -> Response { button_w(ui, t, label, kind, enabled, None) }
 /// A button, optionally as wide as `w`.
@@ -80,27 +80,30 @@ pub fn button_w(ui: &mut Ui, t: &Tok, label: &str, kind: Kind, enabled: bool, w:
     let (fill, fg, stroke) = match kind {
         Kind::Filled => (lerp(t.primary, lerp(t.primary, t.on_primary, 0.12), h), t.on_primary, Stroke::NONE),
         Kind::Tonal => (lerp(t.secondary_container, lerp(t.secondary_container, t.on_secondary_container, 0.1), h), t.on_secondary_container, Stroke::NONE),
-        Kind::Outlined => (lerp(Color32::TRANSPARENT, t.primary.gamma_multiply(0.1), h), t.primary, Stroke::new(1.0, t.outline)),
-        Kind::Text => (lerp(Color32::TRANSPARENT, t.primary.gamma_multiply(0.1), h), t.primary, Stroke::NONE),
+        Kind::Outlined => (lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.1), h), t.on_surface, Stroke::new(1.0, t.outline)),   // the accent is for the main action only
+        Kind::Danger => { let (f, x) = theme::danger(); (lerp(f, lerp(f, x, 0.12), h), x, Stroke::NONE) }
+        Kind::DangerText => (lerp(Color32::TRANSPARENT, t.error.gamma_multiply(0.12), h), t.error, Stroke::new(1.0, t.error.gamma_multiply(0.7))),
+        Kind::Text => (lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.1), h), t.on_surface, Stroke::NONE),
     };
-    let k = if enabled { 1.0 } else { 0.4 };
-    ui.painter().rect(r, Rounding::same(r.height() / 2.0), fill.gamma_multiply(k), Stroke::new(stroke.width, stroke.color.gamma_multiply(k)));
+    // a button that cannot be used yet loses its colour, not its words: a plain edge and readable grey text
+    let (fill, fg, stroke) = if enabled { (fill, fg, stroke) } else { (if matches!(kind, Kind::Filled | Kind::Tonal | Kind::Danger) { t.highest } else { Color32::TRANSPARENT }, t.on_variant, if kind == Kind::Text { Stroke::NONE } else { Stroke::new(1.0, t.outline) }) };
+    ui.painter().rect(r, Rounding::same(r.height() / 2.0), fill, stroke);
     if enabled { glow(ui, &resp, r, fg, t); ripple(ui, &resp, r, fg.gamma_multiply(0.22), t); }
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, label, font, fg.gamma_multiply(k));
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, label, font, fg);
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
 
-/// A filter chip: outlined; filled with the secondary container when selected.
+/// A filter chip: outlined; filled with the accent when selected (as on the phone).
 pub fn chip(ui: &mut Ui, t: &Tok, label: &str, on: bool) -> Response {
     let font = medium(13.0);
     let g = ui.painter().layout_no_wrap(label.to_string(), font.clone(), t.on_surface);
     let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 30.0, 32.0), Sense::click());
     let (h, _, a) = state(ui, &resp, on, "c");
     let r = elastic_rect(ui, &resp, rect, t);
-    let fill = lerp(lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.08), h), t.secondary_container, a);
-    ui.painter().rect(r, Rounding::same(r.height() / 2.0), fill, Stroke::new(1.0, lerp(t.outline, Color32::TRANSPARENT, a)));
+    let fill = lerp(lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.08), h), t.primary, a);
+    ui.painter().rect(r, Rounding::same(r.height() / 2.0), fill, Stroke::new(1.0, lerp(t.outline, t.primary, a)));
     ripple(ui, &resp, r, t.on_surface.gamma_multiply(0.14), t);
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, label, font, lerp(t.on_variant, t.on_secondary_container, a).max_alpha());
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, label, font, lerp(t.on_surface, t.on_primary, a).max_alpha());
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 trait Opaque { fn max_alpha(self) -> Color32; }
@@ -112,10 +115,10 @@ pub fn icon_button(ui: &mut Ui, t: &Tok, name: &str, tip: &str, kind: Kind, enab
     let (h, _, _) = state(ui, &resp, false, "i");
     let r = elastic_rect(ui, &resp, rect, t);
     let (fill, fg) = match kind { Kind::Filled => (lerp(t.primary, lerp(t.primary, t.on_primary, 0.14), h), t.on_primary), Kind::Tonal => (lerp(t.secondary_container, t.on_secondary_container.gamma_multiply(0.9), h * 0.12), t.on_secondary_container), _ => (lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.1), h), t.on_variant) };
-    let k = if enabled { 1.0 } else { 0.4 };
-    ui.painter().circle_filled(r.center(), r.width() / 2.0, fill.gamma_multiply(k));
+    let (fill, fg) = if enabled || kind == Kind::Text { (fill, fg) } else { (t.highest, t.on_variant) };
+    ui.painter().circle(r.center(), r.width() / 2.0, fill, if enabled { Stroke::NONE } else { Stroke::new(1.0, t.outline) });
     if enabled { ripple(ui, &resp, r, fg.gamma_multiply(0.22), t); }
-    svg::icon(ui.painter(), name, r.center(), 22.0 * (1.0 + 0.1 * h), fg.gamma_multiply(k));
+    svg::icon(ui.painter(), name, r.center(), 22.0 * (1.0 + 0.1 * h), fg);
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -201,7 +204,7 @@ pub fn toggle(ui: &mut Ui, t: &Tok, on: bool) -> bool {
     let pos = spring_eps(ui.ctx(), resp.id.with("thumb"), if on { 1.0 } else { 0.0 }, 0.55, 520.0, t.motion, 0.002, 0.02).0;   // the thumb slides a little past its place and settles
     ui.painter().rect(r, Rounding::same(16.0), lerp(t.highest, t.primary, a), Stroke::new(2.0, lerp(t.outline, t.primary, a)));
     let rad = 8.0 + 4.0 * a + 3.0 * p;
-    ui.painter().circle_filled(pos2(r.left() + 16.0 + 20.0 * pos, r.center().y), rad, lerp(t.outline, t.on_primary, a));
+    ui.painter().circle_filled(pos2(r.left() + 16.0 + 20.0 * pos, r.center().y), rad, lerp(t.on_variant, t.on_primary, a));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 /// A row with words on the left (they wrap) and something on the right, centered on the row.
@@ -211,6 +214,32 @@ pub fn row2(ui: &mut Ui, reserve: f32, left: impl FnOnce(&mut Ui), right: impl F
     let rr = Rect::from_center_size(pos2(x0 + full - reserve / 2.0, r.center().y), vec2(reserve, r.height().max(36.0)));
     ui.allocate_ui_at_rect(rr, |ui| { ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right); });
 }
+
+/// A small button with an icon and a word (every action says what it does).
+pub fn icon_text(ui: &mut Ui, t: &Tok, icon: &str, label: &str, on: bool) -> Response {
+    let g = ui.painter().layout_no_wrap(label.to_string(), medium(13.0), t.on_surface);
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 46.0, 34.0), Sense::click());
+    let (h, _, _) = state(ui, &resp, on, "it"); let r = elastic_rect(ui, &resp, rect, t);
+    let fg = if on { t.on_secondary_container } else { t.on_surface };
+    ui.painter().rect_filled(r, Rounding::same(r.height() / 2.0), lerp(if on { t.secondary_container } else { Color32::TRANSPARENT }, t.on_surface.gamma_multiply(0.12), h));
+    svg::icon(ui.painter(), icon, pos2(r.left() + 19.0, r.center().y), 17.0, fg);
+    ui.painter().text(pos2(r.left() + 33.0, r.center().y), Align2::LEFT_CENTER, label, medium(13.0), fg);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+/// Chips in the middle of the page, as many rows as they need. Returns the one that was pressed.
+pub fn chips_centered(ui: &mut Ui, t: &Tok, items: &[(String, bool)]) -> Option<usize> {
+    let full = ui.available_width(); let mut rows: Vec<(f32, Vec<usize>)> = vec![(0.0, vec![])]; let mut hit = None;
+    for (i, (l, _)) in items.iter().enumerate() { let w = ui.painter().layout_no_wrap(l.clone(), medium(13.0), t.on_surface).size().x + 30.0;
+        if rows.last().map(|r| r.0 > 0.0 && r.0 + 8.0 + w > full).unwrap_or(false) { rows.push((0.0, vec![])); }
+        if let Some(r) = rows.last_mut() { r.0 += w + if r.1.is_empty() { 0.0 } else { 8.0 }; r.1.push(i); } }
+    for (w, ids) in rows {
+        let (row, _) = ui.allocate_exact_size(vec2(full, 32.0), Sense::hover()); let x = row.left() + ((full - w) / 2.0).max(0.0);
+        ui.allocate_ui_at_rect(Rect::from_min_size(pos2(x, row.top()), vec2(w + 2.0, 32.0)), |ui| ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 8.0; for i in ids { if chip(ui, t, &items[i].0, items[i].1).clicked() { hit = Some(i); } } }));
+    }
+    hit
+}
+/// One line (or a few) of words in the middle of the page.
+pub fn centered_text(ui: &mut Ui, text: egui::RichText) { ui.vertical_centered(|ui| ui.label(text)); }
 
 pub fn dot(ui: &mut Ui, c: Color32, size: f32) { let (r, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover()); ui.painter().circle_filled(r.center(), size / 2.0, c); }
 pub fn label_m(t: &Tok, s: &str, size: f32) -> egui::RichText { egui::RichText::new(s).font(medium(size)).color(t.on_surface) }
@@ -227,15 +256,18 @@ pub fn cookie(pt: &Painter, c: Pos2, r: f32, lobes: usize, depth: f32, fill: Col
 }
 
 /// The usage ring: a thick track, the filled part (it eases to a new value), a scalloped centre with the number.
-pub fn ring(ui: &mut Ui, t: &Tok, id: Id, pct: f64, size: f32) {
+pub fn ring(ui: &mut Ui, t: &Tok, id: Id, pct: Option<f64>, size: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
-    let v = if t.motion { ui.ctx().animate_value_with_time(id, pct as f32, 0.8) } else { pct as f32 };
     let c = rect.center(); let r = size / 2.0 - 8.0; let w = 12.0;
+    // the track: a soft band between two lines that can be seen (3:1)
+    arc(ui.painter(), c, r, 0.0, std::f32::consts::TAU, Stroke::new(w, t.highest));
+    for e in [r - w / 2.0, r + w / 2.0] { ui.painter().circle_stroke(c, e, Stroke::new(1.0, t.outline)); }
+    let Some(pct) = pct else { for (i, l) in ["No data", "yet"].iter().enumerate() { ui.painter().text(pos2(c.x, c.y - 10.0 + 20.0 * i as f32), Align2::CENTER_CENTER, *l, medium(15.0), t.on_variant); } return; };
+    let v = if t.motion { ui.ctx().animate_value_with_time(id, pct as f32, 0.8) } else { pct as f32 };
     let pt = ui.painter();
-    arc(pt, c, r, 0.0, std::f32::consts::TAU, Stroke::new(w, t.outline_variant.gamma_multiply(1.6)));
     let end = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * (v / 100.0).clamp(0.0, 1.0);
     if v > 0.4 { arc(pt, c, r, -std::f32::consts::FRAC_PI_2, end, Stroke::new(w, t.primary)); pt.circle_filled(pos2(c.x + end.cos() * r, c.y + end.sin() * r), w / 2.0, t.primary); pt.circle_filled(pos2(c.x, c.y - r), w / 2.0, t.primary); }
-    cookie(pt, c, r - 20.0, 9, 0.055, t.primary_container.gamma_multiply(0.75));
+    cookie(pt, c, r - 20.0, 9, 0.055, t.primary_container);
     let txt = format!("{}", v.round() as i32);
     let g = pt.layout_no_wrap(txt.clone(), FontId::new(size * 0.30, FontFamily::Name("medium".into())), t.on_surface);
     let g2 = pt.layout_no_wrap("%".into(), FontId::new(size * 0.15, FontFamily::Proportional), t.on_variant);
@@ -279,6 +311,22 @@ pub fn fit_text(pt: &Painter, pos: Pos2, anchor: egui::Align2, text: &str, font:
     let s: String = chars[..lo].iter().collect::<String>().trim_end().to_string() + "…";
     let g = pt.layout_no_wrap(s, font, color); let r = anchor.anchor_size(pos, g.size()); pt.galley(r.min, g, color);
 }
+
+// ───────── the clock: 12 or 24 hours, as the system says ─────────
+/// Countries that write 3:15 PM (the rest of the world, and a computer that does not say, gets 15:15).
+fn locale_is_12h(loc: &str) -> bool {
+    let l = loc.split(['.', '@']).next().unwrap_or("").replace('-', "_"); let mut p = l.split('_'); let lang = p.next().unwrap_or("").to_lowercase(); let land = p.last().unwrap_or("").to_uppercase();
+    matches!(land.as_str(), "US" | "AU" | "NZ" | "PH" | "IN" | "PK" | "BD" | "EG" | "SA" | "AE" | "JO" | "KW" | "QA" | "OM" | "BH" | "IQ" | "SY" | "YE" | "LY" | "SD" | "MY" | "SG" | "CO" | "KR" | "TW" | "HK" | "PR" | "GR" | "AL" | "ET") || (land == "CA" && lang == "en")
+}
+fn system_is_12h() -> bool {
+    #[cfg(windows)] { use std::os::windows::process::CommandExt; let o = std::process::Command::new("reg").args(["query", r"HKCU\Control Panel\International", "/v", "iTime"]).creation_flags(0x0800_0000).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default(); match o.split_whitespace().last() { Some("0") => return true, Some("1") => return false, _ => {} } }
+    #[cfg(target_os = "macos")] { let rd = |k: &str| std::process::Command::new("defaults").args(["read", "-g", k]).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        if rd("AppleICUForce12HourTime") == "1" { return true; } if rd("AppleICUForce24HourTime") == "1" { return false; } let l = rd("AppleLocale"); if !l.is_empty() { return locale_is_12h(&l); } }
+    ["LC_ALL", "LC_TIME", "LANG"].iter().filter_map(|k| std::env::var(k).ok()).find(|v| !v.is_empty()).map(|l| locale_is_12h(&l)).unwrap_or(false)
+}
+pub fn is_12h() -> bool { static H: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *H.get_or_init(system_is_12h) }
+/// "15:15" or "3:15 PM"; with `day`, "Sun 15:15".
+pub fn time_of(ms: f64, day: bool) -> String { let f = match (is_12h(), day) { (true, false) => "%-I:%M %p", (true, true) => "%a %-I:%M %p", (false, false) => "%H:%M", (false, true) => "%a %H:%M" }; chrono::DateTime::from_timestamp_millis(ms as i64).map(|d| d.with_timezone(&chrono::Local).format(f).to_string()).unwrap_or_default() }
 
 /// "just now", "5 min ago", "3 h ago", "2 d ago".
 pub fn ago_long(ms: f64) -> String {
@@ -330,11 +378,20 @@ pub fn menu_rows(ui: &mut Ui, t: &Tok, items: &[(String, bool)], w: f32) -> Opti
         ui.painter().rect_filled(r, Rounding::same(12.0), lerp(if *on { t.secondary_container } else { Color32::TRANSPARENT }, t.on_surface.gamma_multiply(0.08), h * 0.8));
         ripple(ui, &resp, r, t.on_surface.gamma_multiply(0.14), t);
         let (ic, text) = match label.split_once('|') { Some((a, b)) => (Some(a), b), None => (None, label.as_str()) };
-        let fg = if *on { t.on_secondary_container } else { t.on_surface };
-        if let Some(ic) = ic { svg::icon(ui.painter(), ic, pos2(r.left() + 24.0, r.center().y), 18.0, if *on { t.on_secondary_container } else { t.on_variant }); }
+        let red = ic == Some("trash"); let fg = if red { t.error } else if *on { t.on_secondary_container } else { t.on_surface };
+        if let Some(ic) = ic { svg::icon(ui.painter(), ic, pos2(r.left() + 24.0, r.center().y), 18.0, if red { t.error } else if *on { t.on_secondary_container } else { t.on_variant }); }
         ui.painter().text(pos2(r.left() + if ic.is_some() { 44.0 } else { 14.0 }, r.center().y), Align2::LEFT_CENTER, text, if *on { medium(13.5) } else { FontId::proportional(13.5) }, fg);
         if *on { svg::icon(ui.painter(), "check", pos2(r.right() - 18.0, r.center().y), 16.0, t.on_secondary_container); }
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { picked = Some(i); }
     }
     picked
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_clock_follows_the_country() {
+        for l in ["en_US.UTF-8", "en-US", "en_CA", "en_AU.UTF-8", "es_CO"] { assert!(super::locale_is_12h(l), "{l}"); }
+        for l in ["nl_BE.UTF-8", "en_GB.UTF-8", "de_DE", "fr_CA.UTF-8", "C", "C.UTF-8", "POSIX", ""] { assert!(!super::locale_is_12h(l), "{l}"); }
+    }
 }
