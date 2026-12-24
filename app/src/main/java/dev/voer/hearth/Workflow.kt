@@ -6,7 +6,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,7 +77,7 @@ private fun WorkflowEditor(onClose: () -> Unit, start: (List<WfStep>, Boolean) -
                     Field(name, { name = it; x.name = it }, "Name")
                     Field(min, { v -> min = v.filter { it.isDigit() }.take(4); x.minutes = min.toIntOrNull() ?: 0 }, "Minutes (0 = one run)", number = true)
                     Field(prompt, { prompt = it; x.prompt = it }, "What should Claude do?", singleLine = false)
-                    if (steps.size > 1) TextAction("Remove step") { steps.remove(x) }
+                    if (steps.size > 1) TextAction("Remove step", danger = true) { steps.remove(x) }
                 }
                 Txt("Add a step", T.small, muted = true)
                 ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -40,7 +40,7 @@ fun Glyph(name: String, size: Dp = 20.dp, color: Color = MaterialTheme.colorSche
     }
 }
 
-/** Where the picture sits inside a 48dp button: a button at the right edge of a row hugs that edge, one at the left edge hugs the left, so every picture lines up with the text above and below it. */
+/** Where the picture sits inside a 48dp icon button: a button at the right edge of a row hugs that edge, one at the left edge hugs the left, so every picture lines up with the text above and below it. */
 val LocalIconAlign = androidx.compose.runtime.compositionLocalOf<Alignment> { Alignment.Center }
 
 /** The little (i): tap it for the explanation instead of reading a paragraph. */
@@ -55,7 +55,7 @@ fun InfoDot(title: String, text: String) {
 /** A card heading: icon, title and the (i). */
 @Composable
 fun Head(icon: String, title: String, tip: String? = null, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}) =
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {   // at least 40dp, so the text under a heading never touches it
         Glyph(icon, 18.dp); Spacer(Modifier.width(8.dp)); Label(title, Modifier.weight(1f))
         androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterEnd) {   // everything at the right end hugs the right edge
             if (tip != null) InfoDot(title, tip)
@@ -63,15 +63,19 @@ fun Head(icon: String, title: String, tip: String? = null, modifier: Modifier = 
         }
     }
 
-/** A button that is only an icon (header actions). Tap target is 40dp. */
+/** A button that is only an icon: just for back, close, send, attach, microphone and the like; everything else says what it does ([TextAction]). */
 @Composable
 fun IconAction(glyph: String, desc: String, align: Alignment = LocalIconAlign.current, size: Dp = 48.dp, onClick: () -> Unit) =
     Box(Modifier.size(size).clip(RoundedCornerShape(50)).clickable(onClick = onClick, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = desc).semantics { contentDescription = desc }, contentAlignment = align) { MorphGlyph(glyph, 24.dp, MaterialTheme.colorScheme.primary) }
 
-/** The familiar icon that goes with a one-word button. */
-/** These buttons show only their icon (the words stay as the screen reader label); every other button keeps its words. */
-val ICON_ONLY = setOf("Cancel", "Close", "Not now", "Got it", "Done", "Save", "Back", "Copy", "Share", "Attach", "Tour", "Setup", "What changed", "Look again", "Refresh", "Check for updates", "Check again", "Remove", "Add", "Read", "Stop reading")
-val ACTION_ICONS = mapOf("Join a shared chat" to "people", "Share this chat" to "share", "See what changed" to "file", "Undo this run" to "history", "Delete this chat…" to "trash", "Share" to "share", "Talk" to "mic", "Options" to "sliders", "Done" to "check", "Remove" to "trash", "Add" to "plus", "Look again" to "sync", "Refresh" to "sync",
-    "Check for updates" to "sync", "Check again" to "sync", "Test call" to "phone", "Cancel" to "x", "Close" to "x", "Not now" to "x", "Got it" to "check", "Back" to "back", "Tour" to "tour",
-    "Write an email" to "mail", "Contact" to "mail", "Attach" to "clip", "Copy" to "copy", "Run now" to "play", "Read" to "volume", "Stop reading" to "stop", "Undo" to "history", "Undo this run" to "history", "Back up now" to "download", "Restore the last backup" to "sync", "Report" to "mail", "Details" to "info", "Share" to "share", "Pin to top" to "pin", "Unpin" to "pin", "Rename" to "edit", "Pin" to "lock", "Allow" to "check", "Deny" to "x", "Connect" to "plus", "Update" to "download",
-    "Make invite link" to "share", "Share link" to "share", "Stop sharing" to "trash", "Join" to "people", "Enter the address myself" to "link", "What changed" to "history", "Restart" to "sync", "Delete" to "trash", "Delete this chat…" to "trash", "Revoke" to "x", "Look again" to "sync", "Show all" to "plus", "Remove step" to "trash", "Open folder" to "folder", "Set up a workflow" to "sliders", "Add to tasks" to "check", "Fix with Claude" to "tour", "Save" to "check", "Install" to "download", "Continue" to "play", "Setup" to "play", "Background access" to "clock", "Full-screen calls" to "phone")
+/** The icon in front of a button's words, only where everybody knows it. The words are always there. */
+val ACTION_ICONS = mapOf(
+    "Add" to "plus", "Remove" to "trash", "Delete" to "trash", "Remove step" to "trash", "Remove done" to "trash", "Remove key" to "trash", "Delete this chat…" to "trash",
+    "Copy" to "copy", "Copy link" to "copy", "Copy the line" to "copy", "Share" to "share", "Share link" to "share", "Share this chat" to "share", "Make invite link" to "link",
+    "Pin" to "pin", "Pin to top" to "pin", "Unpin" to "pin", "Rename" to "edit", "Edit" to "edit",
+    "Refresh" to "sync", "Check for updates" to "sync", "Check again" to "sync", "Look again" to "sync", "Try again" to "sync", "Restart" to "sync",
+    "Update" to "download", "Install" to "download", "Back up now" to "download", "Open Updates" to "download",
+    "What changed" to "history", "See what changed" to "file", "Undo" to "history", "Undo this run" to "history", "Undo the last run" to "history", "Restore the last backup" to "history",
+    "Test call" to "call", "Talk" to "mic", "Read" to "volume", "Stop reading" to "stop", "Attach" to "clip", "Open folder" to "folder",
+    "Write an email" to "mail", "Contact" to "mail", "Report" to "mail", "Details" to "info", "Options" to "sliders", "Set up a workflow" to "sliders",
+    "Join" to "people", "Join a shared chat" to "people", "Enter the address myself" to "link", "Run now" to "play", "Tour" to "tour", "Allow" to "check", "Add to tasks" to "check", "Fix with Claude" to "sparkle", "Background access" to "clock")

@@ -229,16 +229,16 @@ fun UpdatesCard() {
         if (r != null && r.notes.isNotBlank()) { Spacer(Modifier.height(6.dp)); Label("What is new"); Updates.plain(r.notes).take(14).forEach { Txt(it, T.small, muted = true) } }
         listOf(note, Updates.message).filter { it.isNotBlank() }.forEach { Txt(it, T.small, color = androidx.compose.material3.MaterialTheme.colorScheme.primary) }
         Spacer(Modifier.height(8.dp))
-        androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides androidx.compose.ui.Alignment.CenterStart) { @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class) FlowRow(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+        ActionRow {
             TextAction("Check for updates") { if (!Updates.busy) scope.launch { look() } }
             TextAction("What changed") { history = true }
             if (r != null) Button("Update", Modifier) { if (!Updates.busy) scope.launch { Updates.install(c, r) } }
-        } }
+        }
         servers.forEach { m ->
             val info = infos[m.host]
-            Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+            Spacer(Modifier.height(16.dp))
+            Column(Modifier.fillMaxWidth()) {
+                Column {
                     Txt("Server · ${m.name}", T.body)
                     Txt(when {
                         !infos.containsKey(m.host) -> "Looking…"
@@ -248,11 +248,13 @@ fun UpdatesCard() {
                         else -> "Version ${info.version} · up to date"
                     }, T.small, muted = true)
                 }
+                ActionRow {
                 if (infos.containsKey(m.host) && (info == null || info.canUpdate)) TextAction("Restart") { restartAsk = m }
                 if (info?.version != null && info.canUpdate && Updates.latestVersion.isNotEmpty() && Updates.newer(Updates.latestVersion, info.version))
                     Button(if (updating == m.host) "Updating…" else "Update", Modifier) {
                         if (updating.isEmpty()) scope.launch { updating = m.host; note = Updates.updateServer(m) ?: "Server updated"; kotlinx.coroutines.delay(4000); infos = infos + (m.host to Updates.serverInfo(m)); updating = "" }
                     }
+                }
             }
         }
     }

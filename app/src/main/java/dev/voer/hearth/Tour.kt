@@ -99,10 +99,9 @@ fun TourOverlay() {
                 Spacer(Modifier.height(6.dp))
                 Txt(st.text, T.body, muted = true)
                 Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                ActionRow(Modifier.fillMaxWidth(), spread = true) {
                     TextAction("Skip tour") { Tour.active = false }
-                    Spacer(Modifier.weight(1f))
-                    if (n > 0) { TextAction("Back") { Tour.step = n - 1 }; Spacer(Modifier.width(16.dp)) }
+                    if (n > 0) TextAction("Back") { Tour.step = n - 1 }
                     Button(if (n == STEPS.lastIndex) "Finish" else "Next", Modifier) { if (n == STEPS.lastIndex) Tour.active = false else Tour.step = n + 1 }
                 }
             }

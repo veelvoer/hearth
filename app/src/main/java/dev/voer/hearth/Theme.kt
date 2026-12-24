@@ -74,12 +74,12 @@ val Crail = Color(0xFFB04D2A)   // darker than before: text and buttons in this 
 private val Light = lightColorScheme(
     primary = Crail, onPrimary = Color(0xFFFBFAF6), background = Color(0xFFF4F1EA), onBackground = Color(0xFF2F2B20),
     surface = Color(0xFFF4F1EA), onSurface = Color(0xFF2F2B20), surfaceVariant = Color(0xFFFBFAF6),
-    onSurfaceVariant = Color(0xFF6B665A), outline = Color(0xFFE2DCCD), outlineVariant = Color(0xFF8F8A7B), secondary = Clay,   // outlineVariant: the border of inputs and chips (3:1 against the surface)
+    onSurfaceVariant = Color(0xFF676256), outline = Color(0xFFE2DCCD), outlineVariant = Color(0xFF857F70), secondary = Clay,   // onSurfaceVariant: muted text and placeholders, over 4.5:1 everywhere; outlineVariant: the border of inputs, chips and switches, over 3:1
 )
 private val Dark = darkColorScheme(
     primary = Clay, onPrimary = Color(0xFF1B1A19), background = Color(0xFF1B1A19), onBackground = Color(0xFFF4F2EC),
     surface = Color(0xFF1B1A19), onSurface = Color(0xFFF4F2EC), surfaceVariant = Color(0xFF252422),
-    onSurfaceVariant = Color(0xFF9A968C), outline = Color(0xFF34322E), outlineVariant = Color(0xFF77736A), secondary = Clay,
+    onSurfaceVariant = Color(0xFFA6A297), outline = Color(0xFF34322E), outlineVariant = Color(0xFF827E74), secondary = Clay, error = Color(0xFFFFB4AB),
 )
 
 /** App-wide colors: Claude's own palette, or the phone's Material You colors when "System" is chosen. */
@@ -199,7 +199,7 @@ object T {
 
 @Composable
 fun Txt(s: String, style: TextStyle = T.body, muted: Boolean = false, color: Color = Color.Unspecified, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) =
-    Text(s, modifier, maxLines = if (LocalCalm.current && muted && s.length > 60 && maxLines == Int.MAX_VALUE) 1 else maxLines, overflow = if (maxLines == Int.MAX_VALUE && !(LocalCalm.current && muted && s.length > 60)) androidx.compose.ui.text.style.TextOverflow.Clip else androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = style, color = if (color != Color.Unspecified) color else
+    Text(s, modifier, maxLines = maxLines, overflow = if (maxLines == Int.MAX_VALUE) androidx.compose.ui.text.style.TextOverflow.Clip else androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = style, color = if (color != Color.Unspecified) color else
         if (muted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
 
 @Composable
@@ -237,7 +237,7 @@ fun Card(modifier: Modifier = Modifier, flat: Boolean = false, content: @Composa
     val shape = RoundedCornerShape(if (Fx.m3) 16.dp else 20.dp)
     if (flat) { Column(modifier.fillMaxWidth(), content = content); return }
     Column(
-        modifier.appear().fillMaxWidth().panel(shape).animateContentSize().padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 12.dp),
+        modifier.appear().fillMaxWidth().panel(shape).animateContentSize().padding(16.dp),
         content = content,
     )
 }
@@ -255,7 +255,7 @@ fun Fold(icon: String, title: String, tip: String? = null, content: @Composable 
     val startOpen = LocalFoldOpen.current
     var open by remember { mutableStateOf(startOpen) }
     val shape = RoundedCornerShape(if (Fx.m3) 16.dp else 20.dp)
-    Column(Modifier.appear().fillMaxWidth().panel(shape).padding(horizontal = 18.dp, vertical = 6.dp)) {
+    Column(Modifier.appear().fillMaxWidth().panel(shape).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             Glyph(icon, 18.dp); Spacer(Modifier.width(8.dp)); Label(title, Modifier.weight(1f))
             if (tip != null) androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterEnd) { InfoDot(title, tip) }
@@ -371,7 +371,7 @@ fun Button(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
         androidx.compose.material3.Button(onClick = onClick, interactionSource = src, modifier = modifier.graphicsLayer { scaleX = squash; scaleY = squash }, shape = RoundedCornerShape(corner.coerceIn(0f, 50f).toInt()), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp)) {
             val ic = ACTION_ICONS[text]
             if (ic != null) { Glyph(ic, 18.dp, cs.onPrimary); Spacer(Modifier.width(8.dp)) }
-            Text(text, style = T.small.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.1.sp), maxLines = 1)
+            Text(text, style = T.small.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.1.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
         }
         return
     }
@@ -381,17 +381,33 @@ fun Button(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     ) { val ic = ACTION_ICONS[text]; Row(verticalAlignment = Alignment.CenterVertically) { if (ic != null) { Glyph(ic, 18.dp, cs.onPrimary); Spacer(Modifier.width(8.dp)) }; Txt(text, T.body.copy(fontWeight = FontWeight.Medium), color = cs.onPrimary) } }
 }
 
+/** A button made of words: always the words, with an icon in front where everybody knows it. Put several of them in an [ActionRow], so they wrap instead of running off the screen. */
 @Composable
-fun TextAction(text: String, onClick: () -> Unit) {
-    val ic = ACTION_ICONS[text]; val col = MaterialTheme.colorScheme.primary
-    if (ic != null && text in ICON_ONLY) {   // icon only: the words are for the screen reader
-        Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).clickable(onClick = onClick, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = text).semantics { contentDescription = text }, contentAlignment = LocalIconAlign.current) { Glyph(ic, 24.dp, col) }
-        return
-    }
+fun TextAction(text: String, onClick: () -> Unit) = TextAction(text, false, onClick)
+
+/** The same; [danger] = it deletes or removes something: drawn in the error colour. */
+@Composable
+fun TextAction(text: String, danger: Boolean, onClick: () -> Unit) {
+    val ic = ACTION_ICONS[text]; val col = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     Row(Modifier.heightIn(min = 48.dp).clickable(onClick = onClick, role = androidx.compose.ui.semantics.Role.Button).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (ic != null) { Glyph(ic, 16.dp, col); Spacer(Modifier.width(5.dp)) }
-        Text(text, style = T.small.copy(fontWeight = FontWeight.Medium), color = col, maxLines = 1, softWrap = false)
+        if (ic != null) { Glyph(ic, 18.dp, col); Spacer(Modifier.width(8.dp)) }
+        Text(text, style = T.small.copy(fontWeight = FontWeight.Medium), color = col)
     }
+}
+
+/** Buttons next to each other; the ones that do not fit (a small phone, large text) go to the next line. [spread]: the first at the left edge and the last at the right. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun ActionRow(modifier: Modifier = Modifier, spread: Boolean = false, content: @Composable () -> Unit) =
+    FlowRow(modifier, horizontalArrangement = if (spread) Arrangement.SpaceBetween else Arrangement.spacedBy(16.dp)) { content() }
+
+/** The app's switch. Off, it has a clear outline and knob (over 3:1 on every card); Material's own used the hairline colour and almost disappeared. */
+@Composable
+fun Switch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    androidx.compose.material3.Switch(checked, onCheckedChange, modifier, colors = SwitchDefaults.colors(
+        checkedThumbColor = cs.onPrimary, checkedTrackColor = cs.primary, checkedBorderColor = cs.primary,
+        uncheckedThumbColor = cs.onSurfaceVariant, uncheckedTrackColor = Color.Transparent, uncheckedBorderColor = cs.outlineVariant))
 }
 
 /** "‹ Settings" style link back to where you came from: the arrow is a drawn icon, flush with the left edge. */
@@ -400,7 +416,7 @@ fun BackLink(text: String, onClick: () -> Unit) {
     val col = MaterialTheme.colorScheme.primary
     Row(Modifier.heightIn(min = 48.dp).clickable(onClick = onClick, role = androidx.compose.ui.semantics.Role.Button).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Glyph("back", 20.dp, col); Spacer(Modifier.width(4.dp))
-        Text(text, style = T.small.copy(fontWeight = FontWeight.Medium), color = col, maxLines = 1, softWrap = false)
+        Text(text, style = T.small.copy(fontWeight = FontWeight.Medium), color = col)
     }
 }
 
@@ -454,7 +470,7 @@ fun Pick(label: String, options: List<Pair<String, String>>, value: String, onPi
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change $label") { open = true }.padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Txt(label, T.body, modifier = Modifier.weight(1f))
-            Txt(options.firstOrNull { it.second == value }?.first ?: options.firstOrNull()?.first.orEmpty(), T.body.copy(fontWeight = FontWeight.Medium), color = cs.primary)
+            Txt(options.firstOrNull { it.second == value }?.first ?: options.firstOrNull()?.first.orEmpty(), T.body.copy(fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.End), color = cs.primary, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(4.dp)); Glyph("chevd", 16.dp, cs.primary)
         }
         androidx.compose.material3.DropdownMenu(open, { open = false }, modifier = Modifier.background(cs.surfaceVariant), offset = androidx.compose.ui.unit.DpOffset(1000.dp, 0.dp)) {

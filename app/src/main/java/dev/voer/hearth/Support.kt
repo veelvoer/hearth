@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,7 +74,7 @@ private fun Attachments(files: androidx.compose.runtime.snapshots.SnapshotStateL
             files.add(Triple(name, c.contentResolver.getType(uri) ?: "application/octet-stream", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
         }.onFailure { onError(it.message ?: "Could not attach that file.") }
     }
-    files.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Glyph("clip", 18.dp); Spacer(Modifier.width(8.dp)); Txt(f.first, T.small, modifier = Modifier.weight(1f), maxLines = 1); IconAction("x", "Remove ${f.first}", Alignment.CenterEnd, 40.dp) { files.remove(f) } } }
+    files.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Glyph("clip", 18.dp); Spacer(Modifier.width(8.dp)); Txt(f.first, T.small, modifier = Modifier.weight(1f).padding(end = 8.dp), maxLines = 2); TextAction("Remove", danger = true) { files.remove(f) } } }
     if (files.size < 3) TextAction("Attach") { pick.launch("*/*") }
 }
 private fun filesJson(files: List<Triple<String, String, String>>) = org.json.JSONArray().also { a -> files.forEach { a.put(JSONObject().put("name", it.first).put("type", it.second).put("data", it.third)) } }
@@ -95,9 +94,9 @@ fun SupportScreen(close: () -> Unit) {
     BackHandler { if (view == "home" || view == "login") close() else view = "home" }
     LaunchedEffect(SupportApi.expired) { if (SupportApi.expired) { SupportApi.expired = false; if (view != "login") { view = "login"; notice = "You were signed out. Sign in again with a code by email." } } }
     Column(Modifier.fillMaxSize().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Txt("Support", T.title) }
-            if (Store.supportToken(c) != null) { TextAction("Sign out") { scope.launch(Dispatchers.IO) { runCatching { SupportApi.call(c, "POST", "/auth/logout", JSONObject()) }; Store.setSupport(c, null, null) }; view = "login" }; Spacer(Modifier.width(16.dp)) }
+        ActionRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), spread = true) {
+            Txt("Support", T.title)
+            if (Store.supportToken(c) != null) { TextAction("Sign out") { scope.launch(Dispatchers.IO) { runCatching { SupportApi.call(c, "POST", "/auth/logout", JSONObject()) }; Store.setSupport(c, null, null) }; view = "login" } }
             TextAction("Close", close)
         }
         AnimatedContent(view, Modifier.weight(1f), label = "support") { v ->
@@ -344,7 +343,7 @@ private fun OwnerChecklist(items: List<CheckItem>?, checkErr: String, fallback: 
         }
         if (doneOpen) Card {
             done.forEach { x -> CheckRow(x, tick, open) }
-            androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterStart) { TextAction("Remove done") { removeDone() } }
+            androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterStart) { TextAction("Remove done", danger = true) { removeDone() } }
         }
     }
 }
@@ -377,7 +376,7 @@ private fun SupportActions(id: String, title: String, category: String, from: St
         }
     }
     Spacer(Modifier.height(8.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+    ActionRow {
         if (hub == null) TextAction("Add to tasks") { act("list", "Adding") }
         TextAction("Fix with Claude") { act("claude", "Starting Claude") }
     }

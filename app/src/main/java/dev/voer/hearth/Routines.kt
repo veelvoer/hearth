@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,10 +76,9 @@ fun RoutinesPage() {
                 Switch(r.enabled, { load(JSONObject().put("update", JSONObject().put("id", r.id).put("enabled", it))) })
             }
             Txt(r.goal, T.small, muted = true, maxLines = 3)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterStart) { TextAction("Run now") { load(JSONObject().put("run", r.id)) } }
-                Spacer(Modifier.weight(1f))
-                IconAction("trash", "Delete ${r.name}", Alignment.CenterEnd, 40.dp) { load(JSONObject().put("remove", r.id)) }
+            ActionRow {
+                TextAction("Run now") { load(JSONObject().put("run", r.id)) }
+                TextAction("Delete", danger = true) { load(JSONObject().put("remove", r.id)) }
             }
         }
     }
@@ -152,7 +150,7 @@ private fun MemoryNotes() {
         Card {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Txt(t, T.small, modifier = Modifier.weight(1f))
-                IconAction("trash", "Forget this note", Alignment.CenterEnd, 40.dp) { load(JSONObject().put("remove", id)) }
+                TextAction("Remove", danger = true) { load(JSONObject().put("remove", id)) }
             }
         }
     }

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -201,7 +200,7 @@ fun ShareDialog(m: Machine, sid: String, title: String, onClose: () -> Unit) {
                         Txt(p.name, T.body.copy(fontWeight = FontWeight.SemiBold))
                         Row(verticalAlignment = Alignment.CenterVertically) { Txt("Full permission: runs without asking", T.small, modifier = Modifier.weight(1f)); Switch(p.auto, { on -> act { Shares.setGrant(m, i.id, p.id, on, p.mode) } }) }
                         ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { SHARE_MODES.forEach { (k, l) -> Chip(l, p.mode == k) { act { Shares.setGrant(m, i.id, p.id, p.auto, k) } } } }
-                        TextAction("Remove ${p.name}") { act { Shares.remove(m, i.id, p.id) } }
+                        TextAction("Remove ${p.name}", danger = true) { act { Shares.remove(m, i.id, p.id) } }
                     }
                 }
                 link?.let { Txt(it, T.small.copy(fontFamily = FontFamily.Monospace)) }
@@ -210,7 +209,7 @@ fun ShareDialog(m: Machine, sid: String, title: String, onClose: () -> Unit) {
         },
         confirmButton = {
             val i = info
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            ActionRow {
                 if (i != null) TextAction(if (link == null) "Make invite link" else "Share link") {
                     val l = link
                     if (l == null) scope.launch { runCatching { withContext(Dispatchers.IO) { Shares.invite(m, i.id) } }.onSuccess { link = it }.onFailure { err = it.message } }
@@ -219,7 +218,7 @@ fun ShareDialog(m: Machine, sid: String, title: String, onClose: () -> Unit) {
                 TextAction("Close", onClose)
             }
         },
-        dismissButton = { if (info != null && info!!.members.isNotEmpty()) TextAction("Stop sharing") { val i = info ?: return@TextAction; scope.launch { runCatching { withContext(Dispatchers.IO) { Shares.unshare(m, i.id) } }.onSuccess { onClose() }.onFailure { err = it.message } } } },
+        dismissButton = { if (info != null && info!!.members.isNotEmpty()) TextAction("Stop sharing", danger = true) { val i = info ?: return@TextAction; scope.launch { runCatching { withContext(Dispatchers.IO) { Shares.unshare(m, i.id) } }.onSuccess { onClose() }.onFailure { err = it.message } } } },
     )
 }
 

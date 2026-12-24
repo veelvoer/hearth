@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,8 +53,9 @@ fun SafetyCard() {
         Row2("A plan with every task", "Claude makes a checklist before it starts on a task (not for a question); you follow it in the chat and on your watch. Off: start a message with /plan to get one anyway.") { Switch(d.optBoolean("plans", true), { call(JSONObject().put("plans", it)) }) }
         if (d.has("improve")) {
             val cur = d.optString("improve", "button")
-            Label("Improve my prompts")
+            Spacer(Modifier.height(8.dp)); Label("Improve my prompts"); Spacer(Modifier.height(4.dp))
             Txt("Haiku rewrites a prompt with more structure so Claude understands it better.", T.small, muted = true)
+            Spacer(Modifier.height(8.dp))
             ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("off" to "Off", "button" to "Button", "auto" to "Always").forEach { (v, l) -> Chip(l, cur == v) { call(JSONObject().put("improve", v)) } }
             }
@@ -65,11 +65,11 @@ fun SafetyCard() {
             Row2("Run Claude on my API key", if (k.optBoolean("set")) "Key ending in ${k.optString("ends")}" + (if (k.optBoolean("use")) " · in use. You pay Anthropic per use; your plan's limits don't apply." else " · not in use: your Claude account is used.") else "Off: Claude runs on your Claude account. Add a key from console.anthropic.com to run on it instead.") {
                 if (k.optBoolean("set")) Switch(k.optBoolean("use"), { call(JSONObject().put("useApiKey", it)) }) else TextAction("Add a key") { keyEdit = true }
             }
-            if (k.optBoolean("set") && !keyEdit) Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) { TextAction("Change key") { keyEdit = true }; TextAction("Remove key") { call(JSONObject().put("apiKey", "")) } }
+            if (k.optBoolean("set") && !keyEdit) ActionRow { TextAction("Change key") { keyEdit = true }; TextAction("Remove key", danger = true) { call(JSONObject().put("apiKey", "")) } }
             if (keyEdit) {
                 androidx.compose.material3.OutlinedTextField(keyText, { keyText = it.trim() }, singleLine = true, placeholder = { Txt("sk-ant-…", T.small, muted = true) },
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                ActionRow {
                     TextAction("Use this key") { if (keyText.isNotBlank()) { call(JSONObject().put("apiKey", keyText).put("useApiKey", true)); keyText = ""; keyEdit = false } }
                     TextAction("Cancel") { keyText = ""; keyEdit = false }
                 }
@@ -79,11 +79,13 @@ fun SafetyCard() {
         val b = d.optJSONObject("budget") ?: JSONObject()
         Spacer(Modifier.height(6.dp))
         Label("Spending limit per day · used ${"$%.2f".format(b.optDouble("usedDay", 0.0))}")
+        Spacer(Modifier.height(8.dp))
         ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0, 5, 10, 25, 50, 100).forEach { v -> Chip(if (v == 0) "Off" else "$$v", b.optInt("perDay") == v) { call(JSONObject().put("budget", JSONObject().put("perDay", v).put("perChat", b.optInt("perChat")))) } }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(16.dp))
         Label("Limit per chat")
+        Spacer(Modifier.height(8.dp))
         ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0, 2, 5, 10, 25).forEach { v -> Chip(if (v == 0) "Off" else "$$v", b.optInt("perChat") == v) { call(JSONObject().put("budget", JSONObject().put("perDay", b.optInt("perDay")).put("perChat", v))) } }
         }
@@ -92,11 +94,13 @@ fun SafetyCard() {
         Row2("Nightly backup of the chats", "Between 2 and 5 at night, the last 7 are kept. Restoring never overwrites a chat that is newer.") { Switch(bk.optBoolean("on"), { call(JSONObject().put("backups", it)) }) }
         val list = bk.optJSONArray("list")
         val last = list?.optJSONObject(0)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Txt(if (last != null) "Last: " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(last.optLong("at"))) else "No backup yet", T.small, muted = true, modifier = Modifier.weight(1f))
-            TextAction(if (busy) "Working…" else "Back up now") { if (!busy) call(JSONObject().put("backupNow", true)) }
+        run {
+            Txt(if (last != null) "Last: " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(last.optLong("at"))) else "No backup yet", T.small, muted = true)
         }
-        if (last != null) androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterStart) { TextAction("Restore the last backup") { call(JSONObject().put("restoreBackup", last.optString("name"))) } }
+        ActionRow {
+            TextAction(if (busy) "Working…" else "Back up now") { if (!busy) call(JSONObject().put("backupNow", true)) }
+            if (last != null) TextAction("Restore the last backup") { call(JSONObject().put("restoreBackup", last.optString("name"))) }
+        }
     }
 }
 
@@ -118,13 +122,14 @@ fun RulesCard() {
         deny?.forEach { (id, label) ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Txt(label, T.body.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), modifier = Modifier.weight(1f))
-                IconAction("trash", "Remove $label", Alignment.CenterEnd, 40.dp) { if (hub != null) scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.ruleChange(hub, JSONObject().put("removeDeny", id)) } }; load() } }
+                TextAction("Remove", danger = true) { if (hub != null) scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.ruleChange(hub, JSONObject().put("removeDeny", id)) } }; load() } }
             }
         }
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { Field(word, { word = it }, "Command words, e.g. rm -rf") }
-            IconAction("plus", "Add rule", Alignment.CenterEnd, 48.dp) { if (hub != null && word.isNotBlank()) scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.ruleChange(hub, JSONObject().put("addDeny", word.trim())) } }; word = ""; load() } }
+            Spacer(Modifier.width(16.dp))
+            TextAction("Add") { if (hub != null && word.isNotBlank()) scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.ruleChange(hub, JSONObject().put("addDeny", word.trim())) } }; word = ""; load() } }
         }
         if (log.isNotEmpty()) {
             Spacer(Modifier.height(10.dp)); Label("Lately")
@@ -256,7 +261,7 @@ fun LimitedKeysCard() {
         list?.filter { Relay.keyScope(it) != "device" }?.forEach { k ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(vertical = 6.dp)) { Txt(k.optString("name"), T.body.copy(fontWeight = FontWeight.SemiBold)); Txt("Made " + java.text.DateFormat.getDateInstance().format(java.util.Date(k.optLong("created"))), T.small, muted = true) }
-                TextAction("Remove") { val h = hub ?: return@TextAction; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.limitedKeyRemove(h, k.optString("id")) } }.onSuccess { load() }.onFailure { err = friendlyError(it, h.name) } } }
+                TextAction("Remove", danger = true) { val h = hub ?: return@TextAction; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.limitedKeyRemove(h, k.optString("id")) } }.onSuccess { load() }.onFailure { err = friendlyError(it, h.name) } } }
             }
         }
         if (list?.none { Relay.keyScope(it) != "device" } == true) Txt("No limited keys yet.", T.small, muted = true)
@@ -311,24 +316,24 @@ fun DevicesCard() {
                     val seen = Relay.keyLastSeen(k)
                     Txt(if (seen <= 0) "Not used yet" else if (now - seen < 60_000) "Last seen just now" else "Last seen " + dur(now - seen) + " ago", T.small, muted = true)
                 }
-                TextAction("Remove") { removing = k }
+                TextAction("Remove", danger = true) { removing = k }
             }
         }
         if (list?.isEmpty() == true) Txt("No paired devices.", T.small, muted = true)
         if (hub != null && list?.isNotEmpty() == true) {
             Spacer(Modifier.height(6.dp))
-            TextAction("Lost a phone? Remove all devices") { all = true }
+            TextAction("Lost a phone? Remove all devices", danger = true) { all = true }
         }
     }
     removing?.let { k -> androidx.compose.material3.AlertDialog(onDismissRequest = { removing = null }, containerColor = cs.surfaceVariant,
         title = { Txt("Remove ${k.optString("name").ifBlank { "this device" }}?", T.h2) },
         text = { Txt("It can no longer reach your server. To use it again, pair it again.", T.body) },
-        confirmButton = { TextAction("Remove") { removing = null; val h = hub ?: return@TextAction; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.limitedKeyRemove(h, k.optString("id")) } }.onSuccess { load() }.onFailure { err = friendlyError(it, h.name) } } } },
+        confirmButton = { TextAction("Remove", danger = true) { removing = null; val h = hub ?: return@TextAction; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.limitedKeyRemove(h, k.optString("id")) } }.onSuccess { load() }.onFailure { err = friendlyError(it, h.name) } } } },
         dismissButton = { TextAction("Cancel") { removing = null } }) }
     if (all) androidx.compose.material3.AlertDialog(onDismissRequest = { all = false }, containerColor = cs.surfaceVariant,
         title = { Txt("Remove every device?", T.h2) },
         text = { Txt("Every paired phone and computer loses access to your server right away, this phone too if it was paired. Each one has to pair again before it can be used.\n\nThis phone keeps working only if it uses the server's main key. If you are not sure, keep a way to pair again ready (the desktop app or the server's pairing code).", T.body) },
-        confirmButton = { TextAction("Remove all") { all = false; val h = hub ?: return@TextAction; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.revokeAllDevices(h) } }.onSuccess { n -> done = "Removed $n device" + (if (n == 1) "" else "s") + "."; load() }.onFailure { err = friendlyError(it, h.name) } } } },
+        confirmButton = { TextAction("Remove all", danger = true) { all = false; val h = hub ?: return@TextAction; scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.revokeAllDevices(h) } }.onSuccess { n -> done = "Removed $n device" + (if (n == 1) "" else "s") + "."; load() }.onFailure { err = friendlyError(it, h.name) } } } },
         dismissButton = { TextAction("Cancel") { all = false } })
 }
 
@@ -352,13 +357,15 @@ fun McpServersCard() {
         if (err.isNotBlank()) Txt(err, T.small, color = cs.primary)
         if (list == null && err.isBlank() && hub != null) Skeleton(48.dp, radius = 14.dp)
         list?.forEach { s ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                    Txt(s.optString("name"), T.body.copy(fontWeight = FontWeight.SemiBold)); Txt(s.optString("url") + if (s.optBoolean("hasKey")) " · has a key" else "", T.small, muted = true, maxLines = 1)
+            Column(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(top = 8.dp)) {
+                    Txt(s.optString("name"), T.body.copy(fontWeight = FontWeight.SemiBold)); Txt(s.optString("url") + if (s.optBoolean("hasKey")) " · has a key" else "", T.small, muted = true)
                     Txt(if (s.optBoolean("default")) "Used in every chat" else "Pick it per chat", T.small, muted = true)
                 }
+                ActionRow {
                 TextAction(if (s.optBoolean("default")) "Not in every chat" else "Use in every chat") { if (hub != null) scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.mcpUpdate(hub, s.optString("id"), !s.optBoolean("default")) } }; load() } }
-                TextAction("Remove") { if (hub != null) scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.mcpRemove(hub, s.optString("id")) } }; load() } }
+                TextAction("Remove", danger = true) { if (hub != null) scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.mcpRemove(hub, s.optString("id")) } }; load() } }
+                }
             }
         }
         if (list?.isEmpty() == true) Txt("No servers of your own yet.", T.small, muted = true)
@@ -370,7 +377,7 @@ fun McpServersCard() {
             Field(name, { name = it }, "Name, e.g. second-brain")
             Field(url, { url = it; note = "" }, "Address, https://…")
             Field(key, { key = it; note = "" }, "Key (leave empty if it needs none)")
-            Row(verticalAlignment = Alignment.CenterVertically) { androidx.compose.material3.Switch(every, { every = it }); Spacer(Modifier.width(10.dp)); Txt("Use in every chat", T.small) }
+            Row(verticalAlignment = Alignment.CenterVertically) { Switch(every, { every = it }); Spacer(Modifier.width(10.dp)); Txt("Use in every chat", T.small) }
             if (note.isNotBlank()) Txt(note, T.small, color = if (note.startsWith("Works")) cs.primary else cs.error)
         } },
         confirmButton = { TextAction(if (busy) "Checking…" else "Add") {
@@ -492,9 +499,8 @@ fun ChangesDialog(m: Machine, sid: String, cwd: String = "", onUndo: () -> Unit,
                 if (askCommit) {
                     Field(msg, { msg = it }, "What did you change? (commit message)", singleLine = false)
                     if (commitErr.isNotBlank()) Txt(commitErr, T.small, color = cs.error)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    ActionRow(Modifier.fillMaxWidth(), spread = true) {
                         TextAction("Cancel") { askCommit = false; commitErr = "" }
-                        Spacer(Modifier.weight(1f))
                         Button(if (committing) "Committing…" else "Commit all", Modifier) {
                             if (committing) return@Button
                             if (msg.isBlank()) { commitErr = "Write a short description first."; return@Button }
@@ -507,9 +513,8 @@ fun ChangesDialog(m: Machine, sid: String, cwd: String = "", onUndo: () -> Unit,
                             }
                         }
                     }
-                } else Row(verticalAlignment = Alignment.CenterVertically) {
+                } else ActionRow(Modifier.fillMaxWidth(), spread = true) {
                     TextAction("Undo the last run") { onUndo() }
-                    Spacer(Modifier.weight(1f))
                     if (files.isNotEmpty() && cwd.isNotBlank()) Button("Commit…", Modifier) { askCommit = true }
                 }
             }

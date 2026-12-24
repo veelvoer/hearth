@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,12 +91,14 @@ fun LockOfferCard() {
     LaunchedEffect(Ui.resumes, Ui.machinesRev) { due = Store.lockOfferDue(c) }
     var err by remember { mutableStateOf("") }
     if (!due) return
-    Card(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+    Card(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         Head("lock", "Protect Hearth")
         Txt("Protect Hearth with your fingerprint or screen lock?", T.body)
+        Spacer(Modifier.height(8.dp))
         Txt("Hearth can run commands on your server. With the lock, someone who picks up your phone cannot open it.", T.small, muted = true)
-        if (err.isNotBlank()) Txt(err, T.small, color = MaterialTheme.colorScheme.error)
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (err.isNotBlank()) Txt(err, T.small, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+        Spacer(Modifier.height(8.dp))
+        ActionRow {
             TextAction("Turn on") { val a = c as? android.app.Activity ?: return@TextAction; AppLock.turnOn(a) { e -> if (e.isBlank()) due = false else err = e } }
             TextAction("Not now") { Store.setLockAsked(c); due = false }
         }
