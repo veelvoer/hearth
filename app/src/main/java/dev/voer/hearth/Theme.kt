@@ -134,32 +134,32 @@ fun Modifier.glow(): Modifier {
 }
 
 /** The Hearth colors as a full Material 3 scheme (made from the Crail seed the way Material You makes one), for Material 3 style without the wallpaper colors. */
-private val M3Light = lightColorScheme(
-    primary = Color(0xFF9A4122), onPrimary = Color(0xFFFFFFFF), primaryContainer = Color(0xFFFFDBCF), onPrimaryContainer = Color(0xFF380D00),
-    secondary = Color(0xFF77574D), onSecondary = Color(0xFFFFFFFF), secondaryContainer = Color(0xFFF5DDD5), onSecondaryContainer = Color(0xFF2C150F),
+private val M3Light = lightColorScheme(   // calm neutral surfaces, so the orange means something
+    primary = Color(0xFFA33B14), onPrimary = Color(0xFFFFFFFF), primaryContainer = Color(0xFFFFDBCF), onPrimaryContainer = Color(0xFF3A0B00),
+    secondary = Color(0xFF77574D), onSecondary = Color(0xFFFFFFFF), secondaryContainer = Color(0xFFFBDDD2), onSecondaryContainer = Color(0xFF3A1D12),
     tertiary = Color(0xFF6B5E2F), onTertiary = Color(0xFFFFFFFF), tertiaryContainer = Color(0xFFF4E2A7), onTertiaryContainer = Color(0xFF231B00),
     error = Color(0xFFBA1A1A), onError = Color(0xFFFFFFFF), errorContainer = Color(0xFFFFDAD6), onErrorContainer = Color(0xFF410002),
-    background = Color(0xFFFFF8F6), onBackground = Color(0xFF231917), surface = Color(0xFFFFF8F6), onSurface = Color(0xFF231917),
-    surfaceVariant = Color(0xFFF5DED6), onSurfaceVariant = Color(0xFF53433E), outline = Color(0xFF85736D), outlineVariant = Color(0xFFD8C2BB),
-    inverseSurface = Color(0xFF392E2B), inverseOnSurface = Color(0xFFFFEDE8), inversePrimary = Color(0xFFFFB59D), surfaceTint = Color(0xFF9A4122),
-    surfaceDim = Color(0xFFE8D6D2), surfaceBright = Color(0xFFFFF8F6), surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFFFF1ED),
-    surfaceContainer = Color(0xFFFCEAE5), surfaceContainerHigh = Color(0xFFF6E4DF), surfaceContainerHighest = Color(0xFFF0DEDA),
+    background = Color(0xFFFCF9F7), onBackground = Color(0xFF1E1B19), surface = Color(0xFFFCF9F7), onSurface = Color(0xFF1E1B19),
+    surfaceVariant = Color(0xFFE8E1DD), onSurfaceVariant = Color(0xFF534D49), outline = Color(0xFF7F7772), outlineVariant = Color(0xFFD3CCC7),
+    inverseSurface = Color(0xFF33302E), inverseOnSurface = Color(0xFFF6F0ED), inversePrimary = Color(0xFFFFB59D), surfaceTint = Color(0xFFA33B14),
+    surfaceDim = Color(0xFFDDD8D5), surfaceBright = Color(0xFFFCF9F7), surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFF7F3F0),
+    surfaceContainer = Color(0xFFF2EDEA), surfaceContainerHigh = Color(0xFFECE7E4), surfaceContainerHighest = Color(0xFFE6E1DE),
 )
 private val M3Dark = darkColorScheme(
-    primary = Color(0xFFFFB59D), onPrimary = Color(0xFF5B1A00), primaryContainer = Color(0xFF7C2E0F), onPrimaryContainer = Color(0xFFFFDBCF),
-    secondary = Color(0xFFE7BDB0), onSecondary = Color(0xFF442A21), secondaryContainer = Color(0xFF5D4036), onSecondaryContainer = Color(0xFFFFDBCF),
-    tertiary = Color(0xFFD7C58D), onTertiary = Color(0xFF3B2F05), tertiaryContainer = Color(0xFF53461A), onTertiaryContainer = Color(0xFFF4E2A7),
+    primary = Color(0xFFFF9B7A), onPrimary = Color(0xFF4A1500), primaryContainer = Color(0xFF7F2E10), onPrimaryContainer = Color(0xFFFFDBCF),
+    secondary = Color(0xFFE7BDB0), onSecondary = Color(0xFF442A21), secondaryContainer = Color(0xFF50372E), onSecondaryContainer = Color(0xFFFFDBCF),
+    tertiary = Color(0xFFD7C58D), onTertiary = Color(0xFF3B2F05), tertiaryContainer = Color(0xFF50441B), onTertiaryContainer = Color(0xFFF4E2A7),
     error = Color(0xFFFFB4AB), onError = Color(0xFF690005), errorContainer = Color(0xFF93000A), onErrorContainer = Color(0xFFFFDAD6),
-    background = Color(0xFF1A110F), onBackground = Color(0xFFF1DFDA), surface = Color(0xFF1A110F), onSurface = Color(0xFFF1DFDA),
-    surfaceVariant = Color(0xFF53433E), onSurfaceVariant = Color(0xFFD8C2BB), outline = Color(0xFFA08D86), outlineVariant = Color(0xFF53433E),
-    inverseSurface = Color(0xFFF1DFDA), inverseOnSurface = Color(0xFF392E2B), inversePrimary = Color(0xFF9A4122), surfaceTint = Color(0xFFFFB59D),
-    surfaceDim = Color(0xFF1A110F), surfaceBright = Color(0xFF423734), surfaceContainerLowest = Color(0xFF140C0A), surfaceContainerLow = Color(0xFF231917),
-    surfaceContainer = Color(0xFF271D1B), surfaceContainerHigh = Color(0xFF322825), surfaceContainerHighest = Color(0xFF3D3230),
+    background = Color(0xFF131211), onBackground = Color(0xFFEAE4E0), surface = Color(0xFF131211), onSurface = Color(0xFFEAE4E0),
+    surfaceVariant = Color(0xFF4B4541), onSurfaceVariant = Color(0xFFCDC5C0), outline = Color(0xFF968F8A), outlineVariant = Color(0xFF4B4541),
+    inverseSurface = Color(0xFFEAE4E0), inverseOnSurface = Color(0xFF33302E), inversePrimary = Color(0xFFA33B14), surfaceTint = Color(0xFFFF9B7A),
+    surfaceDim = Color(0xFF131211), surfaceBright = Color(0xFF3A3735), surfaceContainerLowest = Color(0xFF0E0D0C), surfaceContainerLow = Color(0xFF1B1A18),
+    surfaceContainer = Color(0xFF201E1C), surfaceContainerHigh = Color(0xFF2B2926), surfaceContainerHighest = Color(0xFF363331),
 )
 /** The app reads its own roles from a scheme (a card is surfaceVariant, a hairline is outline, a stronger line is outlineVariant): a Material 3 scheme is arranged the same way. */
 private fun androidx.compose.material3.ColorScheme.forApp() = copy(background = surface, surfaceVariant = surfaceContainer, outline = outlineVariant, outlineVariant = outline)
 
-private val M3Shapes = Shapes(extraSmall = RoundedCornerShape(4.dp), small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(12.dp), large = RoundedCornerShape(16.dp), extraLarge = RoundedCornerShape(28.dp))
+private val M3Shapes = Shapes(extraSmall = RoundedCornerShape(4.dp), small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(12.dp), large = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(28.dp))
 
 @Composable
 fun ClaudeTheme(content: @Composable () -> Unit) {
@@ -189,12 +189,12 @@ fun ClaudeTheme(content: @Composable () -> Unit) {
 
 object T {
     // Material 3 uses the system font and its type scale; the Hearth look uses a serif for titles
-    val big get() = if (Fx.m3) TextStyle(fontSize = 57.sp, lineHeight = 64.sp, letterSpacing = (-0.25).sp) else TextStyle(fontFamily = FontFamily.Serif, fontSize = 64.sp, letterSpacing = (-1.5).sp)
-    val title get() = if (Fx.m3) TextStyle(fontSize = 32.sp, lineHeight = 40.sp) else TextStyle(fontFamily = FontFamily.Serif, fontSize = 32.sp)
-    val h2 get() = if (Fx.m3) TextStyle(fontSize = 22.sp, lineHeight = 28.sp) else TextStyle(fontFamily = FontFamily.Serif, fontSize = 20.sp)
-    val body get() = if (Fx.m3) TextStyle(fontSize = 16.sp, lineHeight = 24.sp, letterSpacing = 0.5.sp) else TextStyle(fontSize = 16.sp, lineHeight = 23.sp)
-    val small get() = if (Fx.m3) TextStyle(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.25.sp) else TextStyle(fontSize = 14.sp, lineHeight = 20.sp)
-    val label get() = if (Fx.m3) TextStyle(fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.5.sp, fontWeight = FontWeight.Medium) else TextStyle(fontSize = 12.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.Medium)
+    val big get() = if (Fx.m3) TextStyle(fontSize = 57.sp, lineHeight = 64.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.SemiBold) else TextStyle(fontFamily = FontFamily.Serif, fontSize = 64.sp, letterSpacing = (-1.5).sp)
+    val title get() = if (Fx.m3) TextStyle(fontSize = 36.sp, lineHeight = 42.sp, letterSpacing = (-0.5).sp, fontWeight = FontWeight.SemiBold) else TextStyle(fontFamily = FontFamily.Serif, fontSize = 32.sp)
+    val h2 get() = if (Fx.m3) TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold) else TextStyle(fontFamily = FontFamily.Serif, fontSize = 20.sp)
+    val body get() = if (Fx.m3) TextStyle(fontSize = 16.sp, lineHeight = 24.sp, letterSpacing = 0.1.sp) else TextStyle(fontSize = 16.sp, lineHeight = 23.sp)
+    val small get() = if (Fx.m3) TextStyle(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.1.sp) else TextStyle(fontSize = 14.sp, lineHeight = 20.sp)
+    val label get() = if (Fx.m3) TextStyle(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.1.sp, fontWeight = FontWeight.SemiBold) else TextStyle(fontSize = 12.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.Medium)
 }
 
 @Composable
@@ -234,13 +234,18 @@ fun Modifier.pressable(onLong: (() -> Unit)? = null, shape: androidx.compose.ui.
 
 @Composable
 fun Card(modifier: Modifier = Modifier, flat: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(if (Fx.m3) 16.dp else 20.dp)
+    val shape = RoundedCornerShape(if (Fx.m3) 28.dp else 20.dp)
     if (flat) { Column(modifier.fillMaxWidth(), content = content); return }
     Column(
-        modifier.appear().fillMaxWidth().panel(shape).animateContentSize().padding(16.dp),
+        modifier.appear().fillMaxWidth().panel(shape).animateContentSize().padding(if (Fx.m3) 20.dp else 16.dp),
         content = content,
     )
 }
+
+/** The corners of row [i] of [n] in a group: round outside, tight inside. */
+fun groupShape(i: Int, n: Int, outer: Dp = if (Fx.m3) 28.dp else 20.dp, inner: Dp = if (Fx.m3) 6.dp else 20.dp) =
+    RoundedCornerShape(topStart = if (i == 0) outer else inner, topEnd = if (i == 0) outer else inner, bottomStart = if (i == n - 1) outer else inner, bottomEnd = if (i == n - 1) outer else inner)
+val GROUP_GAP = 3.dp
 
 /** A title that groups the cards under it, so a long page is easy to find your way in. */
 @Composable
@@ -254,10 +259,11 @@ val LocalFoldOpen = androidx.compose.runtime.compositionLocalOf { false }
 fun Fold(icon: String, title: String, tip: String? = null, content: @Composable ColumnScope.() -> Unit) {
     val startOpen = LocalFoldOpen.current
     var open by remember { mutableStateOf(startOpen) }
-    val shape = RoundedCornerShape(if (Fx.m3) 16.dp else 20.dp)
-    Column(Modifier.appear().fillMaxWidth().panel(shape).padding(horizontal = 16.dp, vertical = 8.dp)) {
+    val corner by animateDpAsState(if (!Fx.m3) 20.dp else if (open) 32.dp else 24.dp, Spr.fast(), label = "foldShape")   // an open group is rounder
+    val shape = RoundedCornerShape(corner)
+    Column(Modifier.appear().fillMaxWidth().panel(shape).padding(horizontal = if (Fx.m3) 20.dp else 16.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-            Glyph(icon, 18.dp); Spacer(Modifier.width(8.dp)); Label(title, Modifier.weight(1f))
+            if (Fx.m3) { Glyph(icon, 22.dp, MaterialTheme.colorScheme.primary); Spacer(Modifier.width(14.dp)); Txt(title, T.body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f)) } else { Glyph(icon, 18.dp); Spacer(Modifier.width(8.dp)); Label(title, Modifier.weight(1f)) }
             if (tip != null) androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterEnd) { InfoDot(title, tip); Spacer(Modifier.width(8.dp)) }
             val rot by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f, if (Fx.m3) Spr.fast() else androidx.compose.animation.core.tween(if (Fx.motion) 280 else 0, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "chev")
             Box(Modifier.size(48.dp), contentAlignment = Alignment.CenterEnd) { Box(Modifier.graphicsLayer { rotationZ = rot }) { Glyph("chevd", 22.dp) } }
@@ -306,14 +312,14 @@ fun Spark(size: Dp, color: Color = MaterialTheme.colorScheme.primary) {
 fun Chip(text: String, selected: Boolean, icon: String? = null, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     if (Fx.m3) {   // Material 3 filter chip: 8dp corners that round into a pill when chosen, a check when chosen, a tonal fill
-        val corner by animateDpAsState(if (selected) 18.dp else 8.dp, Spr.fast(), label = "chipShape")
+        val corner by animateDpAsState(if (selected) 20.dp else 10.dp, Spr.fast(), label = "chipShape")
         val pop = remember { Animatable(1f) }
         LaunchedEffect(selected) { if (selected && Fx.motion) { pop.snapTo(.9f); pop.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = 700f)) } }
         FilterChip(selected = selected, onClick = onClick, label = { Text(text, style = T.small.copy(fontWeight = FontWeight.Medium), maxLines = 1) },
-            leadingIcon = if (selected) { { Glyph("check", 18.dp, cs.onSecondaryContainer) } } else if (icon != null) { { Glyph(icon, 18.dp, cs.onSurfaceVariant) } } else null,
-            shape = RoundedCornerShape(corner), border = if (selected) null else BorderStroke(1.dp, cs.outlineVariant),
-            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = cs.secondaryContainer, selectedLabelColor = cs.onSecondaryContainer, labelColor = cs.onSurfaceVariant, containerColor = Color.Transparent),
-            modifier = Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value }.semantics { if (icon != null) contentDescription = text })
+            leadingIcon = if (icon != null && selected) { { Glyph(icon, 18.dp, cs.onPrimary) } } else if (icon != null) { { Glyph(icon, 18.dp, cs.onSurfaceVariant) } } else null,
+            shape = RoundedCornerShape(corner), border = null,
+            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = cs.primary, selectedLabelColor = cs.onPrimary, labelColor = cs.onSurface, containerColor = cs.surfaceContainerHigh),
+            modifier = Modifier.height(40.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.semantics { if (icon != null) contentDescription = text })
         return
     }
     val shape = RoundedCornerShape(50)

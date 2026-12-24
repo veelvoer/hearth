@@ -82,7 +82,7 @@ object MsgCache {
         mem[id]?.let { return it }
         return runCatching {
             val o = JSONObject(file(c, id).readText()); val a = o.getJSONArray("msgs")
-            val l = List(a.length()) { i -> a.getJSONObject(i).let { m -> Msg(m.getString("role"), m.optString("text"), m.optString("name"), m.optString("detail"), if (m.has("result")) m.optString("result") else null, m.optBoolean("err"), m.optBoolean("own"), m.optLong("ts")) } }
+            val l = List(a.length()) { i -> a.getJSONObject(i).let { m -> Msg(m.getString("role"), m.optString("text"), m.optString("name"), m.optString("detail"), if (m.has("result")) m.optString("result") else null, m.optBoolean("err"), m.optBoolean("own"), m.optLong("ts"), m.optString("change")) } }
             seen[id] = maxOf(o.optLong("at"), file(c, id).lastModified()); mem[id] = l; wrote[id] = l
             l
         }.getOrNull()
@@ -96,7 +96,7 @@ object MsgCache {
         runCatching {
             dir(c).mkdirs()
             val a = JSONArray()
-            l.takeLast(200).forEach { m -> a.put(JSONObject().put("role", m.role).put("text", m.text).put("name", m.name).put("detail", m.detail).put("err", m.err).put("own", m.own).put("ts", m.ts).also { o -> if (m.result != null) o.put("result", m.result) }) }
+            l.takeLast(200).forEach { m -> a.put(JSONObject().put("role", m.role).put("text", m.text).put("name", m.name).put("detail", m.detail).put("err", m.err).put("own", m.own).put("ts", m.ts).also { o -> if (m.result != null) o.put("result", m.result); if (m.change.isNotEmpty()) o.put("change", m.change) }) }
             val f = file(c, id); val tmp = java.io.File(f.path + ".tmp")
             tmp.writeText(JSONObject().put("at", at(id)).put("msgs", a).toString()); tmp.renameTo(f)
             wrote.clear(); wrote[id] = l

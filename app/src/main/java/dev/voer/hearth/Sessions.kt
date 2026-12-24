@@ -59,8 +59,8 @@ import org.json.JSONObject
 fun Field(value: String, onChange: (String) -> Unit, hint: String, mono: Boolean = false, number: Boolean = false, singleLine: Boolean = true, modifier: Modifier = Modifier, bare: Boolean = false, selectAll: Boolean = false) {
     val cs = MaterialTheme.colorScheme
     var focused by remember { mutableStateOf(false) }   // Material 3 outlined field: the line turns primary and thicker while you type
-    val fieldShape = RoundedCornerShape(if (Fx.m3) 4.dp else 16.dp)
-    Box(if (bare) modifier.fillMaxWidth().padding(vertical = 10.dp) else if (Fx.m3) modifier.fillMaxWidth().clip(fieldShape).border(if (focused) 2.dp else 1.dp, if (focused) cs.primary else cs.outlineVariant, fieldShape).padding(horizontal = 16.dp, vertical = 14.dp)
+    val fieldShape = RoundedCornerShape(if (Fx.m3) (if (singleLine) 28.dp else 24.dp) else 16.dp)
+    Box(if (bare) modifier.fillMaxWidth().padding(vertical = 10.dp) else if (Fx.m3) modifier.fillMaxWidth().clip(fieldShape).background(cs.surfaceContainerHigh).border(2.dp, if (focused) cs.primary else Color.Transparent, fieldShape).padding(horizontal = 20.dp, vertical = 16.dp)
         else modifier.fillMaxWidth().clip(fieldShape).background(cs.surfaceVariant).border(1.dp, cs.outlineVariant, fieldShape).padding(14.dp)) {
         if (value.isEmpty()) Txt(hint, T.body, muted = true)
         if (selectAll) {   // opens with the whole text selected and the keyboard up, so typing replaces it
@@ -99,22 +99,22 @@ private fun inline(s: String, code: androidx.compose.ui.graphics.Color, bg: andr
 fun MarkdownText(text: String) {
     val cs = MaterialTheme.colorScheme
     val parts = remember(text) {
-        val out = ArrayList<Pair<Boolean, String>>()  // (isCode, text)
-        var code = false
+        val out = ArrayList<Triple<Boolean, String, String>>()  // (isCode, text, language)
+        var code = false; var lang = ""
         val cur = StringBuilder()
         for (line in text.lines()) {
-            if (line.trimStart().startsWith("```")) { if (cur.isNotEmpty() || code) out += code to cur.toString().trimEnd('\n'); cur.clear(); code = !code; continue }
+            if (line.trimStart().startsWith("```")) { if (cur.isNotEmpty() || code) out += Triple(code, cur.toString().trimEnd('\n'), lang); cur.clear(); code = !code; lang = if (code) line.trim().trimStart('`').substringBefore(' ') else ""; continue }
             cur.append(line).append('\n')
         }
-        if (cur.isNotEmpty()) out += code to cur.toString().trimEnd('\n')
+        if (cur.isNotEmpty()) out += Triple(code, cur.toString().trimEnd('\n'), lang)
         out
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        parts.forEach { (isCode, body) ->
+        parts.forEach { (isCode, body, lang) ->
             if (isCode) {
                 val dk = cs.background.luminance() < .5f
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (dk) Color(0xFF141312) else Color(0xFF2A2823))
-                    .horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp)) { Txt(body, T.small.copy(fontFamily = FontFamily.Monospace, lineHeight = 18.sp), color = if (dk) Color(0xFFE9E6DD) else Color(0xFFF1EEE6)) }
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(if (Fx.m3) 20.dp else 12.dp)).background(if (dk) Color(0xFF1A1816) else Color(0xFF2A2623))
+                    .horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)) { Text(remember(body, lang) { Code.paint(body, lang) }, style = T.small.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp, letterSpacing = 0.sp), color = Code.Ink) }
             } else body.split(Regex("\\n\\s*\\n")).filter { it.isNotBlank() }.forEach { para ->
                 val lines = para.lines()
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -219,24 +219,41 @@ private fun PlanCard(plan: String, active: Boolean, onApprove: () -> Unit) {
 }
 
 /** One step of Claude: what it does in words; tap it for the exact command and what came out. */
+/** The lines an edit took away and put in, with a sign in front as well as a colour. */
 @Composable
-private fun ToolCard(title: String, name: String, detail: String, result: String?, err: Boolean, at: Long = 0) {
+private fun ChangeLines(change: String, max: Int) {
+    val l = change.lines()
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(if (Fx.m3) 14.dp else 10.dp)).background(Color(0xFF1A1816)).horizontalScroll(rememberScrollState()).padding(vertical = 8.dp).width(IntrinsicSize.Max)) {
+        l.take(max).forEach { x ->
+            val plus = x.startsWith("+"); val minus = x.startsWith("-")
+            Text((if (plus) "+ " else if (minus) "− " else "  ") + x.drop(1).replace("\t", "  "), style = T.small.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp), softWrap = false,
+                color = if (plus) Code.Plus else if (minus) Code.Minus else Code.Ink, modifier = Modifier.fillMaxWidth().background(if (plus) Code.PlusBack else if (minus) Code.MinusBack else Color.Transparent).padding(horizontal = 12.dp))
+        }
+    }
+    if (l.size > max) Txt("${l.size - max} more lines, tap to see them", T.small.copy(fontSize = 12.sp), muted = true, modifier = Modifier.padding(top = 4.dp))
+}
+
+@Composable
+private fun ToolCard(title: String, name: String, detail: String, result: String?, err: Boolean, at: Long = 0, change: String = "") {
     val c = LocalContext.current
     var open by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(cs.surfaceVariant).border(1.dp, cs.outline, RoundedCornerShape(12.dp))
-        .clickable(onClickLabel = if (open) "Hide the command" else "Show the command") { open = !open }.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.Center) {
+    val shape = RoundedCornerShape(if (Fx.m3) 20.dp else 12.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(cs.surfaceVariant).then(if (Fx.m3) Modifier else Modifier.border(1.dp, cs.outline, shape))
+        .clickable(onClickLabel = if (open) "Show less" else "Show everything") { open = !open }.heightIn(min = 48.dp).padding(horizontal = if (Fx.m3) 16.dp else 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.Center) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = T.small.copy(fontWeight = FontWeight.Medium), color = cs.onSurface, maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
-            if (at > 0) { Txt(clock(c, at), T.small.copy(fontSize = 12.sp), muted = true); Spacer(Modifier.width(8.dp)) }
+            if (change.isNotEmpty()) { Txt(Code.counts(change), T.small.copy(fontWeight = FontWeight.SemiBold), color = cs.primary); Spacer(Modifier.width(8.dp)) }
+            else if (at > 0) { Txt(clock(c, at), T.small.copy(fontSize = 12.sp), muted = true); Spacer(Modifier.width(8.dp)) }
             Txt(if (result == null) "…" else if (err) "Failed" else "✓", T.small, color = if (err) cs.error else cs.onSurfaceVariant)
         }
+        if (change.isNotEmpty()) { Spacer(Modifier.height(6.dp)); ChangeLines(change, if (open) Int.MAX_VALUE else 6); Spacer(Modifier.height(3.dp)) }   // what it changed, right here
         if (open) {
             val mono = T.small.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp)
             Spacer(Modifier.height(6.dp)); Txt(Ask.toolName(name).ifEmpty { "Tool" }, T.small.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold), muted = true)
             if (detail.isNotEmpty()) { Spacer(Modifier.height(4.dp)); Txt(detail, mono) }
-            if (!result.isNullOrEmpty()) { Spacer(Modifier.height(6.dp)); Txt(result.take(1500), mono, color = cs.onSurfaceVariant) }
+            if (!result.isNullOrEmpty() && (change.isEmpty() || err)) { Spacer(Modifier.height(6.dp)); Txt(result.take(1500), mono, color = cs.onSurfaceVariant) }
         }
     }
 }
@@ -280,7 +297,7 @@ fun SessionsScreen() {
     LaunchedEffect(Ui.machinesRev) { while (true) { machines.firstOrNull { it.secure }?.let { m -> runCatching { withContext(Dispatchers.IO) { Shares.sync(c, m) } } }; val before = guests; guests = Shares.guests(c); if (before.map { it.share + it.token } != guests.map { it.share + it.token }) CallService.sync(c); pollDelay(15_000) } }
     LaunchedEffect(Ui.shareRev) { if (Ui.pendingJoin != null) joinOpen = true }
     if (joinOpen) JoinDialog(Ui.pendingJoin ?: "", { joinOpen = false; Ui.pendingJoin = null }) { g -> joinOpen = false; Ui.pendingJoin = null; guests = Shares.guests(c); view = View.Home; CallService.sync(c) }
-    LaunchedEffect(Ui.startNew) { if (Ui.startNew) { Ui.startNew = false; view = View.New } }
+    LaunchedEffect(Ui.startNew) { if (Ui.startNew) { Ui.startNew = false; view = freshChat(machines, c) } }
     val po = Ui.pendingOpen
     LaunchedEffect(po) {
         if (po != null) {
@@ -302,9 +319,9 @@ fun SessionsScreen() {
         else (androidx.compose.animation.slideInHorizontally(tween(280)) { -it / 8 } + androidx.compose.animation.fadeIn(tween(280))) togetherWith (androidx.compose.animation.slideOutHorizontally(tween(280)) { it / 5 } + androidx.compose.animation.fadeOut(tween(200)))
     }) { v ->
     when (v) {
-        is View.Home -> Home(machines, guests, { machines = it; Store.saveMachines(c, it); CallService.sync(c) }, { view = View.New }, { m -> view = View.Chat(m, Sess("", "New talk", "", 0, false, kind = "talk")) }, { joinOpen = true }) { m, s -> view = View.Chat(m, s) }
+        is View.Home -> Home(machines, guests, { machines = it; Store.saveMachines(c, it); CallService.sync(c) }, { view = freshChat(machines, c) }, { m -> view = View.Chat(m, Sess("", "New talk", "", 0, false, kind = "talk")) }, { joinOpen = true }) { m, s -> view = View.Chat(m, s) }
         is View.New -> NewSession(machines, { view = View.Home }) { m, path, kind, asRoot -> view = View.Chat(m, Sess("", if (kind == "talk") "New talk" else "New chat", path, 0, false, kind = kind, root = asRoot)) }
-        is View.Chat -> Chat(v.m, v.s, v.voice, onClear = { view = View.Chat(v.m, Sess("", "New chat", v.s.cwd, 0, false, kind = v.s.kind, root = v.s.root)) }) { view = View.Home }
+        is View.Chat -> Chat(v.m, v.s, v.voice, onPlace = { view = View.New }, onClear = { view = View.Chat(v.m, Sess("", "New chat", v.s.cwd, 0, false, kind = v.s.kind, root = v.s.root)) }) { view = View.Home }
     }
     }
 }
@@ -369,7 +386,7 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
     Screen {
         Header("Chats") {
             if (machines.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceVariant).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(50))
+                Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).background(if (Fx.m3) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant).border(1.dp, if (Fx.m3) Color.Transparent else MaterialTheme.colorScheme.outline, RoundedCornerShape(50))
                     .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Talk") { talk(machines.firstOrNull { it.secure } ?: machines.first()) }, contentAlignment = Alignment.Center) { Glyph("mic", 22.dp) }
                 if (!Fx.m3) Box(Modifier.size(48.dp).tourTarget("new").clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "New chat") { newSession() }.semantics { contentDescription = "New chat" }, contentAlignment = Alignment.Center) {
                     Glyph("plus", 24.dp, MaterialTheme.colorScheme.onPrimary)
@@ -459,30 +476,35 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
         val day0 = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
         fun dayHead(t: Long) = if (t >= day0) "Today" else if (t >= day0 - 86_400_000L) "Yesterday" else if (t >= day0 - 6 * 86_400_000L) "This week" else "Older"
         val heads = query.isBlank()
-        var lastHead = ""
-        (needPart + pinnedPart + restPart).forEachIndexed { i, (mm, s) -> val need = i < needPart.size; val isPinned = prefsRev >= 0 && Store.pinned(c, s.id)
-            val hd = if (need) "Needs you" else if (isPinned) "Pinned" else dayHead(s.mtime)
-            if (heads && hd != lastHead) { lastHead = hd; androidx.compose.runtime.key("head:" + hd) { Label(hd, Modifier.padding(start = 6.dp, top = if (i == 0) 2.dp else 10.dp)) } }
-            androidx.compose.runtime.key(if (mm.guest) mm.share + ":" + s.id else s.id) { Box((if (i == 0) Modifier.tourTarget("list") else Modifier).glide()) { val own = !(mm.guest || s.shared > 0)
-            SwipeRow(   // Material 3: swipe right to pin, left to delete (it still asks first)
-                start = SwipeAction("pin", if (isPinned) "Unpin" else "Pin", { MaterialTheme.colorScheme.secondaryContainer }, { MaterialTheme.colorScheme.onSecondaryContainer }) { setPin(s.id, !isPinned) },
-                end = if (own) SwipeAction("trash", "Delete", { MaterialTheme.colorScheme.errorContainer }, { MaterialTheme.colorScheme.onErrorContainer }) { delChat = mm to s } else null,
-                shape = RoundedCornerShape(20.dp)) { SessionCard(s, if (mm.guest) "shared by " + mm.label else if (s.shared > 0) (if (s.shared > 0) "shared with ${s.shared}" else "shared") else s.elsewhere.ifBlank { null }?.let { "only on $it" }, now, onLong = { actChat = mm to s }, pinned = isPinned, needsYou = need) { open(mm, s) } } } } }
+        val rows = needPart.map { "Needs you" to it } + pinnedPart.map { "Pinned" to it } + restPart.map { (if (heads) dayHead(it.second.mtime) else "") to it }
+        // one group per heading: the rows of a group sit close together, round outside and tight inside
+        rows.map { if (heads) it.first else "" }.distinct().forEachIndexed { gi, hd ->
+            val part = if (heads) rows.filter { it.first == hd } else rows
+            androidx.compose.runtime.key("group:" + hd) { Column(verticalArrangement = Arrangement.spacedBy(if (Fx.m3) GROUP_GAP else 14.dp)) {
+                if (heads) Label(hd, Modifier.padding(start = 6.dp, top = if (gi == 0) 2.dp else 10.dp, bottom = if (Fx.m3) 6.dp else 0.dp))
+                part.forEachIndexed { i, (_, ms) -> val (mm, s) = ms; val need = needs(mm, s); val isPinned = prefsRev >= 0 && Store.pinned(c, s.id)
+                    val shape = groupShape(i, part.size)
+                    androidx.compose.runtime.key(if (mm.guest) mm.share + ":" + s.id else s.id) { Box((if (gi == 0 && i == 0) Modifier.tourTarget("list") else Modifier).glide()) { val own = !(mm.guest || s.shared > 0)
+                    SwipeRow(   // Material 3: swipe right to pin, left to delete (it still asks first)
+                        start = SwipeAction("pin", if (isPinned) "Unpin" else "Pin", { MaterialTheme.colorScheme.secondaryContainer }, { MaterialTheme.colorScheme.onSecondaryContainer }) { setPin(s.id, !isPinned) },
+                        end = if (own) SwipeAction("trash", "Delete", { MaterialTheme.colorScheme.errorContainer }, { MaterialTheme.colorScheme.onErrorContainer }) { delChat = mm to s } else null,
+                        shape = shape) { SessionCard(s, if (mm.guest) "shared by " + mm.label else if (s.shared > 0) "shared with ${s.shared}" else s.elsewhere.ifBlank { null }?.let { "only on $it" }, now, onLong = { actChat = mm to s }, pinned = isPinned, needsYou = need, shape = shape) { open(mm, s) } } } } }
+            } }
+        }
     }
     }
     }
 }
 
 @Composable
-private fun SessionCard(s: Sess, machine: String?, now: Long, onLong: (() -> Unit)? = null, pinned: Boolean = false, needsYou: Boolean = false, onClick: () -> Unit) {
+private fun SessionCard(s: Sess, machine: String?, now: Long, onLong: (() -> Unit)? = null, pinned: Boolean = false, needsYou: Boolean = false, shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(20.dp), onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val working = s.running || s.busy
     val dark = cs.background.luminance() < .5f
-    val shape = RoundedCornerShape(20.dp)
     Row(Modifier.fillMaxWidth().pressable(onLong, shape = shape, onClick = onClick).panel(shape).padding(14.dp), verticalAlignment = Alignment.CenterVertically) { androidx.compose.foundation.text.selection.DisableSelection {   // a long press here is for deleting, not for selecting text
         val name = if (s.kind == "talk") "Talk" else folder(s.cwd)
         val tint = if (systemColors()) cs.primary else listOf(Color(0xFFB04D2A), Color(0xFF3A86E8), Color(0xFF2E9A4E), Color(0xFF8E3FA8), Color(0xFF5E7A92), Color(0xFFB8821F))[Math.floorMod(name.lowercase().hashCode(), 6)]   // every project has its own color, so the list reads at a glance
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(tint.copy(alpha = .16f)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(if (Fx.m3) 22.dp else 14.dp)).background(tint.copy(alpha = if (dark) .26f else .16f)), contentAlignment = Alignment.Center) {
             Txt(name.take(1).uppercase(), T.title.copy(fontSize = 20.sp), color = androidx.compose.ui.graphics.lerp(tint, if (dark) Color.White else Color.Black, if (dark) .5f else .25f))
         }
         Spacer(Modifier.width(14.dp))
@@ -600,6 +622,15 @@ private fun defaultMachine(machines: List<Machine>, c: android.content.Context):
     return machines.firstOrNull { it.host == last && !it.secure } ?: machines.firstOrNull { !it.secure } ?: machines.first()
 }
 
+/** The plus: straight to the text box, in the project you worked in last. Only without one you first pick a project. */
+private fun freshChat(machines: List<Machine>, c: android.content.Context): View {
+    if (machines.isEmpty()) return View.New
+    val lists = SessCache.all(c)
+    val last = machines.flatMap { mm -> (lists[mm.host + "|" + mm.token.take(8)] ?: emptyList()).filter { it.kind != "talk" && it.cwd.isNotBlank() && !it.root && it.elsewhere.isBlank() && ".hearth-worktrees" !in it.cwd }.map { mm to it } }.maxByOrNull { it.second.mtime } ?: return View.New
+    Ui.newWorktree = null; Ui.newRun = "vps"
+    return View.Chat(last.first, Sess("", "New chat", last.second.cwd, 0, false, kind = "code"))
+}
+
 /** Browse the folders of the server, pick one to work in, or make a new one. */
 @Composable
 private fun FolderBrowser(m: Machine, start: String, onPick: (String) -> Unit, onClose: () -> Unit) {
@@ -680,7 +711,7 @@ private fun NewSession(machines: List<Machine>, back: () -> Unit, start: (Machin
     }
     if (browse) { FolderBrowser(m, root ?: "", onPick = { browse = false; pick(it) }, onClose = { browse = false }); return }
     Screen {
-        Header("New chat") { TextAction("Back", back) }
+        Header("Which project?") { TextAction("Back", back) }
         ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Chip("Coding", !talk) { talk = false }
             Chip("Talk", talk) { talk = true }
@@ -776,12 +807,12 @@ private fun NewSession(machines: List<Machine>, back: () -> Unit, start: (Machin
 
 // ───────────────────────── chat ─────────────────────────
 
-private class Part(val tool: Boolean, val text: String = "", val name: String = "", val detail: String = "", val id: String = "", val result: String? = null, val err: Boolean = false, val at: Long = System.currentTimeMillis())
+private class Part(val tool: Boolean, val change: String = "", val text: String = "", val name: String = "", val detail: String = "", val id: String = "", val result: String? = null, val err: Boolean = false, val at: Long = System.currentTimeMillis())
 
 private fun sess0Shared(s: Sess) = s.shared >= 0
 
 @Composable
-private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () -> Unit = {}, back: () -> Unit) {
+private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () -> Unit = {}, onClear: () -> Unit = {}, back: () -> Unit) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     var sess by remember { mutableStateOf(s0) }
@@ -972,9 +1003,9 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
                             "prefs" -> call = tx
                             "queued" -> err = if (tx.startsWith("approval:")) "Sent to ${tx.substringAfter(":")}. They have to approve it first, and may change it." else if (tx.startsWith("auto:")) "It runs at once: ${tx.substringAfter(":")} gave you full permission." else if (tx == "now") "Sent to your laptop. It runs there now. Progress appears here in a few seconds." else "Queued. It runs on your laptop as soon as it is online."
                             "delta" -> { val l = parts.lastOrNull(); if (l != null && !l.tool) parts[parts.size - 1] = Part(false, l.text + tx, at = l.at) else parts.add(Part(false, tx)) }
-                            "tool" -> { val f = tx.split('\u0000'); parts.add(Part(true, name = f.getOrElse(0) { "" }, detail = f.getOrElse(1) { "" }, id = f.getOrElse(2) { "" }, text = f.getOrElse(3) { "" })) }
+                            "tool" -> { val f = tx.split('\u0000'); parts.add(Part(true, name = f.getOrElse(0) { "" }, detail = f.getOrElse(1) { "" }, id = f.getOrElse(2) { "" }, text = f.getOrElse(3) { "" }, change = f.getOrElse(4) { "" })) }
                             "result" -> { val f = tx.split('\u0000', limit = 2); val i = parts.indexOfFirst { it.tool && it.id == f[0] }
-                                if (i >= 0) parts[i] = Part(true, text = parts[i].text, name = parts[i].name, detail = parts[i].detail, id = parts[i].id, result = f.getOrElse(1) { "" }, err = e, at = parts[i].at) }
+                                if (i >= 0) parts[i] = Part(true, change = parts[i].change, text = parts[i].text, name = parts[i].name, detail = parts[i].detail, id = parts[i].id, result = f.getOrElse(1) { "" }, err = e, at = parts[i].at) }
                             "done" -> if (e) err = tx.ifBlank { "Claude reported an error." }
                         }
                     }
@@ -1127,7 +1158,13 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
         val spots = decisionSpots(msgs, decided, parts.firstOrNull()?.at)
         androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f).clipToBounds()) {   // press and hold on any text to select and copy it
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = list, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
-            if (msgs.isEmpty() && parts.isEmpty() && sess.id.isEmpty()) item { Txt(if (sess.kind == "talk") "What's on your mind?" else "What should we build in ${folder(sess.cwd)}?", T.title, modifier = Modifier.padding(top = 24.dp)) }
+            if (msgs.isEmpty() && parts.isEmpty() && sess.id.isEmpty()) item { Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Txt(if (sess.kind == "talk") "What's on your mind?" else "What should Claude do?", T.title)
+                if (sess.kind != "talk" && !guest) Row(Modifier.clip(RoundedCornerShape(50)).background(softFill()).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Pick another project") { Ui.prefill = input; onPlace() }.heightIn(min = 48.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Glyph("folder", 20.dp, cs.primary); Spacer(Modifier.width(10.dp))
+                    Txt("in " + folder(sess.cwd) + (if (Ui.newWorktree != null) " · own branch" else ""), T.body.copy(fontWeight = FontWeight.SemiBold)); Spacer(Modifier.width(8.dp)); Glyph("chevd", 18.dp)
+                }
+            } }
             if (msgs.isEmpty() && parts.isEmpty() && sess.id.isEmpty() && !guest && sess.kind != "talk") item { StartIdeas(input, code = sess.cwd.isNotBlank()) { input = it } }
             itemsIndexed(msgs) { idx, msg ->
               Column((if (settled.intValue in 0..idx) Modifier.appear() else Modifier).animateItem(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1141,7 +1178,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
                     }
                     "tool" -> if (msg.name == "ExitPlanMode" && msg.detail.isNotBlank()) PlanCard(msg.detail, active = msgs.drop(idx + 1).none { it.role == "user" || it.role == "assistant" } && !working && !guest) {
                         mode = "acceptEdits"; Store.setChatMode(appCtx, sess.id, "acceptEdits"); pushRun(); doSend("The plan is approved. Go ahead and build it.")
-                    } else if (!Store.simpleView(c) && !planTool(msg.name, msg.detail + msg.text)) ToolCard(msg.text, msg.name, msg.detail, msg.result, msg.err, msg.ts)
+                    } else if (!Store.simpleView(c) && !planTool(msg.name, msg.detail + msg.text)) ToolCard(msg.text, msg.name, msg.detail, msg.result, msg.err, msg.ts, msg.change)
                     "meta" -> if (!Regex("^[0-9.,]+k? output").containsMatchIn(msg.text)) Txt(msg.text, T.small, muted = true)   // token counts after each reply are for the computer view, not the phone
                     else -> if (msg.own) Column { Txt(msg.name + " · own account", T.small.copy(fontSize = 12.sp), muted = true); MarkdownText(msg.text); AnswerFoot(0, msg.text) } else Column {
                         val newest = idx == msgs.indexOfLast { it.role == "assistant" } && !working
@@ -1151,7 +1188,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onClear: () 
                 spots[idx]?.forEach { DecisionLine(it) }
               }
             }
-            itemsIndexed(parts) { _, p -> if (p.tool) { if (!Store.simpleView(c) && !planTool(p.name, p.detail)) ToolCard(p.text.ifBlank { Ask.byTool(p.name, p.detail) }, p.name, p.detail, p.result, p.err, p.at) } else Column { MarkdownText(p.text); Txt(clock(c, p.at), T.small.copy(fontSize = 12.sp), muted = true) } }
+            itemsIndexed(parts) { _, p -> if (p.tool) { if (!Store.simpleView(c) && !planTool(p.name, p.detail)) ToolCard(p.text.ifBlank { Ask.byTool(p.name, p.detail) }, p.name, p.detail, p.result, p.err, p.at, p.change) } else Column { MarkdownText(p.text); Txt(clock(c, p.at), T.small.copy(fontSize = 12.sp), muted = true) } }
             spots[Int.MAX_VALUE]?.let { l -> item("decided") { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { l.forEach { DecisionLine(it) } } } }
             queued.forEachIndexed { qi, q -> item("q$qi") { Column {
                 Txt("Queued · " + q.take(80), T.small, muted = true)

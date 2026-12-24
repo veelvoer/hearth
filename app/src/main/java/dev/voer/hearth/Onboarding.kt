@@ -107,7 +107,7 @@ fun Welcome(finish: (Boolean) -> Unit) {
                     Spacer(Modifier.height(16.dp))
                     Choice("Technical", "The way a developer likes it: file names, commands and code.", plain == false) { choose(false) }
                     Spacer(Modifier.height(16.dp))
-                    Txt("You can change this later in Settings, Server, “Plain language”.", T.small, muted = true)
+                    Txt("You can change this later in Settings, Safety, “Plain language”.", T.small, muted = true)
                 }
                 3 -> {
                     Txt("Stay in the loop", T.title)

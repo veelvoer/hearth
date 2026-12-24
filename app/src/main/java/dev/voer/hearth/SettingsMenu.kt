@@ -37,8 +37,11 @@ private val PAGES = listOf(
     SPage("look", "paint", "Look and feel", "Colors, Home, widgets, voice", "theme dark light color system glass animation widget voice language dashboard home", "Look"),
     SPage("mods", "sparkle", "Mods", "Change how Hearth looks on the phone", "mod mods add-on accent colour color text size dark light corners animations maker ai share import export", "Mods"),
     SPage("routines", "clock", "Routines", "Goals Claude works on by itself", "routine schedule agent automatic daily digest"),
-    SPage("server", "server", "Server", "Sync, memory, usage limit, safety", "sync memory limit continue restart safety backup budget snapshot undo rules"),
-    SPage("tools", "tool", "Tools for Claude", "Skills, MCP, API keys, permissions", "skill mcp api key permission root", "Tools"),
+    SPage("safety", "lock", "Safety", "Lock, limits, who has access, plain words", "safety lock fingerprint plain language devices access limit budget backup snapshot undo rules never allow"),
+    SPage("advanced", "tool", "Advanced", "Server, tools for Claude, keys, mods", "advanced developer"),
+    SPage("server", "server", "Server", "Sync, memory, health", "sync memory limit continue restart"),
+    SPage("tools", "tool", "Tools for Claude", "Skills and MCP servers", "skill mcp", "Tools"),
+    SPage("keys", "key", "Keys and permissions", "Limited keys, API keys, root", "limited api key permission root bypass full auto", "Keys"),
     SPage("help", "support", "Help and support", "Tour, setup, contact us", "tour tutorial setup support email contact bug", "Help"),
 )
 
@@ -60,35 +63,48 @@ fun SettingsMenu(open: (String) -> Unit) {
         else SettingsGroup { hits.forEachIndexed { i, p -> SettingsRow(p.icon, p.title, p.sub, i == hits.lastIndex) { open(p.id) } } }
         return
     }
-    fun row(id: String, last: Boolean) = PAGES.first { it.id == id }.let { p -> @Composable { SettingsRow(p.icon, p.title, p.sub, last) { open(p.id) } } }
-    SettingsGroup { row("computers", false)(); row("updates", true)() }
-    SettingsGroup { row("mods", false)(); row("notifications", false)(); row("look", true)() }
-    SettingsGroup { row("routines", false)(); row("server", false)(); row("tools", true)() }
-    SettingsGroup { row("help", true)() }
-    SettingsGroup {
-        if (beta) SettingsRow("flask", "Beta features", "Extras you can switch on", false) { open("beta") }
-        SettingsRow("info", "About", "Hearth ${Updates.current(c)}", true) { open("about") }
+    SettingsGroup(listOf("computers", "look", "notifications", "safety", "routines"), open)
+    SettingsGroup(listOf("updates", "help") + (if (beta) listOf("beta") else emptyList()) + "about", open)
+    SettingsGroup(listOf("advanced"), open)
+}
+
+/** A quiet panel with rows in it. */
+@Composable
+private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.appear().fillMaxWidth().panel(RoundedCornerShape(if (Fx.m3) 28.dp else 20.dp)), content = content)
+}
+
+/** A row in such a panel. */
+@Composable
+private fun SettingsRow(icon: String, title: String, sub: String, last: Boolean, onClick: () -> Unit) {
+    SettingsRow(icon, title, sub, RoundedCornerShape(0.dp), title.length, bare = true, onClick = onClick)
+    if (!last && !Fx.m3) Box(Modifier.fillMaxWidth().padding(start = 70.dp).height(1.dp).background(MaterialTheme.colorScheme.outline))
+}
+
+/** Rows that belong together: close to each other, round outside and tight inside. */
+@Composable
+fun SettingsGroup(ids: List<String>, open: (String) -> Unit) {
+    val c = LocalContext.current
+    Column(Modifier.appear().fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (Fx.m3) GROUP_GAP else 8.dp)) {
+        ids.forEachIndexed { i, id ->
+            val p = PAGES.firstOrNull { it.id == id }
+            SettingsRow(p?.icon ?: if (id == "beta") "flask" else "info", settingsTitle(id), p?.sub ?: if (id == "beta") "Extras you can switch on" else "Hearth ${Updates.current(c)}", groupShape(i, ids.size), i) { open(id) }
+        }
     }
 }
 
 @Composable
-private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.appear().fillMaxWidth().panel(RoundedCornerShape(20.dp)), content = content)
-}
-
-@Composable
-private fun SettingsRow(icon: String, title: String, sub: String, last: Boolean, onClick: () -> Unit) {
+private fun SettingsRow(icon: String, title: String, sub: String, shape: androidx.compose.ui.graphics.Shape, tone: Int, bare: Boolean = false, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 68.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(softFill()), contentAlignment = Alignment.Center) { Glyph(icon, 22.dp, cs.primary) }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+    val (back, ink) = when (tone % 3) { 0 -> cs.primaryContainer to cs.onPrimaryContainer; 1 -> cs.tertiaryContainer to cs.onTertiaryContainer; else -> cs.secondaryContainer to cs.onSecondaryContainer }
+    Row(Modifier.fillMaxWidth().then(if (bare) Modifier else Modifier.panel(shape)).clickable(role = Role.Button, onClick = onClick).heightIn(min = 72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(if (Fx.m3) 22.dp else 12.dp)).background(if (Fx.m3) back else softFill()), contentAlignment = Alignment.Center) { Glyph(icon, 22.dp, if (Fx.m3) ink else cs.primary) }
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
             Txt(title, T.body.copy(fontWeight = FontWeight.SemiBold))
             Txt(sub, T.small, muted = true)
         }
-        Glyph("chevr", 22.dp)
     }
-    if (!last) Box(Modifier.fillMaxWidth().padding(start = 70.dp).height(1.dp).background(cs.outline))
 }
 
 // ───────────────────────── About ─────────────────────────

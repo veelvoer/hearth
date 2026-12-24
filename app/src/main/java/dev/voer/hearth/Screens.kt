@@ -329,18 +329,20 @@ private fun WeekPlanCard() {
         }
     }
     Card {
-        Txt("Your week", T.body.copy(fontWeight = FontWeight.SemiBold))
+        val wk = Ui.usage?.week
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Txt("This week", T.h2, modifier = Modifier.weight(1f))
+            if (wk != null) Txt("${wk.at(System.currentTimeMillis()).toInt()}%", T.title, color = cs.primary)
+        }
         val p = plan
         if (p == null) { Txt(err ?: "Loading…", T.small, muted = true, modifier = Modifier.padding(top = 8.dp)); return@Card }
         if (p.unavailable != null) { Txt(p.unavailable, T.small, muted = true, modifier = Modifier.padding(top = 8.dp)); return@Card }
-        Spacer(Modifier.height(4.dp))
-        Txt(weekSentence(p, Ui.usage?.week?.resetsAt), T.body)
-        Spacer(Modifier.height(16.dp))
+        Txt(weekSentence(p, Ui.usage?.week?.resetsAt), T.small, muted = true)
+        Spacer(Modifier.height(20.dp))
         WeekColumns(p) { sel = it }
         Spacer(Modifier.height(8.dp))
-        WeekLegend(p.days.any { it.fixed })
-        Spacer(Modifier.height(8.dp))
-        Txt("Tap a day that is still to come to plan it.", T.small, muted = true)
+        if (!Fx.m3) { WeekLegend(p.days.any { it.fixed }); Spacer(Modifier.height(8.dp)) }
+        Txt("Tap a coming day to plan it.", T.small, muted = true)
         err?.let { Spacer(Modifier.height(8.dp)); Txt(it, T.small, color = cs.error) }
     }
     sel?.let { d ->
@@ -412,43 +414,39 @@ fun NowScreen() {
                 TextAction("Close") { Store.setCrash(c, ""); crash = "" }
             }
         }
-        ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp), scroll = true) {   // one row that scrolls sideways
-            HOME_RANGES.forEach { (v, l) -> Chip(l, range == v) { range = v; Store.setHomeRange(c, v) } }
-        }
         LaunchedEffect(Unit) { if (Toys.holiday() != null && Store.holidayShown(c) != java.time.LocalDate.now().toString()) { Store.setHolidayShown(c, java.time.LocalDate.now().toString()); Ui.burst++ } }
         RecapCard()
         if (Store.betaOn(c, "pep")) Txt(Toys.daily(Toys.PEP), T.body, muted = true)
         if (Store.betaOn(c, "ember")) Ember()
         val s = u?.session
-        val shape = RoundedCornerShape(22.dp)
-        Row(Modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.primary).padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+        val shape = RoundedCornerShape(if (Fx.m3) 36.dp else 22.dp)
+        Row(Modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.primary).padding(if (Fx.m3) 24.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Ring(s?.at(now)?.toFloat() ?: 0f, onClay = true)
             Spacer(Modifier.width(18.dp))
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Txt("SESSION LIMIT", T.label, color = MaterialTheme.colorScheme.onPrimary)
+                Txt(if (Fx.m3) "This session" else "SESSION LIMIT", T.label, color = MaterialTheme.colorScheme.onPrimary)
                 if (s == null) Txt("No data yet", T.body, color = MaterialTheme.colorScheme.onPrimary) else {
                     val r = s.resetsAt
-                    Txt(if (r != null && r > now) "Resets in ${dur(r - now)}" else "Fresh window", T.body.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onPrimary)
+                    Txt(if (r != null && r > now) "Resets in ${dur(r - now)}" else "Fresh window", T.h2, color = MaterialTheme.colorScheme.onPrimary)
                     val pc = pace(s, SESSION_MS, now)
                     paceWord(s, pc)?.let { w -> Txt(if (pc?.hitsAt != null && w == "Using it fast") "$w · full in ${dur(pc.hitsAt - now)}" else w, T.small, color = MaterialTheme.colorScheme.onPrimary) }
                 }
             }
         }
-        val w = u?.week
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val wr = w?.resetsAt
-            val weekShown by androidx.compose.animation.core.animateIntAsState(w?.at(now)?.toInt() ?: 0, androidx.compose.animation.core.tween(700, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "week")   // the number counts to its new value
-            Tile("Week", if (w == null) "–" else "$weekShown%", if (wr != null && wr > now) "resets in ${dur(wr - now)}" else null, Modifier.weight(1f).fillMaxHeight())
-            val apiShown by androidx.compose.animation.core.animateFloatAsState(cost?.total?.toFloat() ?: 0f, androidx.compose.animation.core.tween(800, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "api")
-            Tile("Would cost via API", cost?.let { cc -> money(if (apiShown == cc.total.toFloat()) cc.total else apiShown.toDouble()) } ?: "–", "${rangeLabel(range)}, included in your plan", Modifier.weight(1f).fillMaxHeight())
-        }
         WeekPlanCard()
         FunFactsCard(cost?.raw, rangeLabel(range))
-        cost?.takeIf { it.days.isNotEmpty() && it.total > 0 }?.let { cc ->
-            Card {
-                Txt("Would cost via API, per day · " + (if (range == 0) "last 90 days" else rangeLabel(range)), T.body.copy(fontWeight = FontWeight.SemiBold))
-                Spacer(Modifier.height(12.dp))
-                CostBars(cc.days)
+        Card {
+            val shown by androidx.compose.animation.core.animateFloatAsState(cost?.total?.toFloat() ?: 0f, androidx.compose.animation.core.tween(800, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "api")
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Txt("Value", T.h2); InfoDot("Value", "What the same work would cost via the API. You do not pay this: it is included in your plan.")
+                Spacer(Modifier.weight(1f))
+                Txt(cost?.let { cc -> money(if (shown == cc.total.toFloat()) cc.total else shown.toDouble()) } ?: "–", T.title, color = MaterialTheme.colorScheme.primary)
+            }
+            Txt("Included in your plan", T.small, muted = true)
+            cost?.takeIf { it.days.isNotEmpty() && it.total > 0 }?.let { cc -> Spacer(Modifier.height(20.dp)); CostBars(cc.days) }
+            Spacer(Modifier.height(16.dp))
+            ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp), scroll = true) {   // one row that scrolls sideways
+                HOME_RANGES.forEach { (v, l) -> Chip(l, range == v) { range = v; Store.setHomeRange(c, v) } }
             }
         }
         if (Store.fullDashboard(c)) FullDashboard(cost?.raw, rangeLabel(range))
@@ -556,9 +554,10 @@ fun HistoryScreen() {
         }
         val groups = shown.groupBy { when { filter == 2 -> "Costliest"; filter == 3 -> "Pinned"; it.mtime >= startToday -> "Today"; it.mtime >= startToday - 86_400_000L -> "Yesterday"; it.mtime >= now - 7 * 86_400_000L -> "This week"; else -> "Earlier" } }
         groups.forEach { (g, items) ->
-            Label(g)
-            items.forEach { x ->
-                Row(Modifier.fillMaxWidth().panel(RoundedCornerShape(18.dp)).padding(16.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+            Column(verticalArrangement = Arrangement.spacedBy(if (Fx.m3) GROUP_GAP else 14.dp)) {
+            Label(g, Modifier.padding(start = 6.dp, bottom = if (Fx.m3) 6.dp else 0.dp))
+            items.forEachIndexed { i, x ->
+                Row(Modifier.fillMaxWidth().panel(groupShape(i, items.size, inner = if (Fx.m3) 6.dp else 18.dp)).padding(16.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Txt(Store.chatName(c, x.id).ifBlank { x.title }, T.body.copy(fontWeight = FontWeight.SemiBold), maxLines = 2)
                         Spacer(Modifier.height(4.dp))
@@ -572,6 +571,7 @@ fun HistoryScreen() {
                         }
                     }
                 }
+            }
             }
         }
         if (chats.isEmpty()) Txt("No chats yet. Start one from the Chats tab: pick a project and write what you want done.", T.small, muted = true)
@@ -1004,13 +1004,14 @@ fun SettingsScreen() {
         return
     }
     var page by remember { mutableStateOf<String?>(null) }
-    BackHandler(page != null) { page = null }
+    fun up() { page = if (page in listOf("server", "tools", "keys", "mods")) "advanced" else null }
+    BackHandler(page != null) { up() }
     Screen {
         if (page == null) { SettingsMenu { page = it } }
         else {
-            Row(Modifier.fillMaxWidth().padding(top = 0.dp), verticalAlignment = Alignment.CenterVertically) { BackLink("Settings") { page = null } }
+            Row(Modifier.fillMaxWidth().padding(top = 0.dp), verticalAlignment = Alignment.CenterVertically) { BackLink(if (page in listOf("server", "tools", "keys", "mods")) "Advanced" else "Settings") { up() } }
             Header(settingsTitle(page!!))
-            androidx.compose.runtime.CompositionLocalProvider(LocalFoldOpen provides (page == "notifications" || page == "look" || page == "server"), LocalCalm provides true) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalFoldOpen provides (page == "notifications" || page == "look" || page == "server" || page == "safety"), LocalCalm provides true) {
             when (page) {
                 "computers" -> ComputersCard()
                 "updates" -> UpdatesCard()
@@ -1143,22 +1144,27 @@ fun SettingsScreen() {
                 }
                 "mods" -> ModsCard { page = "updates" }
                 "routines" -> RoutinesPage()
+                "safety" -> {
+        AppLockCard()
+        SafetyCard()
+        DevicesCard()
+        RulesCard()
+                }
+                "advanced" -> SettingsGroup(listOf("server", "tools", "keys", "mods")) { page = it }
                 "server" -> {
         SyncCard()
         MemoryCard()
         LimitCard()
         DoctorCard()
-        SafetyCard()
-        RulesCard()
                 }
                 "tools" -> {
         SkillsCard()
         ToolCatalogCard()
         McpServersCard()
-        AppLockCard()
-        DevicesCard()
-        LimitedKeysCard()
         McpBuildCard()
+                }
+                "keys" -> {
+        LimitedKeysCard()
         ApiKeysCard()
         PermissionsCard()
                 }

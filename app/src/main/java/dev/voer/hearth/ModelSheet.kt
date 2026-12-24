@@ -138,10 +138,10 @@ private fun ModelRow(o: ModelOpt, sel: Boolean, onClick: () -> Unit) {
 
 /** Fast, Balanced or Smartest: a big card with one plain line; the chosen one has a coloured edge and says so. */
 @Composable
-private fun BigChoice(name: String, model: String, line: String, sel: Boolean, onClick: () -> Unit) {
+private fun BigChoice(i: Int, name: String, model: String, line: String, sel: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(16.dp)
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(shape).background(if (sel) softFill() else Color.Transparent).border(if (sel) 2.dp else 1.dp, if (sel) cs.primary else cs.outlineVariant, shape)
+    val shape = if (sel && Fx.m3) RoundedCornerShape(36.dp) else groupShape(i, 3)   // the chosen one is rounder and has the accent colour
+    Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).clip(shape).background(if (sel) cs.primaryContainer else if (Fx.m3) cs.surfaceContainerHigh else cs.surfaceVariant)
         .semantics { selected = sel }.clickable(role = androidx.compose.ui.semantics.Role.RadioButton, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Txt(name, T.body.copy(fontWeight = FontWeight.SemiBold))
@@ -183,7 +183,7 @@ fun ModelSheet(m: Machine, model: String, effort: String, showModel: Boolean, la
             if (showModel) {
                 Txt("Model", T.h2, color = cs.onSurface, modifier = Modifier.padding(start = 4.dp, top = 20.dp, bottom = 10.dp))
                 val big = listOf(Triple("haiku", "Fast", "Quick answers, least usage"), Triple("sonnet", "Balanced", "Good for everyday work"), Triple("opus", "Smartest", "Best for hard work, uses more"))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { big.forEach { (id, name, line) -> BigChoice(name, Models.latestName(cat, id), line, model == id) { onModel(id) } } }
+                Column(verticalArrangement = Arrangement.spacedBy(GROUP_GAP)) { big.forEachIndexed { i, (id, name, line) -> BigChoice(i, name, Models.latestName(cat, id), line, model == id) { onModel(id) } } }
                 Spacer(Modifier.height(8.dp))
                 ModelRow(ModelOpt("", "Default", "What Claude Code uses" + if (last.isNotBlank()) ". The last answer came from ${Models.modelName(cat, last)}" else ""), model.isEmpty()) { onModel("") }
                 val exact = model.isNotEmpty() && big.none { it.first == model }
