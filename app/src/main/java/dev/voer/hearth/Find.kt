@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -75,7 +76,7 @@ private fun wanted(title: String) = Spot.target?.let { title.startsWith(it, true
 
 /** The part you searched for: it scrolls into view and lights up for a moment. */
 @OptIn(ExperimentalFoundationApi::class)
-fun Modifier.spot(title: String, shape: Shape, card: MutableState<Boolean>? = null, onHit: () -> Unit = {}): Modifier = composed {
+fun Modifier.spot(title: String, shape: Shape, card: MutableState<Boolean>? = null, out: Boolean = false, onHit: () -> Unit = {}): Modifier = composed {
     var lit by remember { mutableStateOf(false) }; val into = remember { BringIntoViewRequester() }; var size by remember { mutableStateOf(IntSize.Zero) }
     val want = wanted(title)
     LaunchedEffect(want) {
@@ -86,12 +87,13 @@ fun Modifier.spot(title: String, shape: Shape, card: MutableState<Boolean>? = nu
         delay(400); Spot.target = null
     }
     LaunchedEffect(lit) { if (lit) { delay(2400); lit = false } }
-    this.bringIntoViewRequester(into).onSizeChanged { size = it }.glow(lit, shape)
+    this.bringIntoViewRequester(into).onSizeChanged { size = it }.glow(lit, shape, if (out) 8f else 0f)
 }
 
 /** A soft light over something, that fades away again. */
-fun Modifier.glow(on: Boolean, shape: Shape): Modifier = composed {
+fun Modifier.glow(on: Boolean, shape: Shape, out: Float = 0f): Modifier = composed {
     val a = remember { Animatable(0f) }; val c = MaterialTheme.colorScheme.primary
     LaunchedEffect(on) { if (Fx.motion) a.animateTo(if (on) 1f else 0f, tween(if (on) 250 else 900)) else a.snapTo(if (on) 1f else 0f) }
-    drawWithContent { drawContent(); if (a.value > 0f) { val o = shape.createOutline(size, layoutDirection, this); drawOutline(o, c.copy(alpha = .16f * a.value)); drawOutline(o, c.copy(alpha = a.value), style = Stroke(2.dp.toPx())) } }
+    drawWithContent { drawContent(); if (a.value > 0f) { val x = out.dp.toPx(); val o = shape.createOutline(androidx.compose.ui.geometry.Size(size.width + 2 * x, size.height), layoutDirection, this)   // [out]: a row in a card, the light stands a little wider than its words
+        translate(left = -x) { drawOutline(o, c.copy(alpha = .16f * a.value)); drawOutline(o, c.copy(alpha = a.value), style = Stroke(2.dp.toPx())) } } }
 }

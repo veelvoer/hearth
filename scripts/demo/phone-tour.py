@@ -178,7 +178,7 @@ def near(rgb, by=6):   # how many of the pixels on the screen have this colour
 def search():   # a setting is found by a word for it, and the part lights up where it is
     tab('Settings'); field(); typ('design'); time.sleep(1); shot('98-search'); check('"design" finds the part about the look', see('Appearance', 6, True)); tap('Appearance'); shot('98b-lit'); check('and opens the page it is on', see('Material 3', 6, False)); time.sleep(3); shot('98c-after'); back()
     check('Back returns to what you searched', see('Appearance', 6, True)); swipe(False)
-    e = [n for n in dump() if n['cls'].endswith('EditText')]; tapn(e[0]); sh('shell', 'input', 'keyevent', '123', *(['67'] * 8)); typ('backup'); time.sleep(1); tap('Nightly backup of the chats'); shot('98d-lit-down'); check('a part far down the page comes into view', see('Nightly backup', 4, False)); home()
+    tap('Clear the search'); check('one press clears the search', see('Look and feel', 5) and not find('Appearance')); field(); typ('backup'); time.sleep(1); tap('Nightly backup of the chats'); shot('98d-lit-down'); check('a part far down the page comes into view', see('Nightly backup', 4, False)); back(); back(); check('Back ends the search first', see('Look and feel', 5)); home()
 def mods():   # a mod made for the computer changes the phone too; a phone mod changes every colour and the corners
     import json, urllib.request
     def post(b): urllib.request.urlopen(urllib.request.Request(os.environ.get('SERVER', 'http://127.0.0.1:47602') + '/mods', json.dumps(b).encode(), {'Authorization': 'Bearer ' + KEY, 'Content-Type': 'application/json'}), timeout=10).read()

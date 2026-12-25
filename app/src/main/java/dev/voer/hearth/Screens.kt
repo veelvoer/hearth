@@ -674,7 +674,7 @@ private fun pin(c: Context, s: Shape) {
 
 @Composable
 fun Row2(label: String, sub: String? = null, trailing: @Composable () -> Unit) =
-    Row(Modifier.fillMaxWidth().spot(label, Rounded(12.dp)).heightIn(min = 48.dp).padding(vertical = 6.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {   // the label and its switch are read together by TalkBack
+    Row(Modifier.fillMaxWidth().spot(label, Rounded(12.dp), out = true).heightIn(min = 48.dp).padding(vertical = 6.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {   // the label and its switch are read together by TalkBack
         Txt(label, T.body, modifier = Modifier.weight(1f).padding(end = 4.dp))
         if (sub != null) { InfoDot(label, sub); Spacer(Modifier.width(8.dp)) }
         trailing()

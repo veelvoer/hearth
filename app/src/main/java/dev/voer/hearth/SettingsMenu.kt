@@ -54,7 +54,11 @@ fun SettingsMenu(open: (String) -> Unit) {
     val find = Spot.find
     val beta = Store.betaUnlocked(c)
     Header("Settings")
-    Field(find, { Spot.find = it }, "Find a setting")
+    Box(contentAlignment = Alignment.CenterEnd) {
+        Field(find, { Spot.find = it }, "Find a setting")
+        if (find.isNotEmpty()) Box(Modifier.padding(end = 4.dp)) { IconAction("x", "Clear the search", Alignment.Center) { Spot.find = "" } }
+    }
+    androidx.activity.compose.BackHandler(find.isNotEmpty()) { Spot.find = "" }
     val q = find.trim().lowercase()
     if (q.isNotEmpty()) {
         val pages = PAGES + listOfNotNull(if (beta) SPage("beta", "flask", "Beta features", "Extras you can switch on", "beta fun water energy") else null, SPage("about", "info", "About", "Version and links", "about version logo credits"))

@@ -203,7 +203,7 @@ fun Txt(s: String, style: TextStyle = T.body, muted: Boolean = false, color: Col
         if (muted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
 
 @Composable
-fun Label(s: String, modifier: Modifier = Modifier) = Txt(if (Fx.m3) s else s.uppercase(), T.label, muted = true, modifier = modifier.spot(s, Rounded(8.dp)))
+fun Label(s: String, modifier: Modifier = Modifier) = Txt(if (Fx.m3) s else s.uppercase(), T.label, muted = true, modifier = modifier.spot(s, Rounded(8.dp), out = true))
 
 /** Slides up and fades in the first time it appears. */
 /** Inside Settings nothing slides, bounces or fades in: pages should just be there. */
