@@ -566,7 +566,7 @@ impl App {
                 // a narrow window (or very large text): the numbers give way, never the buttons, and the line never pushes the chat wider than the window
                 let speak = last_words && crate::read::can(); let room = ui.available_width() - 90.0 - if speak { 130.0 } else { 0.0 };
                 let line = if ui.painter().layout_no_wrap(line.clone(), egui::FontId::proportional(12.0), t.on_variant).size().x > room { when.clone() } else { line };
-                ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 4.0; ui.label(ui::muted(&t, &line, 12.0)); if ui::icon_text(ui, &t, "copy", "Copy", false).on_hover_text("Copy this answer").clicked() { ui.ctx().copy_text(m.text.clone()); self.api.toast("Answer copied."); }
+                ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), Layout::left_to_right(Align::Center), |ui| { ui.spacing_mut().item_spacing.x = 4.0; ui.label(ui::muted(&t, &line, 12.0)); if ui::icon_text(ui, &t, "copy", "Copy", false).on_hover_text("Copy this answer").clicked() { ui.ctx().copy_text(m.text.clone()); self.api.toast("Answer copied."); }
                 if speak { let on = crate::read::reading(crate::read::key(&m.text));
                     if ui::icon_text(ui, &t, if on { "stop" } else { "volume" }, if on { "Stop reading" } else { "Read aloud" }, on).clicked() { if let Err(e) = crate::read::toggle(&m.text) { self.api.toast(&e); } }
                     if on { ui.ctx().request_repaint_after(std::time::Duration::from_millis(400)); } } }); } }

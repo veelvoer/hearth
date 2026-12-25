@@ -123,8 +123,20 @@ impl App {
         let f = file_of(&self.dir, id); let Ok(t) = std::fs::read_to_string(&f) else { return }; let _ = std::fs::remove_file(&f);
         if let Some(x) = serde_json::from_str::<serde_json::Value>(&t).ok().and_then(|v| v[id].as_str().map(|s| s.to_string())) { self.composer = x; }
     }
+    /// A small screen (or one with everything enlarged): the window starts no bigger than what is there, or the message box would be below the edge.
+    fn fit_the_screen(&mut self, ctx: &egui::Context) {
+        if self.form.contains_key("win_fit") { return; }
+        let (screen, inner) = ctx.input(|i| (i.viewport().monitor_size, i.viewport().inner_rect)); let (Some(m), Some(r)) = (screen, inner) else { return };
+        if m.x < 100.0 || m.y < 100.0 { return; }
+        self.form.insert("win_fit".into(), "1".into());
+        if let Some(s) = fitting(r.size(), m) {
+            if only().is_none() { ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true)); }
+            else { ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(s)); ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(((m.x - s.x) / 2.0).max(0.0), 8.0))); }
+        }
+    }
     /// Every frame: the title says which chat this is, and a relay that went away with its window is replaced.
     pub fn window_frame(&mut self, ctx: &egui::Context) {
+        self.fit_the_screen(ctx);
         if only().is_some() {
             let title = self.sel.as_ref().and_then(|id| self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().find(|s| &s.id == id).map(|s| s.title.clone())).filter(|t| !t.is_empty()).unwrap_or_else(|| "Hearth".into());
             if self.form.get("win_title") != Some(&title) { ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone())); self.form.insert("win_title".into(), title); }
@@ -142,9 +154,19 @@ impl App {
     }
 }
 
+/// The size a window gets when it does not fit on a screen of this size (with room for the title and a taskbar); None when it fits.
+fn fitting(win: egui::Vec2, screen: egui::Vec2) -> Option<egui::Vec2> {
+    let room = egui::vec2(screen.x - 16.0, screen.y - 96.0);
+    (win.x > room.x || win.y > room.y).then(|| egui::vec2(win.x.min(room.x), win.y.min(room.y)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn a_window_never_starts_bigger_than_the_screen() {
+        let v = egui::vec2; assert_eq!(fitting(v(1180.0, 780.0), v(1920.0, 1080.0)), None);
+        assert_eq!(fitting(v(1180.0, 780.0), v(1280.0, 720.0)), Some(v(1180.0, 624.0))); assert_eq!(fitting(v(820.0, 780.0), v(1024.0, 768.0)), Some(v(820.0, 672.0)));
+    }
     #[test] fn only_a_chat_id_becomes_a_file_name() { assert!(good_id("1f3a-22_b")); assert!(!good_id("../x")); assert!(!good_id("")); assert!(!good_id("a b")); }
     #[cfg(unix)] #[test] fn knows_who_is_there() { assert!(alive(&std::process::id().to_string())); assert!(!alive("0")); assert!(!alive("x")); assert!(!alive("999999999")); }
 }

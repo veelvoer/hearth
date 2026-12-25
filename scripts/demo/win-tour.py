@@ -35,8 +35,8 @@ check('the window comes', until(lambda: wins('Hearth'), 40)); print('window afte
 check('its server answers', until(health, 20)); time.sleep(6); shot('01-chat')
 w = (wins('Hearth') or [None])[0]
 if w:
-    w.activate(); time.sleep(1); print(w.left, w.top, w.width, w.height)
-    pyautogui.click(w.left + w.width - 400, w.top + w.height - 130); pyautogui.write('slow please', interval=.03); pyautogui.press('enter'); time.sleep(4); shot('02-working')
+    w = wins('Hearth')[0]; time.sleep(1); print(w.left, w.top, w.width, w.height)
+    pyautogui.click(w.left + w.width - 400, w.top + w.height - 120); pyautogui.write('slow please', interval=.03); pyautogui.press('enter'); time.sleep(4); shot('02-working')
     close(w); time.sleep(4); shot('03-closed')
     check('the window is gone', not wins('Hearth')); check('Hearth goes on while Claude works', p.poll() is None and health())
     check('and leaves when Claude is done', until(lambda: p.poll() is not None, 60)); check('without an error', p.poll() == 0)
@@ -46,8 +46,8 @@ p = start(HEARTH_UI='settings:look'); until(lambda: wins('Hearth'), 40); time.sl
 sid = [os.path.basename(f)[:-6] for f in glob.glob(home + '/.claude/projects/**/*.jsonl', recursive=True)][0]
 q = start(HEARTH_WINDOW=sid); time.sleep(9); shot('05-own-window'); check('a chat in its own window, next to the first', p.poll() is None and q.poll() is None)
 for w in wins('Hearth')[:1]: close(w)
-check('the first window closes', until(lambda: p.poll() is not None, 20)); time.sleep(12); shot('06-left')
-check('the window that is left has a server again', until(health, 20))
+check('the first window closes', until(lambda: p.poll() is not None, 20)); time.sleep(5)
+check('the window that is left has a server again', until(health, 30)); time.sleep(5); shot('06-left'); check('and is on the screen', until(lambda: wins('Why is') or wins('Write') or wins('Hearth'), 10))
 subprocess.call(['taskkill', '/f', '/im', os.path.basename(exe)], stdout=subprocess.DEVNULL)
 for f in glob.glob(home + '/.cache/hearth-native/*.log'): print(f, open(f, encoding='utf8', errors='replace').read()[-1500:])
 print(f'{passed} passed, {failed} failed'); sys.exit(1 if failed else 0)
