@@ -948,9 +948,10 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
 
     var behind by remember { mutableStateOf<List<String>>(emptyList()) }; var inMind by remember { mutableStateOf(0L) }   // what still runs in the background, and how much Claude has in mind
     fun standing(st: Relay.State) { behind = st.bg; inMind = st.ctx }
+    var tail by remember(s0.id) { mutableStateOf(80) }   // a long chat comes in from its end
     suspend fun reload() {
         if (sess.id.isEmpty()) return
-        runCatching { withContext(Dispatchers.IO) { chatMessages(m, sess.id) } }
+        runCatching { withContext(Dispatchers.IO) { chatMessages(m, sess.id, tail) } }
             .onSuccess { raw ->
                 val norm = { t: String -> t.replace(Regex("\\s+"), " ").trim() }
                 val seen = raw.filter { x -> x.role == "user" }.takeLast(40).map { x -> norm(x.text) }
@@ -1187,6 +1188,10 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
                 }
             } }
             if (msgs.isEmpty() && parts.isEmpty() && sess.id.isEmpty() && !guest && sess.kind != "talk") item { StartIdeas(input, code = sess.cwd.isNotBlank()) { input = it } }
+            if (msgs.size >= tail && tail < 5000) item("earlier") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextAction("Show earlier messages") { scope.launch {
+                follow = false; val before = msgs.size; val at = list.firstVisibleItemIndex; val off = list.firstVisibleItemScrollOffset; tail = minOf(5000, tail * 4); reload()
+                if (msgs.size > before) list.scrollToItem(at + msgs.size - before, off)   // what you were reading stays where it is
+            } } } }
             itemsIndexed(msgs) { idx, msg ->
               Column((if (settled.intValue in 0..idx) Modifier.appear() else Modifier).animateItem(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (msg.role) {

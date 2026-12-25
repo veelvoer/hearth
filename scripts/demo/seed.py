@@ -39,6 +39,7 @@ sess('notes-app','Write tests for the note parser',[U('Write tests for the note 
 sess('trip-planner','Plan a weekend in Ghent',[U('Plan a relaxed weekend in Ghent for two. Put it in plan.js.'),A([tx('Done. I filled plan.js with a Saturday walk along the Graslei, a canal boat trip, and Sunday at the Design Museum, plus two lunch spots near each.')],usage(2200,1500,9000,3000))],60*50,15)
 sess('notes-app','Make the export button download a CSV',[U('Make the export button download a CSV file.'),A([tx('The export function now builds a CSV with a header row and quotes every note, then downloads it as notes.csv.')],usage(2800,1100,212000,2500))],60*76,18)
 sess('notes-app','Rename the settings page',[U('Rename the settings page to Preferences everywhere.'),A([tx('Renamed it in 7 places: the menu, the page title, the route, the tests and the README. Everything still builds.')],usage(1900,800,18000,1900))],60*120,10)
+sess('trip-planner','A question every day',[x for k in range(1,61) for x in (U(f'Question {k}. What is a good tip for today?'),A([tx(f'Tip {k}: pack light, and leave an hour free for something you did not plan.')],usage(300,60,9000,200)))],6*1440+90)
 long="""## What I found
 
 The export is slow because every note is read from disk **twice**. Here is the change:

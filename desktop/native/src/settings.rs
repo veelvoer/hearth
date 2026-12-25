@@ -401,7 +401,7 @@ impl App {
 }
 
 pub fn hostname() -> String { std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).ok().filter(|s| !s.is_empty()).or_else(|| std::env::var("HOSTNAME").ok()).or_else(|| std::env::var("COMPUTERNAME").ok()).unwrap_or_else(|| "this computer".into()) }
-fn vnum(v: &str) -> (u32, u32, u32) { let mut p = v.trim_start_matches('v').split('.').map(|x| x.parse::<u32>().unwrap_or(0)); (p.next().unwrap_or(0), p.next().unwrap_or(0), p.next().unwrap_or(0)) }
+pub fn vnum(v: &str) -> (u32, u32, u32) { let mut p = v.trim_start_matches('v').split('.').map(|x| x.parse::<u32>().unwrap_or(0)); (p.next().unwrap_or(0), p.next().unwrap_or(0), p.next().unwrap_or(0)) }
 pub fn open_url(u: &str) { let u = u.to_string(); std::thread::spawn(move || { #[cfg(target_os = "linux")] { let _ = std::process::Command::new("xdg-open").arg(&u).status(); } #[cfg(target_os = "macos")] { let _ = std::process::Command::new("open").arg(&u).status(); } #[cfg(windows)] { let _ = std::process::Command::new("cmd").args(["/C", "start", "", &u]).status(); } }); }
 fn autostart_path() -> std::path::PathBuf { hearth_relay::util::home().join(".config/autostart/hearth-native.desktop") }
 fn autostart_on() -> bool { autostart_path().exists() }

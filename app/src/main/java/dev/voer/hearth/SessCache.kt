@@ -109,8 +109,8 @@ object MsgCache {
 }
 
 /** The messages of a chat. Of a tool step, [Msg.text] is what it does in words: Claude's own description, else a sentence by tool. */
-fun chatMessages(m: Machine, id: String): List<Msg> {
-    val a = JSONArray(Relay.get(m, "/sessions/$id/messages"))
+fun chatMessages(m: Machine, id: String, tail: Int = 80): List<Msg> {
+    val a = JSONArray(Relay.get(m, "/sessions/$id/messages?tail=$tail"))
     return List(a.length()) {
         val o = a.getJSONObject(it); val inp = o.optJSONObject("input"); val name = o.optString("name")
         val detail = inp?.let { i -> listOf("plan", "command", "file_path", "pattern", "path", "url", "query").firstNotNullOfOrNull { k -> i.optString(k).takeIf { v -> v.isNotBlank() } } }.orEmpty()

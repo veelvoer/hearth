@@ -234,11 +234,12 @@ impl App {
         // right-click: pin, rename, copy
         let mut act: Option<usize> = None;
         resp.context_menu(|ui| {
-            let items = vec![(if s.pinned { "pin_off|Unpin this chat".to_string() } else { "pin|Pin this chat".to_string() }, false), ("pencil|Rename or label…".to_string(), false), ("copy|Copy the conversation".to_string(), false)];
+            let items = vec![(if s.pinned { "pin_off|Unpin this chat".to_string() } else { "pin|Pin this chat".to_string() }, false), ("pencil|Rename or label…".to_string(), false), ("copy|Copy the conversation".to_string(), false), ("trash|Delete".to_string(), false)];
             ui.set_max_width(230.0); act = ui::menu_rows(ui, &t, &items, 220.0); if act.is_some() { ui.close_menu(); }
         });
         match act { Some(0) => self.api.pin(s.id.clone(), !s.pinned), Some(1) => { self.rename_id = Some(s.id.clone()); self.form.insert("rename".into(), s.title.clone()); }
             Some(2) => { let a = self.api.clone(); let id = s.id.clone(); let ctx = ui.ctx().clone(); std::thread::spawn(move || { a.load_msgs(&id); let txt: String = a.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.get(&id).map(|m| m.iter().filter(|x| x.role == "user" || x.role == "assistant").map(|x| format!("{}: {}", if x.role == "user" { "You" } else { "Claude" }, x.text)).collect::<Vec<_>>().join("\n\n")).unwrap_or_default(); ctx.copy_text(txt); a.toast("Conversation copied."); }); }
+            Some(3) => self.delete_chat(&s.id),
             _ => {} }
     }
 
@@ -265,12 +266,13 @@ impl App {
             if ui::icon_text(ui, &t, "panel_right", "Details", self.panel).on_hover_text("The plan, what changed, tools and cost").clicked() { self.panel = !self.panel; }
             let more = ui::icon_text(ui, &t, "more", "More", false);
             if self.form.remove("chatmenu_open").is_some() { ui.memory_mut(|m| m.open_popup(Id::new("chatmenu"))); }
-            let mut it = vec![(if pinned { "pin_off|Unpin this chat".to_string() } else { "pin|Pin this chat".to_string() }, false), ("pencil|Rename or label…".to_string(), false), ("copy|Copy the conversation".to_string(), false), ("file|Save as Markdown".to_string(), false)]; if busy { it.push(("stop|Stop Claude".to_string(), false)); }
+            let mut it = vec![(if pinned { "pin_off|Unpin this chat".to_string() } else { "pin|Pin this chat".to_string() }, false), ("pencil|Rename or label…".to_string(), false), ("copy|Copy the conversation".to_string(), false), ("file|Save as Markdown".to_string(), false), ("trash|Delete".to_string(), false)]; if busy { it.push(("stop|Stop Claude".to_string(), false)); }
             if let Some(i) = ui::popup_menu(ui, &t, Id::new("chatmenu"), &more, &it) { match i {
                 0 => self.api.pin(id.to_string(), !pinned),
                 1 => { self.rename_id = Some(id.to_string()); self.form.insert("rename".into(), title.clone()); }
                 2 => { let txt: String = self.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.get(id).map(|m| m.iter().filter(|x| x.role == "user" || x.role == "assistant").map(|x| format!("{}: {}", if x.role == "user" { "You" } else { "Claude" }, x.text)).collect::<Vec<_>>().join("\n\n")).unwrap_or_default(); ui.ctx().copy_text(txt); self.api.toast("Conversation copied."); }
                 3 => self.export_chat_md(id, ui.ctx()),
+                4 => self.delete_chat(id),
                 _ => self.api.stop(id.to_string()) } }
         })); }
         ui.painter().line_segment([pos2(hr.left(), hr.bottom()), pos2(hr.right(), hr.bottom())], egui::Stroke::new(1.0, t.outline_variant));
@@ -292,8 +294,14 @@ impl App {
         } else { self.messages(ui, id, h); self.asks_dock(ui, id); self.composer(ui, id, busy); }
     }
 
+    /// Deletes a chat; it stays in the bin of the server, so for some seconds a press brings it back.
+    fn delete_chat(&mut self, id: &str) {
+        if self.sel.as_deref() == Some(id) { self.start_new_chat(); } self.api.trash(id.to_string(), false);
+    }
+    fn more_msgs(&self, id: &str, n: usize) { self.api.tails.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), n); let (a, i) = (self.api.clone(), id.to_string()); std::thread::spawn(move || a.load_msgs(&i)); }
     /// Ctrl+F: finds words in this chat.
     fn find_bar(&mut self, ui: &mut Ui) {
+        if let Some(id) = self.sel.clone() { let all = self.api.tails.lock().unwrap_or_else(|e| e.into_inner()).get(&id).copied().unwrap_or(120); let have = self.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.get(&id).map(|m| m.len()).unwrap_or(0); if have >= all && all < 5000 { self.more_msgs(&id, 5000); } }   // also in what is not loaded yet
         let t = self.t; let n = self.val("find_n").parse::<usize>().unwrap_or(0); let at = self.val("find_at").parse::<usize>().unwrap_or(0); let mut step = 0i64; let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
         ui.add_space(6.0); ui.horizontal(|ui| { ui.add_space(16.0);
             let id = Id::new("find_in"); let mut v = self.val("find"); let st = ui::focus_ring(ui, &t, id, ui.memory(|m| m.has_focus(id)));
@@ -455,6 +463,8 @@ impl App {
         let loose = ui.ctx().data(|d| d.get_temp::<f64>(Id::new("loose"))).unwrap_or(0.0) > now;
         let out = ScrollArea::vertical().id_source(("msgs", id)).max_height(h.max(120.0)).auto_shrink([false, false]).stick_to_bottom(!loose).show(ui, |ui| {
             ui.add_space(12.0);
+            // a long chat comes in from its end; the rest is one press away
+            { let tail = self.api.tails.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied().unwrap_or(120); if loaded && msgs.len() >= tail && run.is_none() { ui.vertical_centered(|ui| if ui::button(ui, &t, "Show earlier messages", Kind::Tonal, true).clicked() { self.form.insert("earlier".into(), "1".into()); self.more_msgs(id, tail * 4); }); ui.add_space(12.0); } }
             let jump = ui.input(|i| if i.modifiers.alt && i.key_pressed(egui::Key::ArrowUp) { -1 } else if i.modifiers.alt && i.key_pressed(egui::Key::ArrowDown) { 1 } else { 0 }); let mut mine: Vec<egui::Rect> = vec![];
             let find = self.val("find").trim().to_lowercase(); let hits: Vec<usize> = if find.is_empty() { vec![] } else { msgs.iter().enumerate().filter(|(_, m)| (m.role == "user" || m.role == "assistant") && m.text.to_lowercase().contains(&find)).map(|(i, _)| i).collect() };
             let at = if hits.is_empty() { None } else { Some(hits[self.val("find_at").parse::<usize>().unwrap_or(0) % hits.len()]) }; let go = self.form.remove("find_go").is_some(); self.form.insert("find_n".into(), hits.len().to_string());
@@ -462,25 +472,28 @@ impl App {
             for (i, m) in msgs.iter().enumerate() {
                 // the simple view: the commands are not shown, but a sentence says what Claude did before it answered
                 if m.role == "tool" && m.name == "ExitPlanMode" && !m.detail.is_empty() {
-                    if !group.is_empty() { self.activity(ui, pad, w, &group, &format!("{id}:g{first}")); group.clear(); }
+                    if !group.is_empty() { let gk = format!("{id}:g{first}"); ui::lazy(ui, Id::new(("steps", &gk, group.len(), w as i32)), |ui| self.activity(ui, pad, w, &group, &gk)); group.clear(); }
                     let active = msgs[i + 1..].iter().all(|x| x.role != "user" && x.role != "assistant") && !self.is_busy(id);   // the usage line after a turn does not count
                     ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.plan_approval(ui, id, &m.detail, active); }); });
                     ui.add_space(8.0); continue;
                 }
                 if m.role == "tool" { if !is_plan_tool(&m.name) { if group.is_empty() { first = i; } group.push(m); } continue; }
-                if !group.is_empty() { self.activity(ui, pad, w, &group, &format!("{id}:g{first}")); group.clear(); }
+                if !group.is_empty() { let gk = format!("{id}:g{first}"); ui::lazy(ui, Id::new(("steps", &gk, group.len(), w as i32)), |ui| self.activity(ui, pad, w, &group, &gk)); group.clear(); }
+                // the tokens of an answer stand on its own last line, next to the time
+                let is_foot = |x: &Msg| x.text.contains(" output · ") && x.text.lines().count() == 1; if is_foot(m) && i > 0 && msgs[i - 1].role == "assistant" && !is_foot(&msgs[i - 1]) { continue; }
+                let foot = msgs.get(i + 1).filter(|x| is_foot(x)).map(|x| x.text.clone()).unwrap_or_default();
                 let last_words = msgs[i + 1..].iter().find(|x| x.role != "tool" && !x.during).map(|x| x.role == "user" || footer_secs(&x.text).is_some()).unwrap_or(run.is_none());   // one time per answer, under its end
                 // only what you just sent comes in with a move; Claude's words simply appear where they stay
                 let age = if t.motion && m.role == "user" && sent_at > 0.0 && m.ts >= sent_at { ((chrono::Utc::now().timestamp_millis() as f64 - sent_at) / 1000.0) as f32 } else { 9.0 };
                 let top = ui.cursor().top(); let back = ui.painter().add(egui::Shape::Noop);
-                ui::enter(ui, age, 12.0, |ui| { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.message(ui, id, i, m, last_words); }); }); });
+                ui::lazy(ui, Id::new(("msg", id, i, m.text.len(), w as i32, last_words, foot.len())), |ui| ui::enter(ui, age, 12.0, |ui| { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.message(ui, id, i, m, last_words, &foot); }); }); }));
                 if at == Some(i) { let r = egui::Rect::from_min_max(pos2(ui.min_rect().left() + pad - 10.0, top - 6.0), pos2(ui.min_rect().left() + pad + w + 10.0, ui.cursor().top() + 2.0)); ui.painter().set(back, egui::Shape::rect_filled(r, Rounding::same(16.0), t.primary.gamma_multiply(0.10))); if go { ui.scroll_to_rect(r.expand(20.0), Some(Align::Center)); } }
                 if m.role == "user" { mine.push(egui::Rect::from_min_max(pos2(ui.min_rect().left(), top - 12.0), pos2(ui.min_rect().right(), ui.cursor().top()))); }
                 ui.add_space(8.0);
             }
-            if !group.is_empty() { self.activity(ui, pad, w, &group, &format!("{id}:g{first}")); group.clear(); }
+            if !group.is_empty() { let gk = format!("{id}:g{first}"); ui::lazy(ui, Id::new(("steps", &gk, group.len(), w as i32)), |ui| self.activity(ui, pad, w, &group, &gk)); group.clear(); }
             for x in run.iter().flat_map(|r| r.waiting.iter()) {   // just said: Claude reads it after the step it is on
-                ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); ui.scope(|ui| { ui.multiply_opacity(0.6); self.message(ui, id, usize::MAX, &Msg { role: "user".into(), text: x.clone(), ..Default::default() }, false); }); }); }); ui.add_space(8.0); }
+                ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); ui.scope(|ui| { ui.multiply_opacity(0.6); self.message(ui, id, usize::MAX, &Msg { role: "user".into(), text: x.clone(), ..Default::default() }, false, ""); }); }); }); ui.add_space(8.0); }
             // a chat that Claude is working on elsewhere (or that has only commands so far): say what it is doing
             let live_here = run.is_some();
             let sbusy = self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().any(|x| x.id == id && x.busy);
@@ -499,11 +512,20 @@ impl App {
             if !steps.is_empty() { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.plan_card(ui, &steps); }); }); }
             ui.add_space(8.0);
             if jump != 0 {   // Alt+Up and Alt+Down go from one of your messages to the next
-                let y = ui.clip_rect().top(); let to = if jump < 0 { mine.iter().rev().find(|r| r.top() < y - 6.0) } else { mine.iter().find(|r| r.top() > y + 6.0) };
+                let y = ui.clip_rect().top(); let to = if jump < 0 { mine.iter().rev().find(|r| r.top() < y - 6.0) } else { mine.iter().find(|r| r.top() > y + 28.0) };
                 match to { Some(r) => ui.scroll_to_rect(*r, Some(Align::TOP)), None if jump > 0 => ui.scroll_to_cursor(Some(Align::BOTTOM)), None => {} }
             }
         });
         // new words, or less room: the end stays at the end in the same frame, not one frame later
+        // you scrolled up: one press goes back to the end (and to what Claude writes now)
+        let far = out.content_size.y - out.inner_rect.height() - out.state.offset.y; let a = ui.ctx().animate_bool_with_time(Id::new(("toend", id)), far > 260.0 && !loose, if t.motion { 0.15 } else { 0.0 });
+        if a > 0.02 { let words = if run.is_some() { "To what Claude writes" } else { "To the end" }; let g = ui.painter().layout_no_wrap(words.into(), ui::medium(13.0), t.on_secondary_container);
+            let r = egui::Rect::from_center_size(pos2(out.inner_rect.center().x, out.inner_rect.bottom() - 28.0), vec2(g.size().x + 50.0, 36.0)); let resp = ui.interact(r, Id::new(("toendb", id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let pt = ui.painter().clone(); pt.rect_filled(r, Rounding::same(18.0), ui::lerp(t.secondary_container, t.on_secondary_container, if resp.hovered() { 0.1 } else { 0.0 }).gamma_multiply(a)); svg::icon(&pt, "chevd", pos2(r.left() + 19.0, r.center().y), 14.0, t.on_secondary_container.gamma_multiply(a)); pt.galley(pos2(r.left() + 34.0, r.center().y - g.size().y / 2.0), g, t.on_secondary_container);
+            if resp.clicked() { let mut s = out.state; s.offset.y = out.content_size.y; s.store(ui.ctx(), out.id); ui.ctx().request_repaint(); } }
+        // earlier messages came in at the top: what you were reading stays where it is
+        if self.form.contains_key("earlier") { let k = Id::new(("before_earlier", id)); let (n, c) = (msgs.len(), out.content_size.y); let old = ui.ctx().data(|d| d.get_temp::<(usize, f32)>(k));
+            match old { Some((m, was)) if n > m => { let mut s = out.state; s.offset.y += c - was; s.store(ui.ctx(), out.id); self.form.remove("earlier"); ui.ctx().data_mut(|d| d.remove::<(usize, f32)>(k)); ui.ctx().request_discard("earlier messages"); ui.ctx().request_repaint(); } _ => ui.ctx().data_mut(|d| d.insert_temp(k, (n, c))) } }
         { let (c, h) = (out.content_size.y, out.inner_rect.height()); let end = (c - h).max(0.0); let key = Id::new(("msgs_end", id)); let was = ui.ctx().data(|d| d.get_temp::<f32>(key)).unwrap_or(-1.0);
           let stuck = !loose && was < 0.0 || !loose && out.state.offset.y >= was.min(end) - 1.0; ui.ctx().data_mut(|d| d.insert_temp(key, end)); if stuck && (end - was).abs() > 0.5 { ui.ctx().request_discard("the chat grew"); ui.ctx().request_repaint(); } }
         // a mod can make the chat column draggable: a handle on both edges, the width is remembered
@@ -516,7 +538,7 @@ impl App {
                 if a > 0.01 { ui.painter().rect_filled(egui::Rect::from_center_size(pos2(x, col_top + h.max(120.0) / 2.0), vec2(4.0, 56.0 + 24.0 * a)), Rounding::same(2.0), t.primary.gamma_multiply(0.85 * a)); } } }
     }
 
-    fn message(&mut self, ui: &mut Ui, id: &str, i: usize, m: &Msg, last_words: bool) {
+    fn message(&mut self, ui: &mut Ui, id: &str, i: usize, m: &Msg, last_words: bool, foot: &str) {
         let t = self.t;
         match m.role.as_str() {
             "user" => { ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
@@ -536,8 +558,9 @@ impl App {
                         if !said.is_empty() { ui.label(RichText::new(&said).color(if flat { t.on_surface } else { t.on_bubble }).size(14.0)); }
                         if m.ts > 0.0 && ts_on { ui.with_layout(Layout::top_down(Align::Max), |ui| ui.label(RichText::new(clock(m.ts)).size(11.0).color(if flat { t.on_variant } else { t.on_variant }))); } }); }); }); }
             "tool" => {}
+            "meta" if m.text == "You stopped Claude here." => { ui.label(ui::muted(&t, &m.text, 13.0)); }
             _ if m.text.contains(" output · ") && m.text.lines().count() == 1 => { ui.label(ui::muted(&t, &m.text, 12.5)); }   // the tokens of an answer
-            _ => { md::render(ui, &m.text, &t); if m.ts > 0.0 && last_words && !m.text.contains(" output · ") && self.nm_b("timestamps") != Some(false) { ui.label(ui::muted(&t, &clock(m.ts), 11.5)); } }
+            _ => { md::render(ui, &m.text, &t); if (last_words && m.ts > 0.0 || !foot.is_empty()) && !m.text.contains(" output · ") { let when = if m.ts > 0.0 && self.nm_b("timestamps") != Some(false) { clock(m.ts) } else { String::new() }; let line = [when.as_str(), foot].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join("  ·  "); ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 4.0; ui.label(ui::muted(&t, &line, 12.0)); if ui::icon_text(ui, &t, "copy", "Copy", false).on_hover_text("Copy this answer").clicked() { ui.ctx().copy_text(m.text.clone()); self.api.toast("Answer copied."); } }); } }
         }
     }
 
@@ -663,6 +686,12 @@ impl App {
                 egui::ScrollArea::vertical().id_source("compscroll").max_height(190.0).auto_shrink([false, true]).show(ui, |ui| {
                     let te = ui.add(egui::TextEdit::multiline(&mut self.composer).id(cid).hint_text(if busy { "Claude is working. What you send goes in right away." } else { "Message Claude" }).frame(false).desired_rows(2).desired_width(f32::INFINITY));
                     if te.changed() && !busy && !self.composer.trim().is_empty() && self.val("new_pc").is_empty() && self.val("wt_on") != "1" { let cwd = if id.is_empty() { self.new_cwd.clone() } else { String::new() }; if !id.is_empty() || self.new_talk || !cwd.is_empty() { self.api.ready(id, &cwd, id.is_empty() && self.new_talk, &self.mode, &self.model, &self.effort, id.is_empty() && self.val("new_srv") == "1"); } }
+                    // like in the terminal: Up in an empty box brings back what you said, Esc (twice) stops Claude
+                    if te.has_focus() && ui.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::ArrowUp)) && (self.composer.is_empty() || !self.val("recall").is_empty() && self.composer == self.val("recall_text")) {
+                        let mine: Vec<String> = self.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.get(id).map(|m| m.iter().rev().filter(|x| x.role == "user" && !x.text.contains("\n@/")).map(|x| x.text.clone()).take(50).collect()).unwrap_or_default();
+                        let n = if self.composer.is_empty() { 0 } else { self.val("recall").parse::<usize>().unwrap_or(0) + 1 }; if let Some(x) = mine.get(n) { self.composer = x.clone(); self.form.insert("recall".into(), n.to_string()); self.form.insert("recall_text".into(), x.clone()); }
+                    }
+                    if busy && !id.is_empty() && !self.form.contains_key("find") && ui.input(|i| i.key_pressed(egui::Key::Escape)) { let now = ui.input(|i| i.time); let last = self.val("esc_at").parse::<f64>().unwrap_or(-9.0); if now - last < 2.0 { self.form.remove("esc_at"); self.api.stop(id.to_string()); } else { self.form.insert("esc_at".into(), now.to_string()); self.api.toast("Press Esc again to stop Claude."); } }
                     let ctrl = self.flag("sendCtrl", false); enter = te.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && if ctrl { i.modifiers.command } else { !i.modifiers.shift });
                     // Ctrl+V with a picture on the clipboard attaches it (text pastes as usual)
                     if te.has_focus() && ui.input(|i| i.key_pressed(egui::Key::V) && i.modifiers.command) { let a = self.api.clone(); std::thread::spawn(move || { if let Some(p) = crate::attach::clipboard_image() { a.put("pasted", serde_json::json!({"path": p.to_string_lossy()})); } }); }
@@ -675,8 +704,7 @@ impl App {
                     {
                         let cur = self.mode.clone();
                         let label = modes.iter().find(|x| x.0 == cur).map(|x| x.1).unwrap_or(modes[0].1);
-                        let items: Vec<(String, bool)> = modes.iter().map(|x| (x.1.to_string(), x.0 == cur)).collect();
-                        if let Some(i) = ui::chip_menu(ui, &t, Id::new(("cc", "mode")), label, &items) { self.mode = modes[i].0.to_string(); changed = true; }
+                        if let Some(m) = mode_picker(ui, &t, &cur, label) { self.mode = m; changed = true; }
                     }
                     if id.is_empty() && self.new_talk { ui.label(ui::muted(&t, "Haiku, quick and light", 13.0)); } else if self.model_picker(ui, id) { changed = true; }
                     if changed && !id.is_empty() { self.api.act(&format!("/sessions/{id}/prefs"), json!({"mode": self.mode, "model": self.model, "effort": self.effort}), &format!("prefs_{id}"), &format!("/sessions/{id}/prefs"), true); }
@@ -823,10 +851,11 @@ impl App {
         let projects = if srv { let d = self.d("srv_projects"); crate::api::arr(&d["projects"]).iter().map(|p| crate::api::Proj { name: s_str(p, "name"), path: s_str(p, "path") }).filter(|p| !p.path.contains(WT_DIR)).collect() } else { self.st.lock().unwrap_or_else(|e| e.into_inner()).projects.clone() };
         let projects: Vec<crate::api::Proj> = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); let p: Vec<_> = projects; p.into_iter().filter(|p| !st.sessions.iter().any(|s| s.talk && s.cwd == p.path) && !p.path.ends_with("/Talks")).collect() };   // the folder of the talks is not a project
         if let Some(pth) = self.d("newproj_made")["path"].as_str() { self.new_cwd = pth.to_string(); self.new_talk = false; self.form.remove("newproj_open"); self.api.put("newproj_made", serde_json::Value::Null); self.api.toast("Project made. Tell Claude what to build."); }
+        if self.val("talk_first") == "1" && self.new_talk && !projects.is_empty() && self.composer.trim().is_empty() { self.new_talk = false; self.form.insert("talk_first".into(), "0".into()); }   // the projects came in after all, and you had not chosen yet
         if self.new_cwd.is_empty() { if let Some(p) = projects.first() { self.new_cwd = p.path.clone(); } else if !srv && !self.new_talk && self.st.lock().unwrap_or_else(|e| e.into_inner()).loaded && self.val("newproj_open").is_empty() && self.val("fs_open").is_empty() && !self.form.contains_key("talk_first") { self.form.insert("talk_first".into(), "1".into()); self.new_talk = true; } }   // the project you worked on last: always one is visibly chosen
         let full = ui.available_width(); let w = (full - 32.0).min(NEW_W);
         ScrollArea::vertical().id_salt("newchat").auto_shrink([false, false]).show(ui, |ui| {
-        ui.horizontal(|ui| { ui.add_space((full - w) / 2.0); ui.vertical(|ui| { ui.set_width(w); if !self.val("claude_gap").is_empty() { ui.add_space(16.0); } let there = self.claude_card(ui, srv && pc.is_empty()); if there { self.form.insert("claude_gap".into(), "1".into()); } else { self.form.remove("claude_gap"); } }); });
+        ui.horizontal(|ui| { ui.add_space((full - w) / 2.0); ui.vertical(|ui| { ui.set_width(w); if !self.val("claude_gap").is_empty() { ui.add_space(16.0); } let there = self.claude_card(ui, srv && pc.is_empty()) | self.old_server_card(ui); if there { self.form.insert("claude_gap".into(), "1".into()); } else { self.form.remove("claude_gap"); } }); });
         ui.add_space((ui.available_height() * 0.16).clamp(20.0, 150.0));   // a fixed place: choosing something below never moves what is above
         ui.horizontal(|ui| { ui.add_space((full - w) / 2.0); ui.vertical(|ui| { ui.set_width(w);
             ui::centered_text(ui, RichText::new("What should Claude do?").font(ui::medium(36.0)).color(t.on_surface)); ui.add_space(18.0);
@@ -853,7 +882,7 @@ impl App {
             let mut items: Vec<(String, bool)> = shown.iter().map(|p| (p.name.clone(), !self.new_talk && !making && p.path == self.new_cwd)).collect();
             items.push(("Browse…".into(), false)); items.push(("New project…".into(), making)); items.push(("No project, just talk".into(), self.new_talk && !making));
             if let Some(i) = ui::chips_centered(ui, &t, &items) {
-                self.form.remove("newproj_open");
+                self.form.insert("talk_first".into(), "0".into()); self.form.remove("newproj_open");
                 if i < n { self.new_talk = false; if shown[i].path != self.new_cwd { self.form.remove("wt_base"); } self.new_cwd = shown[i].path.clone(); }
                 else if i == n { self.form.insert("fs_open".into(), "1".into()); if srv { self.form.insert("fs_srv".into(), "1".into()); } else { self.form.remove("fs_srv"); } self.new_talk = false; let p = self.new_cwd.clone(); self.fs_load(&p); }
                 else if i == n + 1 { self.new_talk = false; if !making { self.form.insert("newproj_open".into(), "1".into()); } }
@@ -925,6 +954,16 @@ fn ui_cap(s: &str) -> String { cap(s) }
 /// "Opus 5.6" for "opus": the newest of that family.
 fn latest_of(cat: &serde_json::Value, alias: &str) -> Option<String> { arr_of(cat, "families").iter().find(|f| js(f, "family") == alias).and_then(|f| arr_of(f, "models").first().map(|m| js(m, "name").to_string())) }
 /// One plain choice in the model menu: a word, the model it means, one line about it.
+/// What Claude may do by itself, each choice in a plain sentence.
+fn mode_picker(ui: &mut Ui, t: &crate::theme::Tok, cur: &str, label: &str) -> Option<String> {
+    let all = [("auto", "Auto", "Does what is safe by itself, asks for the rest."), ("acceptEdits", "Edits allowed", "Changes files by itself, asks before it runs a command."), ("plan", "Plan only", "Reads and makes a plan. Changes nothing."), ("manual", "Ask me", "Asks before every change and every command."), ("bypassPermissions", "Full auto", "Never asks. Only for work you can lose.")];
+    let g = ui.painter().layout_no_wrap(label.to_string(), ui::medium(13.0), t.on_surface); let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 44.0, 34.0), Sense::click()); let (h, _, _) = ui::state(ui, &resp, false, "modepick");
+    ui.painter().rect_filled(r, Rounding::same(17.0), ui::lerp(t.highest, t.on_surface, h * 0.08)); ui.painter().galley(pos2(r.left() + 16.0, r.center().y - g.size().y / 2.0), g, t.on_surface); svg::icon(ui.painter(), "chevd", pos2(r.right() - 16.0, r.center().y), 14.0, t.on_variant);
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("What Claude may do by itself"); let id = Id::new("modepick"); if resp.clicked() { ui.memory_mut(|m| m.toggle_popup(id)); }
+    let sr = ui.ctx().screen_rect(); let side = if resp.rect.top() - sr.top() > 320.0 { egui::AboveOrBelow::Above } else { egui::AboveOrBelow::Below }; let mut out = None;
+    egui::popup_above_or_below_widget(ui, id, &resp, side, egui::PopupCloseBehavior::CloseOnClick, |ui| { let a = if t.motion { ui::age(ui.ctx(), id) } else { 9.0 }; ui::enter(ui, a, 6.0, |ui| { ui.set_width(380.0f32.min(sr.width() - 40.0)); ui.spacing_mut().item_spacing.y = 4.0; for (k, w, n) in all { if pick_row(ui, t, w, "", n, k == cur) { out = Some(k.to_string()); } } }); });
+    out
+}
 fn pick_row(ui: &mut Ui, t: &crate::theme::Tok, word: &str, model: &str, note: &str, on: bool) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click()); let (h, _, _) = ui::state(ui, &resp, on, word);
     ui.painter().rect_filled(r, Rounding::same(14.0), ui::lerp(if on { t.secondary_container } else { Color32::TRANSPARENT }, t.on_surface.gamma_multiply(0.08), h * 0.8));

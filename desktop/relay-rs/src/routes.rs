@@ -412,7 +412,7 @@ impl Relay {
                 "plan" => { let s2 = sid.clone(); return j(200, tokio::task::spawn_blocking(move || crate::core::find_session(&s2).map(|f| crate::core::plan(&crate::core::messages(&f.file, 400))).unwrap_or_else(|| json!({"items": []}))).await.unwrap_or_default()); }
                 "messages" => {
                     let ew = self.hub_sync.as_ref().and_then(|h| h.find_elsewhere(&sid));
-                    let tail = if self.shares.by_session(&sid).is_some() { 400 } else { qn("tail").filter(|x| *x != 0.0).unwrap_or(80.0).clamp(1.0, 1000.0) as usize };
+                    let tail = if self.shares.by_session(&sid).is_some() { 400 } else { qn("tail").filter(|x| *x != 0.0).unwrap_or(80.0).clamp(1.0, 5000.0) as usize };
                     let waiting: Vec<Value> = self.hub.lock().unwrap().work.iter().filter(|w| w.s("session") == sid && !w.s("text").is_empty()).map(|w| json!({"role": "user", "text": match &self.root { Some(r) => w.s("text").split(crate::chathub::MARK).collect::<Vec<_>>().join(r), None => w.s("text") }, "pending": true})).collect();
                     let with_waiting = |list: Value| -> Vec<Value> {
                         let norm = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");

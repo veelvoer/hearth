@@ -32,12 +32,22 @@ fn inline(text: &str, size: f32, p: &Tok, base: Color32) -> LayoutJob {
     job
 }
 
+/// "Copy" in the corner of a piece of code, while the pointer is on it.
+fn copy_code(ui: &mut Ui, r: egui::Rect, code: &str, i: usize) {
+    if !ui.rect_contains_pointer(r) { return; }
+    let id = ui.id().with(("copycode", i)); let now = ui.input(|x| x.time); let done = ui.ctx().data(|d| d.get_temp::<f64>(id)).map(|t| now - t < 1.5).unwrap_or(false);
+    let b = egui::Rect::from_min_size(egui::pos2(r.right() - 86.0, r.top() + 6.0), egui::vec2(80.0, 30.0)).intersect(r); let resp = ui.interact(b, id, egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let ink = crate::code::INK; ui.painter().rect_filled(b, Rounding::same(15.0), if resp.hovered() { egui::Color32::from_rgb(70, 66, 63) } else { egui::Color32::from_rgb(48, 45, 43) });
+    crate::svg::icon(ui.painter(), if done { "check" } else { "copy" }, egui::pos2(b.left() + 17.0, b.center().y), 14.0, ink); ui.painter().text(egui::pos2(b.left() + 30.0, b.center().y), egui::Align2::LEFT_CENTER, if done { "Copied" } else { "Copy" }, crate::ui::medium(12.0), ink);
+    if resp.clicked() { ui.ctx().copy_text(code.to_string()); ui.ctx().data_mut(|d| d.insert_temp(id, now)); ui.ctx().request_repaint_after(std::time::Duration::from_millis(1600)); }
+}
+
 fn is_rule(l: &str) -> bool { l.contains('-') && l.contains('|') && l.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t')) }
 fn cells(l: &str) -> Vec<String> { let t = l.trim(); let t = t.strip_prefix('|').unwrap_or(t); let t = t.strip_suffix('|').unwrap_or(t); t.split('|').map(|c| c.trim().to_string()).collect() }
 fn table(ui: &mut Ui, rows: &[Vec<String>], p: &Tok, id: usize) {
     let n = rows.iter().map(|r| r.len()).max().unwrap_or(1).max(1);
     ui.add_space(4.0);
-    egui::ScrollArea::horizontal().id_salt(("table", id)).show(ui, |ui| Frame::none().stroke(Stroke::new(1.0, p.outline_variant)).rounding(Rounding::same(10.0)).inner_margin(Margin::symmetric(12.0, 8.0)).show(ui, |ui| {
+    egui::ScrollArea::horizontal().id_salt(("table", id)).show(ui, |ui| Frame::none().fill(p.low).rounding(Rounding::same(16.0)).inner_margin(Margin::symmetric(16.0, 12.0)).show(ui, |ui| {
         egui::Grid::new(("tablegrid", id)).num_columns(n).spacing([28.0, 9.0]).show(ui, |ui| for (k, row) in rows.iter().enumerate() {
             for c in 0..n { let s = row.get(c).map(|x| x.as_str()).unwrap_or(""); let b = if k == 0 && !s.is_empty() && !s.contains("**") { format!("**{s}**") } else { s.to_string() }; ui.label(inline(&b, 14.0, p, p.on_surface)); }
             ui.end_row();
@@ -55,10 +65,11 @@ pub fn render(ui: &mut Ui, text: &str, p: &Tok) {
             let lang = t.trim_start_matches('`').split_whitespace().next().unwrap_or("").to_string(); let mut code = String::new(); i += 1;
             while i < lines.len() && !lines[i].trim_start().starts_with("```") { code.push_str(lines[i]); code.push('\n'); i += 1; }
             i += 1;
-            Frame::none().fill(crate::code::BACK).rounding(Rounding::same(16.0)).inner_margin(Margin::symmetric(16.0, 14.0)).show(ui, |ui| {
+            let block = Frame::none().fill(crate::code::BACK).rounding(Rounding::same(16.0)).inner_margin(Margin::symmetric(16.0, 14.0)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 egui::ScrollArea::horizontal().id_salt(("code", i)).show(ui, |ui| ui.add(egui::Label::new(crate::code::paint(code.trim_end(), &lang, 13.0)).wrap_mode(egui::TextWrapMode::Extend)));
-            });
+            }).response.rect;
+            copy_code(ui, block, code.trim_end(), i);
             continue;
         }
         if t.is_empty() { ui.add_space(4.0); i += 1; continue; }

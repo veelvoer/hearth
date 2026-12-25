@@ -145,6 +145,10 @@ impl eframe::App for App {
     /// A panic in one frame must never close the window: it is written to the crash log and the app carries on.
     fn update(&mut self, ctx: &egui::Context, f: &mut eframe::Frame) {
         crate::beat(); ctx.request_repaint_after(std::time::Duration::from_secs(2));
+        // HEARTH_PROF: how often the window is drawn, and who asks for it
+        if std::env::var_os("HEARTH_PROF").is_some() { use std::sync::Mutex; static N: Mutex<Option<(std::time::Instant, u32, std::collections::BTreeMap<String, u32>)>> = Mutex::new(None);
+            let mut g = N.lock().unwrap(); let e = g.get_or_insert_with(|| (std::time::Instant::now(), 0, Default::default())); e.1 += 1; for c in ctx.repaint_causes() { *e.2.entry(format!("{c:?}")).or_insert(0) += 1; }
+            if e.0.elapsed().as_secs() >= 5 { eprintln!("{} frames in 5 s: {:?}", e.1, e.2); *g = None; } }
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.update_body(ctx, f)));
         if r.is_err() {
             self.panics = self.panics.saturating_add(1);

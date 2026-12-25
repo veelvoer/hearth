@@ -298,10 +298,11 @@ function messagesOf(f, tail = 80) {
     }
     if (o.type === 'user') {
       const t = textOf(c).trim();
-      if (t && !t.startsWith('<')) { flush(); turn = { start: ts, end: ts, ids: new Map() }; const [said, from] = splitEarlier(t); out.push({ role: 'user', text: said, ts, ...(from != null ? { from } : {}) }); }
+      if (t.startsWith('[Request interrupted by user')) { flush(); out.push({ role: 'meta', text: 'You stopped Claude here.', ts }); }
+      else if (t && !t.startsWith('<')) { flush(); turn = { start: ts, end: ts, ids: new Map() }; const [said, from] = splitEarlier(t); out.push({ role: 'user', text: said, ts, ...(from != null ? { from } : {}) }); }
     } else if (Array.isArray(c)) {
       for (const b of c) {
-        if (b.type === 'text' && (b.text || '').trim()) out.push({ role: 'assistant', text: b.text.trim(), ts });
+        if (b.type === 'text' && (b.text || '').trim()) { const said = b.text.trim(); out.push({ role: 'assistant', text: said.length < 160 && /Please run \/login|Fix external API key/.test(said) ? 'Claude was not logged in, so it could not answer. Log in, then send your message again.' : said, ts }); }
         else if (b.type === 'tool_use') out.push({ role: 'tool', text: toolLine(b), name: b.name, input: toolInput(b.name, b.input), ts, ...(results[b.id || ''] || {}) });
       }
     }

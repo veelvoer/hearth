@@ -87,10 +87,11 @@ async fn run(args: Vec<String>, parent: Option<u32>) {
 
 /// After a restart the old server can need a moment to let go of the port.
 async fn bind_patiently(addr: &str) -> std::io::Result<tokio::net::TcpListener> {
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    let t0 = std::time::Instant::now(); let near = addr.replace("0.0.0.0", "127.0.0.1").replace("[::]", "[::1]");
     loop {
         match tokio::net::TcpListener::bind(addr).await {
-            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && std::time::Instant::now() < end => tokio::time::sleep(std::time::Duration::from_millis(150)).await,
+            // six seconds for a Hearth that is closing; two minutes when nobody listens there (then a passing connection of this computer has the port)
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && (t0.elapsed().as_secs() < 6 || (t0.elapsed().as_secs() < 120 && tokio::net::TcpStream::connect(&near).await.is_err())) => tokio::time::sleep(std::time::Duration::from_millis(150)).await,
             r => return r,
         }
     }

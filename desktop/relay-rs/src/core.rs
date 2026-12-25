@@ -356,12 +356,16 @@ fn compute_messages(entries: &[Value], tail: usize) -> Value {
         }
         if kind == "user" {
             let t = text_of(c); let t = trim(&t);
-            if !t.is_empty() && !t.starts_with('<') { flush(&mut turn, &mut out); turn = Some(Turn { start: ts, end: ts, ids: vec![] }); let (t, from) = split_earlier(&t); let mut m = json!({"role": "user", "text": t, "ts": ts}); if let Some(f) = from { m["from"] = json!(f); } out.push(m); }
+            if t.starts_with("[Request interrupted by user") { flush(&mut turn, &mut out); out.push(json!({"role": "meta", "text": "You stopped Claude here.", "ts": ts})); }
+            else if !t.is_empty() && !t.starts_with('<') { flush(&mut turn, &mut out); turn = Some(Turn { start: ts, end: ts, ids: vec![] }); let (t, from) = split_earlier(&t); let mut m = json!({"role": "user", "text": t, "ts": ts}); if let Some(f) = from { m["from"] = json!(f); } out.push(m); }
         } else if let Some(Value::Array(a)) = c {
             for b in a {
                 let bt = b.get("type").and_then(|x| x.as_str()).unwrap_or("");
                 if bt == "text" && b.get("text").map(|x| !trim(&js_string(x)).is_empty()).unwrap_or(false) {
-                    out.push(json!({"role": "assistant", "text": trim(&js_string(b.get("text").unwrap())), "ts": ts}));
+                    let said = trim(&js_string(b.get("text").unwrap())).to_string();
+                    // Claude Code speaks to a terminal here; in the chat it is said so that it helps
+                    let said = if said.len() < 160 && (said.contains("Please run /login") || said.contains("Fix external API key")) { "Claude was not logged in, so it could not answer. Log in, then send your message again.".to_string() } else { said };
+                    out.push(json!({"role": "assistant", "text": said, "ts": ts}));
                 } else if bt == "tool_use" {
                     let name = b.get("name").and_then(|x| x.as_str());
                     let mut m = Map::new();

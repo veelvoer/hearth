@@ -19,7 +19,7 @@ fn auth_error() {
     let mut c = Checks::new();
     let r = a.t("POST", "/sessions/new/send", &tok, Some(json!({"text": "hi", "cwd": env.proj.join("app").to_string_lossy()})));
     let done = r.text.lines().filter(|l| !l.is_empty()).filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|e| e["t"] == "done");
-    c.ok_x("1 the done event is an error with a clear message", done.as_ref().map(|d| d["error"] == true && re("logged out on My server", &jstr(&d["text"])) && re("claude login", &jstr(&d["text"]))).unwrap_or(false), done.clone().unwrap_or(json!({})).to_string().chars().take(200).collect::<String>());
+    c.ok_x("1 the done event is an error with a clear message", done.as_ref().map(|d| d["error"] == true && re("logged out on My server", &jstr(&d["text"])) && re("claude login|Log in again", &jstr(&d["text"]))).unwrap_or(false), done.clone().unwrap_or(json!({})).to_string().chars().take(200).collect::<String>());
     c.ok("2 it does not show the raw technical message", done.as_ref().map(|d| !re("OAuth session expired", &jstr(&d["text"]))).unwrap_or(false));
     c.finish();
 }

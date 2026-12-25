@@ -139,6 +139,13 @@ fn glide_step(x: f32, v: f32, target: f32, w: f32, dt: f32) -> (f32, f32) { let 
 /// Something was measured that the layout above it needs: when it changed, this frame is laid out again before you see it (instead of one wrong frame, a jump).
 pub fn settle(ui: &Ui, id: Id, was: f32, now: f32) { if (was - now).abs() > 0.5 { ui.ctx().data_mut(|d| d.insert_temp(id, now)); ui.ctx().request_discard("a height changed"); ui.ctx().request_repaint(); } }
 
+/// Something in a long list that is only drawn when it is near the part you see; its height is remembered, so nothing moves. `key` must change when it can have another height.
+pub fn lazy(ui: &mut Ui, key: Id, add: impl FnOnce(&mut Ui)) {
+    let (top, clip, gap) = (ui.cursor().top(), ui.clip_rect(), ui.spacing().item_spacing.y);
+    if let Some(h) = ui.ctx().data(|d| d.get_temp::<f32>(key)) { if top + h < clip.top() - 500.0 || top > clip.bottom() + 500.0 { let w = ui.available_width(); ui.allocate_space(vec2(w, h)); return; } }
+    ui.push_id(key, add); let h = ui.cursor().top() - top - gap; ui.ctx().data_mut(|d| d.insert_temp(key, h));
+}
+
 // ───────── settings pieces ─────────
 /// The head of a card: icon and name on the left, a small "i" on the right that explains the card when you rest on it.
 pub fn card_head(ui: &mut Ui, t: &Tok, icon: &str, title: &str, info: &str) {

@@ -18,7 +18,7 @@ const req = (method, url, tok, body) => new Promise((res) => { const d = body ? 
   const tok = await require('./_wait')(path.join(T, 'd', 'relay.json'));
   const r = await req('POST', '/sessions/new/send', tok, { text: 'hi', cwd: path.join(T, 'proj', 'app') });
   const done = r.body.split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } }).find((e) => e.t === 'done');
-  ok('1 the done event is an error with a clear message', done && done.error === true && /logged out on My server/.test(done.text) && /claude login/.test(done.text), JSON.stringify(done || {}).slice(0, 200));
+  ok('1 the done event is an error with a clear message', done && done.error === true && /logged out on My server/.test(done.text) && /claude login|Log in again/.test(done.text), JSON.stringify(done || {}).slice(0, 200));
   ok('2 it does not show the raw technical message', done && !/OAuth session expired/.test(done.text));
   relay.kill(); await sleep(300); fs.rmSync(T, { recursive: true, force: true });
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

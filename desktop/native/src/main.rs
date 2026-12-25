@@ -124,6 +124,9 @@ fn window_icon() -> eframe::egui::IconData {
     }
 }
 
+/// Is there a Hearth on this port that answers (and takes this key)?
+fn answers(port: u16, path: &str, token: &str) -> bool { ureq::get(&format!("http://127.0.0.1:{port}{path}")).set("Authorization", &format!("Bearer {token}")).timeout(std::time::Duration::from_secs(3)).call().map(|r| r.status() == 200).unwrap_or(false) }
+
 fn main() -> eframe::Result {
     let argv: Vec<String> = std::env::args().collect();
     // Claude starts this program for its ask_user tool, every time a chat runs: it must not touch the crash marker or signal handlers of the real app
@@ -138,11 +141,14 @@ fn main() -> eframe::Result {
     let o = hearth_relay::relay::Opts { dir: dir.to_string_lossy().to_string(), port, host: "0.0.0.0".into(), name: Some(hearth_relay::util::hostname()), public_mode: false, projects_root: None, allow_bypass: true, allow_remote: false,
         self_update: false, relay_dir: String::new(), move_root: hearth_relay::util::home().join("projects").to_string_lossy().to_string(), seed_token: String::new(), voice: None };
     let mut port = port;
-    let token = match rt.block_on(hearth_relay::boot::embedded(o.clone())) {
+    // taken, but nobody answers there: another connection of this computer happens to use the port for a moment, or an old Hearth is just closing
+    let mut first = rt.block_on(hearth_relay::boot::embedded(o.clone()));
+    for _ in 0..12 { if !matches!(first, Err((true, _))) || answers(port, "/health", "") { break; } std::thread::sleep(std::time::Duration::from_millis(250)); first = rt.block_on(hearth_relay::boot::embedded(o.clone())); }
+    let token = match first {
         Ok(r) => r.token.clone(),
         Err((_, why)) => {
             let find = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|j| j.get("token").and_then(|x| x.as_str()).map(|s| s.to_string()));
-            match find(hearth_relay::util::home().join(".config/hearth-node/relay.json")).or_else(|| find(dir.join("relay.json"))).or_else(|| std::env::var("HEARTH_TOKEN").ok()) {
+            match find(hearth_relay::util::home().join(".config/hearth-node/relay.json")).or_else(|| find(dir.join("relay.json"))).or_else(|| std::env::var("HEARTH_TOKEN").ok()).filter(|t| answers(port, "/status", t)) {
                 Some(t) => t,
                 None => {
                     // the port is used by another program (for example the web-based Hearth): start this computer's relay on the next free port

@@ -115,6 +115,13 @@ def during():
     if field(): typ('add a search box'); tap('Send'); check('and it works', see('I added the search box', 25)); back(); shot('29c-fresh-answer')
     tab('Chats'); tap('Why is the export so slow', False, 2); time.sleep(1)
     if field(): typ('slow and in steps'); tap('Send'); time.sleep(1); back(); swipe(False); swipe(False); time.sleep(1); there = find('Let me measure it first', False); check('reading back while Claude works', bool(there)); see('I will look at the list', 1); time.sleep(24); shot('29d-reading-back'); check('and it does not jump away', bool(find('Let me measure it first', False))); tap('To what Claude writes', must=False) or tap('To the end'); time.sleep(1.5); check('one tap goes to the end', not find('Let me measure it first', False)); shot('29e-to-the-end')
+    tab('Chats'); tap('A question every day', False, 3); check('a long chat opens at its end', see('Question 60', 10)); see('x', 1)
+    for _ in range(40):
+        if find('Show earlier messages'): break
+        sh('shell', 'input', 'swipe', str(W // 2), str(int(H * .3)), str(W // 2), str(int(H * .75)), '80')
+    check('the rest of a long chat is one tap away', bool(find('Show earlier messages'))); shot('29f-earlier'); tap('Show earlier messages', must=False); time.sleep(3)
+    for _ in range(25): sh('shell', 'input', 'swipe', str(W // 2), str(int(H * .3)), str(W // 2), str(int(H * .75)), '80')
+    time.sleep(1.5); check('and it is there', bool(find('Question 1.', False))); shot('29g-start')
 def approve():
     tab('Chats'); tap('Write tests for the note parser', False, 2); time.sleep(1)
     if field():

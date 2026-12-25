@@ -134,7 +134,7 @@ impl Live {
     pub fn after(self: &Arc<Self>, r: &Arc<Relay>, o: &Value) {
         if o.s("type") != "result" { return; }
         let j = self.cur();
-        let again = { let g = j.st.lock().unwrap(); g.retry_in.is_some() || g.cut || g.stopped || g.auth_fail || g.limit_hit };
+        let again = { let g = j.st.lock().unwrap(); g.retry_in.is_some() || g.cut || g.auth_fail || g.limit_hit };
         if again { self.close(); return; }
         if !self.busy_behind() {
             let sid = j.sid();
@@ -192,6 +192,14 @@ pub fn behind() -> HashMap<String, Vec<String>> { lives(|m| m.iter().map(|(k, l)
 pub fn stop(sid: &str) -> bool { let Some(l) = find(sid) else { return false }; let j = l.cur(); if !j.is_done() { return false; } l.close(); kill_tree(*j.pid.lock().unwrap(), l.root); true }
 pub fn stop_all() { for l in lives(|m| m.values().cloned().collect::<Vec<_>>()) { let j = l.cur(); if j.is_done() { kill_tree(*j.pid.lock().unwrap(), l.root); } } }
 
+/// Stop: Claude is asked to stop, as with Esc in the terminal. It keeps what it knows and what it started, and is there for your next message. One that does not listen is ended.
+pub fn interrupt(job: &Arc<Job>, sid: &str) -> bool {
+    let Some(l) = find(sid).filter(|l| Arc::ptr_eq(&l.cur(), job)) else { return false };
+    let sent = l.input.lock().unwrap().as_ref().map(|tx| tx.send(control(json!({"subtype": "interrupt"}))).is_ok()).unwrap_or(false); if !sent { return false; }
+    l.unread.lock().unwrap().clear(); let j = job.clone();
+    std::thread::spawn(move || { let t0 = std::time::Instant::now(); while t0.elapsed().as_secs() < 4 { if j.is_done() { return; } std::thread::sleep(std::time::Duration::from_millis(100)); } kill_tree(*j.pid.lock().unwrap(), j.root_launch); });
+    true
+}
 /// Says something to Claude while it works. Err: it cannot be told now, so the message waits for the end like before.
 pub fn steer(r: &Arc<Relay>, sid: &str, text: &str) -> Result<(), &'static str> {
     if text.trim().is_empty() { return Err("The message is empty."); }

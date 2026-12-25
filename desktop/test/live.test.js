@@ -42,6 +42,10 @@ const procs = () => { try { return require('child_process').execSync(`ps -eo arg
   const raw = fs.readFileSync(require('child_process').execSync(`ls ${HOME}/.claude/projects/*/${nid}.jsonl`).toString().trim(), 'utf8'); ok('14 Claude gets the account of the old chat', /First request:\\ncount to ten/.test(raw) && /The dev server has stopped/.test(raw) && /The whole chat is in/.test(raw));
   ok('15 its name is your words', (await row(nid)).title === 'go on with the search box', (await row(nid)).title);
   ok('16 a chat that is not there', (await say('new', 'x', { from: 'nope' })).code === 404);
+  // Stop during the work: not an error, and the same Claude goes on
+  { const before = await procs(); const w = say(nid, 'count to a hundred'); await sleep(1200); const t1 = Date.now(), s2 = await req('POST', '/stop', { session: nid }); const rr = await w; const d = rr.l.filter((x) => x.t === 'done');
+    ok('17 Stop is quick and is not an error', s2.j.ok && Date.now() - t1 < 1500 && d.length === 1 && !d[0].error && d[0].stopped === true, JSON.stringify([Date.now() - t1, d]));
+    r = await say(nid, 'go on then'); ok('17b and the chat goes on in the same Claude', /search box/.test(words(r)) && procs() === before, JSON.stringify([before, procs()])); }
   // Claude gets ready while you type
   for (const l of ['x', 'y', 'z']) await say('new', l); await req('POST', '/stop', { session: nid }); const n0 = ((await req('GET', '/sessions')).j || []).length;
   const g = await req('POST', '/sessions/new/ready', { cwd: app, mode: 'acceptEdits' }), g2 = await req('POST', '/sessions/new/ready', { cwd: app, mode: 'acceptEdits' }); await sleep(700); const before = procs();

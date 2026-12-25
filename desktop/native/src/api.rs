@@ -53,7 +53,7 @@ fn step_msg(m: &Value) -> Msg { let i = m.get("input").cloned().unwrap_or(Value:
 
 #[derive(Default)]
 pub struct Store {
-    pub hub_tags: Value, pub online: bool, pub fails: u8, pub hub_state: u8, pub hub_linked: bool, pub hub_err: String, pub err: String, pub version: String, pub linked: String,
+    pub hub_tags: Value, pub online: bool, pub fails: u8, pub fail_since: Option<Instant>, pub hub_state: u8, pub hub_linked: bool, pub hub_err: String, pub err: String, pub version: String, pub linked: String,
     pub sessions: Vec<Sess>, pub loaded: bool,
     pub msgs: HashMap<String, Vec<Msg>>, pub plans: HashMap<String, Vec<Step>>,
     pub asks: Vec<Ask>,
@@ -173,10 +173,12 @@ impl Api {
                 l.sort_by(|a, c| c.pinned.cmp(&a.pinned).then(c.mtime.partial_cmp(&a.mtime).unwrap_or(std::cmp::Ordering::Equal)));
                 sess_cache_save(&l);
                 let top: Vec<String> = l.iter().filter(|x| !x.busy).take(6).map(|x| x.id.clone()).collect();
-                self.set(|st| { st.sessions = l; st.loaded = true; st.online = true; st.fails = 0; st.err.clear(); });
+                self.set(|st| { st.sessions = l; st.loaded = true; st.online = true; st.fails = 0; st.fail_since = None; st.err.clear(); });
+                if std::env::var_os("HEARTH_PROF").is_some() { static ONCE: std::sync::Once = std::sync::Once::new(); ONCE.call_once(|| eprintln!("first list of chats at {}", chrono::Local::now().format("%T%.3f"))); }
                 self.prefetch(top);
             }
-            Err(e) => self.set(|st| { st.fails = st.fails.saturating_add(1); if st.fails >= 3 { st.online = false; st.loaded = true; } st.err = e; }),
+            Err(e) => self.set(|st| { st.fails = st.fails.saturating_add(1); let since = *st.fail_since.get_or_insert_with(Instant::now); if std::env::var_os("HEARTH_PROF").is_some() { eprintln!("no answer at {}: {e}", chrono::Local::now().format("%T%.3f")); }
+                if st.fails >= 3 && since.elapsed().as_secs() >= 12 { st.online = false; st.loaded = true; } st.err = e; }),
         }
     }
     pub fn load_msgs(&self, id: &str) { self.load_msgs_ex(id, false); }
@@ -453,7 +455,16 @@ impl Api {
         let (me, m, p, t, k) = (self.clone(), method.to_string(), path.to_string(), token.to_string(), key.to_string());
         std::thread::spawn(move || { let r = me.support_call(&m, &p, body, &t); me.put(&k, match r { Ok(v) => v, Err(e) => json!({"_error": e}) }); });
     }
-    pub fn stop(self: &Arc<Self>, id: String) { let me = self.clone(); std::thread::spawn(move || { let _ = me.scall(&id, "POST", "/stop", Some(json!({"session": id.clone()}))); me.load_sessions(); }); }
+    /// Deletes a chat, or brings it back: here and in the copy the server keeps, else it would come back by itself.
+    pub fn trash(self: &Arc<Self>, id: String, back: bool) {
+        let me = self.clone(); let i = id.clone(); if !back { self.set(move |st| st.sessions.retain(|s| s.id != i)); }
+        std::thread::spawn(move || {
+            let p = format!("/sessions/{id}/{}", if back { "restore" } else { "delete" }); let a = me.call("POST", &p, Some(json!({}))); let b = if me.hub().0 != me.base { me.hcall("POST", &p, Some(json!({}))) } else { Err(String::new()) };
+            if let (Err(e), Err(f)) = (&a, &b) { me.toast(if f.is_empty() { e.clone() } else { f.clone() }); } else if !back { me.put("deleted", json!({"id": id, "at": chrono::Utc::now().timestamp_millis()})); }
+            me.load_sessions();
+        });
+    }
+    pub fn stop(self: &Arc<Self>, id: String) { let me = self.clone(); let i = id.clone(); self.set(move |st| if let Some(r) = st.run.as_mut().filter(|r| r.sid == i) { r.status = "Stopping…".into(); }); std::thread::spawn(move || { let _ = me.scall(&id, "POST", "/stop", Some(json!({"session": id.clone()}))); me.load_sessions(); }); }
     pub fn pin(self: &Arc<Self>, id: String, on: bool) { let me = self.clone(); std::thread::spawn(move || { let _ = me.call("POST", "/chat-tags", Some(json!({"id": id, "pin": on}))); me.set({ let id = id.clone(); move |st| { if let Some(o) = st.hub_tags.as_object_mut() { if on { o.insert(id, json!({"pin": true})); } else { o.remove(&id); } } } }); if me.hub().0 != me.base { let _ = me.hcall("POST", "/chat-tags", Some(json!({"id": id, "pin": on}))); } me.load_sessions(); }); }
     pub fn set_safety(self: &Arc<Self>, patch: Value) { let me = self.clone(); std::thread::spawn(move || { if let Err(e) = me.call("POST", "/admin/safety", Some(patch)) { me.toast(e); } me.load_safety(); }); }
     pub fn improve(self: &Arc<Self>, text: String) {
@@ -556,7 +567,7 @@ impl Api {
         let linked = self.hub().0 != self.base;
         if !linked { self.set(|st| { st.hub_linked = false; st.hub_state = 0; st.hub_err.clear(); }); return; }
         match self.hcall("GET", "/status", None) {
-            Ok(_) => { let tags = self.hcall("GET", "/chat-tags", None).ok().map(|t| t.get("tags").cloned().unwrap_or(json!({}))); self.set(move |st| { st.hub_linked = true; st.hub_state = 0; st.hub_err.clear(); if let Some(t) = tags { st.hub_tags = t; } }); }
+            Ok(hs) => { self.put("hubver", json!({"version": s(&hs, "version"), "can": b(&hs, "canSelfUpdate")})); let tags = self.hcall("GET", "/chat-tags", None).ok().map(|t| t.get("tags").cloned().unwrap_or(json!({}))); self.set(move |st| { st.hub_linked = true; st.hub_state = 0; st.hub_err.clear(); if let Some(t) = tags { st.hub_tags = t; } }); }
             Err(e) => self.set(move |st| { st.hub_linked = true; st.hub_err = e; st.hub_state = if st.hub_state >= 1 { 2 } else { 1 }; }),
         }
     }

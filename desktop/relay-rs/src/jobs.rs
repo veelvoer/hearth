@@ -301,6 +301,7 @@ impl Relay {
                     Err(e) => { me.finish_job(&j, Some(format!("Could not start Claude: {e}")), &mcp2); break; }
                 }
             }
+            if !has_done && j.st.lock().unwrap().stopped { j.emit(json!({"t": "done", "error": false, "stopped": true})); me.finish_job(&j, None, &mcp2); break; }
             if !has_done {   // Claude ended without an answer: say why instead of showing nothing
                 let why = { let t = err_tail.lock().unwrap(); let w = t.split_whitespace().collect::<Vec<_>>().join(" "); let n = w.chars().count(); w.chars().skip(n.saturating_sub(300)).collect::<String>() };
                 me.log(&format!("run ended without an answer (exit {}){}", code.map(|c| c.to_string()).unwrap_or("null".into()), if why.is_empty() { String::new() } else { format!(": {why}") }));
@@ -349,6 +350,8 @@ impl Relay {
             self.note_rate_limit(o.g("rate_limit_info"));
             let ri = o.g("rate_limit_info");
             if ri.s("status") == "rejected" { let mut g = job.st.lock().unwrap(); g.limit_hit = true; if truthy(ri.g("resetsAt")) { g.limit_reset = vnum(ri.g("resetsAt")) * 1000.0; } }
+        } else if t == "result" && job.st.lock().unwrap().stopped {   // you stopped it: that is not an error
+            job.st.lock().unwrap().error = false; job.emit(json!({"t": "done", "error": false, "stopped": true}));
         } else if t == "result" {
             let (err, txt) = {
                 let mut g = job.st.lock().unwrap();
@@ -493,6 +496,7 @@ impl Relay {
         let reqs: Vec<(String, String)> = self.pending.lock().unwrap().iter().filter(|(_, p)| { let s = p.event.s("session"); s == sid || (!jsid.is_empty() && s == jsid) }).map(|(k, p)| (k.clone(), p.event.s("session"))).collect();
         for (req, s) in reqs { if self.resolve_pending(&req, Value::Null).is_some() { self.publish(json!({"kind": "resolved", "req": req, "session": s})); } }
         j.st.lock().unwrap().stopped = true;
+        if crate::live::interrupt(&j, &jsid) { return true; }
         kill_tree(*j.pid.lock().unwrap(), j.root_launch);
         true
     }
@@ -500,7 +504,7 @@ impl Relay {
     /// The milestone message: always sent; the phone rings only if you asked for a call.
     fn announce_done(self: &Arc<Self>, job: &Arc<Job>) {
         let (sid, limit, err, text, result) = { let g = job.st.lock().unwrap(); (g.sid.clone(), g.limit_hit, g.error, g.text.clone(), g.result_text.clone()) };
-        if sid.is_empty() { return; }
+        if sid.is_empty() || job.st.lock().unwrap().stopped { return; }   // you stopped it yourself: nothing to tell
         if limit { self.on_limit(job); return; }
         if job.st.lock().unwrap().cut {   // no message to you: it goes on in a moment
             let n = job.resume_body.n("cont"); let me = self.clone(); let b = merge(&job.resume_body, &json!({"cont": n + 1.0, "text": "The connection was lost for a moment. Continue where you left off."}));

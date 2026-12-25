@@ -176,7 +176,7 @@ private fun Main() {
             Txt("Call with Claude · tap to return", T.small, color = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.weight(1f))
             Txt("End", T.small.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.clickable { CallSession.end() })
         }
-        if (!Ui.chatOpen) LockOfferCard()
+        if (!Ui.chatOpen) { LockOfferCard(); if (Ui.tab == 0) OldServerCard() }
         val backdrop = remember { Backdrop() }
         Box(Modifier.weight(1f)) { androidx.compose.runtime.CompositionLocalProvider(LocalBackdrop provides backdrop) {
             androidx.compose.animation.AnimatedContent(targetState = tab, modifier = if (Fx.m3 && Fx.glass) Modifier.fillMaxSize().backdropSource(backdrop) else Modifier, label = "tab", transitionSpec = {   // the page slides the way the tab bar moves

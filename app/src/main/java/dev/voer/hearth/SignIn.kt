@@ -54,3 +54,20 @@ fun ClaudeCard(m: Machine, look: Any?) {
         if (said.isNotBlank() && (state == "failed" || err.isNotBlank())) Txt(said, T.small, color = cs.error)
     }
 }
+
+/** A server with an older Hearth than this phone: some things do not work there, and nobody would know why. Once a day, on the chat list. */
+@Composable
+fun OldServerCard() {
+    val c = LocalContext.current; val scope = rememberCoroutineScope(); val p = remember { c.getSharedPreferences("oldserver", 0) }; val day = System.currentTimeMillis() / 86_400_000L
+    var old by remember { mutableStateOf<Pair<Machine, String>?>(null) }; var busy by remember { mutableStateOf(false) }; var said by remember { mutableStateOf("") }
+    LaunchedEffect(Ui.resumes, Ui.machinesRev) { if (p.getLong("later", 0) != day && old == null) for (m in Store.machines(c)) { val i = Updates.serverInfo(m) ?: continue; val v = i.version ?: continue; if (i.canUpdate && Updates.newer(Updates.current(c), v)) { old = m to v; break } } }
+    val (m, v) = old ?: return
+    Card(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Head("sync", "${m.name} has an older Hearth")
+        Txt(said.ifBlank { "It runs $v, this phone has ${Updates.current(c)}. New things only work there after an update. Your chats stay as they are." }, T.body)
+        ActionRow {
+            if (said.isBlank()) TextAction(if (busy) "Updating…" else "Update it") { if (!busy) { busy = true; scope.launch { val e = Updates.updateServer(m); said = e ?: "It is updating and starts again in a moment."; busy = false } } }
+            TextAction(if (said.isBlank()) "Later" else "Close") { p.edit().putLong("later", day).apply(); old = null }
+        }
+    }
+}

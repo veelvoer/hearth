@@ -14,8 +14,9 @@ if (a[0] === 'mcp') { console.log('No MCP servers configured.'); process.exit(0)
 if (!a.includes('-p')) process.exit(0);
 const newId = crypto.randomUUID();
 // Messages come in as plain text until the end of the input, or (--input-format stream-json) one per line for as long as the input is open.
-const lines = arg('--input-format') === 'stream-json', inbox = [], tasks = []; let open = true, woken = '', busy = false, inp = '';
-process.stdin.on('data', (d) => { inp += d; if (!lines) return; let i; while ((i = inp.indexOf('\n')) >= 0) { const l = inp.slice(0, i); inp = inp.slice(i + 1); let o; try { o = JSON.parse(l); } catch { continue; } if (o.type === 'user') inbox.push(o); else if (o.type === 'control_request') out({ type: 'control_response', response: { subtype: 'success', request_id: o.request_id } }); } pump(); });
+const lines = arg('--input-format') === 'stream-json', inbox = [], tasks = []; let open = true, stopNow = false, woken = '', busy = false, inp = '';
+process.stdin.on('data', (d) => { inp += d; if (!lines) return; let i; while ((i = inp.indexOf('\n')) >= 0) { const l = inp.slice(0, i); inp = inp.slice(i + 1); let o; try { o = JSON.parse(l); } catch { continue; } if (o.type === 'user') inbox.push(o); else if (o.type === 'control_request' && o.request.subtype === 'interrupt') { stopNow = true; out({ type: 'control_response', response: { subtype: 'success', request_id: o.request_id } }); }
+  else if (o.type === 'control_request') out({ type: 'control_response', response: { subtype: 'success', request_id: o.request_id } }); } pump(); });
 process.stdin.on('end', () => { open = false; if (!lines) turn(inp); else pump(); });
 const read = (o) => out({ type: 'user', isReplay: true, uuid: o.uuid, message: o.message });
 async function pump() { if (busy) return; busy = true; while (inbox.length || woken) { if (woken) { const w = woken; woken = ''; await turn('', w); } else { const o = inbox.shift(); read(o); await turn(o.message.content); } } busy = false; if (!open && !tasks.length) process.exit(0); }
@@ -30,7 +31,8 @@ async function turn(text, wake) {
   let answer = 'Done. I added the search box above the list. It filters while you type and says so when nothing matches.\n\n- `src/search.js` holds the filter\n- 3 new tests, all passing';
   if (wake) answer = wake;
   if (/slow/i.test(text)) await sleep(20000);
-  if (/count to/i.test(text)) await sleep(2500);
+  stopNow = false; if (/count to/i.test(text)) for (let k = 0; k < 25 && !stopNow; k++) await sleep(100);
+  if (stopNow) { save('user', '[Request interrupted by user]'); out({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: sid }); return; }
   // "dev server": something that keeps running after the answer (6 seconds), and Claude says so when it ends
   if (/dev server/i.test(text)) { const t = { id: 't' + Date.now(), text: 'Run the dev server' }; tasks.push(t); tasksChanged(); answer = 'The dev server is running on port 3000.'; setTimeout(() => { if (!tasks.includes(t)) return; tasks.splice(tasks.indexOf(t), 1); tasksChanged(); woken = 'The dev server has stopped.'; pump(); }, /long/i.test(text) ? 240000 : 6000); }
   const risky = /ask risky/i.test(text);

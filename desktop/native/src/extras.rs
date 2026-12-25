@@ -151,10 +151,12 @@ impl App {
         let pr = self.d("pairreq"); let pend = arr(&pr);
         let sync = self.d("sync"); let proj: Vec<String> = arr(&sync["pending"]).iter().filter_map(|x| x.as_str().map(|v| v.to_string()).or_else(|| x.get("name").and_then(|n| n.as_str()).map(|v| v.to_string()))).collect();
         let show_proj = !proj.is_empty() && self.val("proj_later").is_empty();
-        if pend.is_empty() && !show_proj { return; }
+        let gone = self.d("deleted"); let gone_id = if chrono::Utc::now().timestamp_millis() as f64 - n(&gone, "at") < 9000.0 { s(&gone, "id") } else { String::new() };
+        if pend.is_empty() && !show_proj && gone_id.is_empty() { return; }
         egui::Area::new(Id::new("cornercards")).order(egui::Order::Foreground).anchor(Align2::LEFT_BOTTOM, vec2(106.0, -18.0)).show(ctx, |ui| {
             ui.set_width(340.0); ui.spacing_mut().item_spacing.y = 10.0;
             let card = |ui: &mut Ui, f: &mut dyn FnMut(&mut Ui)| { egui::Frame::none().fill(t.container).rounding(Rounding::same(24.0)).inner_margin(Margin::same(18.0)).shadow(egui::epaint::Shadow { offset: vec2(0.0, 6.0), blur: 24.0, spread: 0.0, color: Color32::from_black_alpha(90) }).show(ui, |ui| { ui.set_width(304.0); f(ui); }); };
+            if !gone_id.is_empty() { ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); let id = gone_id.clone(); card(ui, &mut |ui| { ui.horizontal(|ui| { ui.label(RichText::new("Chat deleted.").size(14.5).color(t.on_surface)); ui.with_layout(Layout::right_to_left(Align::Center), |ui| { if ui::button(ui, &t, "Undo", Kind::Tonal, true).clicked() { self.api.put("deleted", Value::Null); self.api.trash(id.clone(), true); } }); }); }); }
             if let Some(r) = pend.first() { let id = s(r, "id");
                 card(ui, &mut |ui| {
                     ui.horizontal(|ui| { let (rr, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover()); svg::icon(ui.painter(), "smartphone", rr.center(), 22.0, t.primary); ui.label(RichText::new(format!("{} wants to connect", s(r, "name"))).font(ui::medium(15.5)).color(t.on_surface)); });

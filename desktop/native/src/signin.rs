@@ -10,7 +10,7 @@ impl App {
     /// Asks now and then how Claude stands on this computer (or on the server): often while something is going on, else once in half a minute.
     fn claude_state(&mut self, srv: bool) -> std::sync::Arc<Value> {
         let key = if srv { "claude_srv" } else { "claude_here" }; let d = self.d(key); let now = self.app_t0.elapsed().as_secs_f32();
-        let busy = !matches!(s(&d, "state").as_str(), "" | "done" | "failed"); let every = if busy { 1.5 } else if !s(&d, "need").is_empty() { 6.0 } else { 30.0 };
+        let busy = !matches!(s(&d, "state").as_str(), "" | "done" | "failed"); let failed = self.sel.is_some() && !self.newc; let every = if busy { 1.5 } else if failed { 5.0 } else if !s(&d, "need").is_empty() { 6.0 } else { 30.0 };
         let last = self.val(&format!("{key}_at")).parse::<f32>().unwrap_or(-99.0);
         if now - last > every { self.form.insert(format!("{key}_at"), now.to_string()); let a = self.api.clone(); std::thread::spawn(move || a.hfetch(key, "/claude/login", !srv)); }
         d
@@ -20,6 +20,18 @@ impl App {
         std::thread::spawn(move || match if srv { a.hcall("POST", path, Some(body)) } else { a.call("POST", path, Some(body)) } {
             Ok(v) => { if srv && s(&v, "state") == "waiting" { crate::settings::open_url(&s(&v, "url")); } if s(&v, "state") == "done" && s(&v, "need").is_empty() { a.toast("Claude is ready."); } a.put(key, v); }
             Err(e) => a.toast(e) });
+    }
+    /// The server has an older Hearth than this app: some things then do not work, and nobody would know why.
+    pub fn old_server_card(&mut self, ui: &mut Ui) -> bool {
+        let h = self.d("hubver"); let v = s(&h, "version"); let mine = env!("CARGO_PKG_VERSION"); let today = chrono::Local::now().format("%F").to_string();
+        if v.is_empty() || h["can"].as_bool() != Some(true) || crate::settings::vnum(&v) >= crate::settings::vnum(mine) || self.setting("oldServerLater").as_str() == Some(&today) { return false; }
+        let t = self.t; let name = self.machines().into_iter().find(|m| m["secure"].as_bool() == Some(true)).map(|m| s(&m, "name")).unwrap_or_else(|| "Your server".into()); let asked = !self.val("hub_updating").is_empty();
+        egui::Frame::none().fill(t.high).rounding(Rounding::same(R_L)).inner_margin(Margin::same(18.0)).show(ui, |ui| { ui.set_width(ui.available_width());
+            ui.label(RichText::new(format!("{name} has an older Hearth")).font(ui::medium(17.0)).color(t.on_surface)); ui.add_space(4.0);
+            ui.add(egui::Label::new(ui::muted(&t, &if asked { "It is updating and starts again in a moment.".to_string() } else { format!("It runs {v}, this app is {mine}. New things only work there after an update. Your chats stay as they are.") }, 13.5)).wrap());
+            if !asked { ui.add_space(10.0); ui.horizontal(|ui| { if ui::button(ui, &t, "Update the server", Kind::Filled, true).clicked() { self.form.insert("hub_updating".into(), "1".into()); self.api.update_server(); } if ui::button(ui, &t, "Later", Kind::Text, true).clicked() { self.set_setting("oldServerLater", json!(today.clone())); } }); }
+        });
+        ui.add_space(12.0); true
     }
     /// Shows nothing when Claude can work. Returns whether it stands there.
     pub fn claude_card(&mut self, ui: &mut Ui, srv: bool) -> bool {
