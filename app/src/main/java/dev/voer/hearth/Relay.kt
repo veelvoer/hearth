@@ -465,7 +465,7 @@ object Relay {
     }
 
     /** Streams one turn. [onEvent] gets ("delta"|"tool"|"done", text, isError). Blocks until the turn ends. */
-    fun send(m: Machine, id: String, text: String, mode: String, brief: Boolean = false, oneOff: Boolean = false, cwd: String? = null, kind: String? = null, model: String? = null, effort: String? = null, run: String? = null, root: Boolean = false, worktree: JSONObject? = null, onEvent: (String, String, Boolean) -> Unit) {
+    fun send(m: Machine, id: String, text: String, mode: String, brief: Boolean = false, oneOff: Boolean = false, cwd: String? = null, kind: String? = null, model: String? = null, effort: String? = null, run: String? = null, root: Boolean = false, worktree: JSONObject? = null, from: String = "", onEvent: (String, String, Boolean) -> Unit) {
         var lastN = -1; var finished = false; var chat = id
         /** One line of the run. Events carry a running number, so one that was already seen (after joining the run again) is skipped. */
         fun take(line: String) {
@@ -489,6 +489,7 @@ object Relay {
             if (effort != null) body.put("effort", effort)
             if (run != null) body.put("run", run)
             if (id.isEmpty() && root) body.put("root", true)
+            if (id.isEmpty() && from.isNotEmpty()) body.put("from", from)   // goes on from an earlier chat: the server adds a short account of it
             if (id.isEmpty() && worktree != null) body.put("worktree", worktree)   // its own branch in its own folder
             c.outputStream.use { it.write(body.toString().toByteArray()) }
             if (c.responseCode != 200) {
@@ -512,6 +513,18 @@ object Relay {
             } catch (e: java.io.IOException) { /* still unreachable: try again */ } finally { r.disconnect() }
         }
     }
+
+    /** Says something to Claude while it works. Throws when that cannot be (an older server, or it is just finishing): then it waits its turn. */
+    fun steer(m: Machine, id: String, text: String) {
+        val c = open(m, "/sessions/$id/steer", post = true)
+        try { c.outputStream.use { it.write(JSONObject().put("text", text).toString().toByteArray()) }; if (c.responseCode != 200) throw ApiException(c.responseCode, "Not now") } finally { c.disconnect() }
+    }
+    /** How a chat stands: does Claude work on it, what still runs in the background, how many tokens Claude has in mind. */
+    class State(val busy: Boolean, val bg: List<String>, val ctx: Long)
+    fun state(m: Machine, id: String): State? = runCatching {
+        val o = JSONObject(getJson(m, "/sessions/$id/state")); val b = o.optJSONArray("bg")
+        State(o.optBoolean("busy"), if (b == null) emptyList() else (0 until b.length()).map { b.getString(it) }, o.optLong("ctx"))
+    }.getOrNull()
 
     /** Is Claude working on this chat right now? Null when this server is too old to say. */
     fun working(m: Machine, id: String): Boolean? = runCatching {

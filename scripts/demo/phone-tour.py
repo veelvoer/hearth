@@ -100,6 +100,17 @@ def chat():
     if pill: tapn(pill); time.sleep(1.5); shot('22-model-sheet'); tap('All models', False, 2, must=False); time.sleep(1); shot('23-all-models'); check('the picker lists exact models', bool(find('Opus 5.6', False)) or (swipe() or bool(find('Opus 5.6', False)))); tap('Opus 5.6', must=False); swipe(); shot('24-model-sheet-end'); back(); time.sleep(1); check('the pill shows the exact model', see('Opus 5.6', 6)); shot('24b-pill')
     else: fail('no model pill')
     if field(): typ('add a search box'); shot('25-typing'); tap('Send'); time.sleep(1); shot('26-working'); check('the answer arrives', see('I added the search box', 25)); time.sleep(1); back(); shot('27-answered')
+def during():
+    tab('Chats'); tap('Rename the settings page', False, 2); time.sleep(1)
+    if not field(): return fail('no message box')
+    typ('in steps and a long dev server'); tap('Send'); time.sleep(1.5)
+    if field(): typ('use a round box'); tap('Tell Claude now'); time.sleep(.4); shot('28-said-during')
+    check('a word during the work reaches Claude', see('And as you said', 30)); back(); time.sleep(1); shot('28b-answered')
+    check('what still runs is shown, and the chat is not working', see('Still running', 15) and not find('Tell Claude now')); shot('28c-still-running')
+    tap('Stop'); time.sleep(2.5); check('Stop ends it', not find('Still running', False))
+    tab('Chats'); swipe(); tap('Make the export button', False, 2); check('a long chat that was left alone warns first', see('Go on in a fresh chat', 12)); shot('29-long-chat')
+    tap('Go on in a fresh chat', False, 2); check('the fresh chat says where it comes from', see('Goes on from', 8)); shot('29b-fresh')
+    if field(): typ('add a search box'); tap('Send'); check('and it works', see('I added the search box', 25)); back(); shot('29c-fresh-answer')
 def approve():
     tab('Chats'); tap('Write tests for the note parser', False, 2); time.sleep(1)
     if field():
@@ -140,7 +151,7 @@ def light():
 def offline():
     sh('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable'); time.sleep(12); tab('Chats'); shot('90-offline-chats'); check('chats stay in the list without internet', bool(find('Fix login form', False))); tap('Why is the export so slow', False, 2, must=False); time.sleep(3); shot('92-offline-chat'); check('a chat opened before can be read without internet', see('progress bar', 5)); tab('Home'); shot('91-offline-home'); sh('shell', 'cmd', 'connectivity', 'airplane-mode', 'disable'); time.sleep(10)
 sh('shell', 'cmd', 'uimode', 'night', 'yes'); sh('shell', 'pm', 'grant', PKG, 'android.permission.POST_NOTIFICATIONS'); sh('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1'); sh('logcat', '-c')   # the emulator's own home screen sometimes hangs and would cover the app; crashes of Hearth are still found in the log
-for f in (first, chats, chat, approve, new, homes, settings, big, light, offline): print('==', f.__name__, flush=True); section(f.__name__, f)
+for f in (first, chats, chat, during, approve, new, homes, settings, big, light, offline): print('==', f.__name__, flush=True); section(f.__name__, f)
 log = sh('logcat', '-d', '-b', 'crash').decode('utf8', 'replace'); mine = PKG in log
 if mine: open(f'{OUT}/crash.txt', 'w').write(log); fail('the app crashed, see crash.txt')
 print(f'{oks} passed, {len(fails)} failed'); sys.exit(1 if fails else 0)

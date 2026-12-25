@@ -58,7 +58,7 @@ impl App {
     }
     /// The width of the chat column.
     pub fn chat_col_w(&self) -> f32 {
-        let w = if self.nm_b("chat-width-resizable") == Some(true) { self.chat_w_saved.or(self.nm_f("chat-width").map(|x| x as f32)) } else { self.nm_f("chat-width").map(|x| x as f32) }.unwrap_or(820.0);
+        let w = if self.nm_b("chat-width-resizable") == Some(true) { self.chat_w_saved.or(self.nm_f("chat-width").map(|x| x as f32)) } else { self.nm_f("chat-width").map(|x| x as f32) }.unwrap_or(match self.setting("chatWide").as_str() { Some("wide") => 1100.0, Some("full") => 1600.0, _ => 820.0 });
         w.clamp(500.0, 1600.0)
     }
     pub fn dens(&self) -> f32 { match self.nm_s("density").as_deref() { Some("compact") => 0.84, Some("comfortable") => 1.16, _ => 1.0 } }
@@ -188,7 +188,8 @@ impl App {
         if let Some(sid) = follow { self.following = false; self.open(&sid); }
         else if self.following && self.st.lock().unwrap_or_else(|e| e.into_inner()).run.is_none() { self.following = false; }
         // the next queued message goes out when Claude is free
-        if let Some(id) = self.sel.clone() { if !self.is_busy(&id) { if let Some(next) = self.queue.get_mut(&id).and_then(|q| if q.is_empty() { None } else { Some(q.remove(0)) }) { self.api.send(id.clone(), next, String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), "code", false, None, String::new()); } } }
+        if let Some(id) = self.sel.clone() { if !self.is_busy(&id) { if let Some(next) = self.queue.get_mut(&id).and_then(|q| if q.is_empty() { None } else { Some(q.remove(0)) }) { self.api.send(id.clone(), next, String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), "code", false, None, String::new(), String::new()); } } }
+        { let b = self.d("steer_back"); if let (Some(i), Some(x)) = (b["id"].as_str(), b["text"].as_str()) { self.queue.entry(i.to_string()).or_default().push(x.to_string()); self.api.put("steer_back", Value::Null); } }   // it could not be told during the work: it waits its turn
 
         self.rail(ctx);
         self.mod_panels(ctx);
@@ -220,7 +221,7 @@ impl App {
 
 // ───────────────────────── the places, always at the left ─────────────────────────
 impl App {
-    pub fn start_new_chat(&mut self) { self.tab = Tab::Chats; self.mod_page = None; self.newc = true; self.following = false; self.sel = None; self.composer.clear(); self.files.clear(); self.api.ctx.memory_mut(|m| m.request_focus(Id::new("composer_in"))); *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = String::new(); }
+    pub fn start_new_chat(&mut self) { self.tab = Tab::Chats; self.mod_page = None; self.newc = true; self.following = false; self.sel = None; self.form.remove("fresh_from"); self.composer.clear(); self.files.clear(); self.api.ctx.memory_mut(|m| m.request_focus(Id::new("composer_in"))); *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = String::new(); }
 
     /// A narrow window shows the list or the chat, not both squeezed together. "Chats" (or the arrow in the chat) goes back to the list.
     pub fn one_pane(&self, ctx: &egui::Context) -> bool { ctx.screen_rect().width() < 740.0 }

@@ -75,14 +75,16 @@ pub fn read_jsonl(file: &Path) -> Vec<Value> {
 
 // ───────── titles and totals ─────────
 #[derive(Clone, Default, Serialize, Deserialize)]
-pub struct R { pub title: String, pub cwd: String, pub tok: f64, pub cost: f64, pub model: String, last_id: String, last_w: f64, last_c: f64 }
+pub struct R { pub title: String, pub cwd: String, pub tok: f64, pub cost: f64, pub model: String, last_id: String, last_w: f64, last_c: f64,
+    /// How much Claude has in mind at the last answer: everything it read and wrote.
+    #[serde(default)] pub ctx: f64 }
 
 #[derive(Deserialize)]
 struct LineS<'a> {
     #[serde(rename = "type", default)] kind: Option<Value>,
     #[serde(rename = "isSidechain", default)] side: Option<Value>,
     #[serde(default)] cwd: Option<Value>,
-    #[serde(rename = "aiTitle", default)] ai_title: Option<Value>,
+    #[serde(rename = "aiTitle", default)] ai_title: Option<Value>, #[serde(default)] subtype: Option<Value>,
     #[serde(default, borrow)] message: Option<&'a RawValue>,
 }
 #[derive(Deserialize)]
@@ -115,19 +117,21 @@ fn apply_line(line: &[u8], r: &mut R) {
                     let cost = cost_of(model, &Tokens { input: i, out: o, cr: cc, cw });
                     let id = m.id.as_ref().and_then(|x| x.as_str()).unwrap_or("");
                     if !id.is_empty() && id == r.last_id { r.tok += (w - r.last_w).max(0.0); r.cost += (cost - r.last_c).max(0.0); } else { r.tok += w; r.cost += cost; }
+                    if i + cc + cw > 0.0 { r.ctx = i + cc + cw + o; }
                     r.last_id = id.to_string(); r.last_w = w; r.last_c = cost;
                     if !model.is_empty() { r.model = model.to_string(); }
                 }
             }
         }
     }
+    if kind == "system" && parsed.subtype.as_ref().and_then(|x| x.as_str()) == Some("compact_boundary") { r.ctx = 0.0; }   // made smaller: known again at the next answer
     if kind == "ai-title" { if let Some(Value::String(t)) = &parsed.ai_title { if !t.is_empty() { r.title = t.clone(); } } }
     if r.cwd.is_empty() { if let Some(Value::String(c)) = &parsed.cwd { r.cwd = c.clone(); } }
     if r.title.is_empty() && kind == "user" && !side {
         let content: Option<Value> = msg.as_ref().and_then(|m| m.content).and_then(|c| serde_json::from_str(c.get()).ok());
         let t = text_of(content.as_ref());
-        let t = trim(&t);
-        if !t.is_empty() && !t.starts_with('<') { r.title = slice16(t, 0, 80); }
+        let t = split_earlier(trim(&t).as_ref()).0;
+        if !t.is_empty() && !t.starts_with('<') { r.title = slice16(&t, 0, 80); }
     }
 }
 
@@ -279,6 +283,25 @@ fn messages_uncached(file: &Path, tail: usize) -> Value {
     }
 }
 
+/// A chat that goes on from an earlier one carries a short account of it behind your words: (your words, the name of that chat).
+fn split_earlier(t: &str) -> (String, Option<String>) {
+    let Some(i) = t.find("<earlier-chat title=\"") else { return (t.to_string(), None) };
+    let name = t[i + 21..].split('"').next().unwrap_or("").to_string(); (trim(&t[..i]).to_string(), Some(name))
+}
+/// That account: what was asked, the last words, the files that changed. Made here, without Claude, so it costs next to nothing.
+pub fn earlier(f: &FileInfo) -> String {
+    let title = summary(f).title.replace(['"', '<', '>', '\n'], " "); let v = messages(&f.file, 600); let l = v.as_array().cloned().unwrap_or_default();
+    let s = |m: &Value, k: &str| m.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string(); let cut = |t: String, n: usize| crate::util::clip(&t.replace("<earlier-chat", "<"), n);
+    let users: Vec<&Value> = l.iter().filter(|m| s(m, "role") == "user").collect();
+    let mut o = format!("<earlier-chat title=\"{title}\">\nThis goes on from an earlier chat about the same project. A short account of it (background, not a request):\n");
+    if let Some(u) = users.first() { o.push_str(&format!("\nFirst request:\n{}\n", cut(s(u, "text"), 1200))); }
+    let mut files: Vec<String> = vec![]; for m in &l { if ["Edit", "Write", "MultiEdit", "NotebookEdit"].contains(&s(m, "name").as_str()) { let p = m.get("input").and_then(|i| i.get("file_path")).and_then(|x| x.as_str()).unwrap_or("").to_string(); if !p.is_empty() { files.retain(|x| *x != p); files.push(p); } } }
+    if !files.is_empty() { let n = files.len(); o.push_str(&format!("\nFiles changed (newest last):\n{}\n", files[n.saturating_sub(30)..].join("\n"))); }
+    let talk: Vec<&Value> = l.iter().filter(|m| (s(m, "role") == "user" || s(m, "role") == "assistant") && !s(m, "text").is_empty()).collect();
+    o.push_str("\nThe end of the chat:\n"); for m in &talk[talk.len().saturating_sub(8)..] { o.push_str(&format!("{}: {}\n", if s(m, "role") == "user" { "User" } else { "Claude" }, cut(s(m, "text"), 1500))); }
+    o.push_str(&format!("\nThe whole chat is in {} (one JSON object per line). Search it only when you need a detail that is not here.\n</earlier-chat>", f.file.display())); o
+}
+
 fn compute_messages(entries: &[Value], tail: usize) -> Value {
     let entries = entries;
     let mut results: HashMap<String, Value> = HashMap::new();
@@ -305,7 +328,17 @@ fn compute_messages(entries: &[Value], tail: usize) -> Value {
     };
     for o in entries {
         let kind = o.get("type").and_then(|t| t.as_str()).unwrap_or("");
-        if truthy(&o.get("isSidechain").cloned()) || (kind != "user" && kind != "assistant") { continue; }
+        if truthy(&o.get("isSidechain").cloned()) { continue; }
+        // typed while Claude was working (in the terminal or here): it is kept apart in the file, and belongs in the chat
+        if kind == "attachment" {
+            let a = o.get("attachment"); let is = |k: &str, v: &str| a.and_then(|a| a.get(k)).and_then(|x| x.as_str()) == Some(v);
+            if is("type", "queued_command") && a.and_then(|a| a.get("commandMode")).map(|m| m.as_str() == Some("prompt")).unwrap_or(true) {
+                let t = text_of(a.and_then(|a| a.get("prompt"))); let t = trim(&t);
+                if !t.is_empty() && !t.starts_with('<') { out.push(json!({"role": "user", "text": t, "ts": (iso_ts(o.get("timestamp")) * 1000.0).floor() as i64, "during": true})); }
+            }
+            continue;
+        }
+        if kind != "user" && kind != "assistant" { continue; }
         let c = o.get("message").and_then(|m| m.get("content"));
         let ts = (iso_ts(o.get("timestamp")) * 1000.0).floor() as i64;
         if kind == "assistant" {
@@ -323,7 +356,7 @@ fn compute_messages(entries: &[Value], tail: usize) -> Value {
         }
         if kind == "user" {
             let t = text_of(c); let t = trim(&t);
-            if !t.is_empty() && !t.starts_with('<') { flush(&mut turn, &mut out); turn = Some(Turn { start: ts, end: ts, ids: vec![] }); out.push(json!({"role": "user", "text": t, "ts": ts})); }
+            if !t.is_empty() && !t.starts_with('<') { flush(&mut turn, &mut out); turn = Some(Turn { start: ts, end: ts, ids: vec![] }); let (t, from) = split_earlier(&t); let mut m = json!({"role": "user", "text": t, "ts": ts}); if let Some(f) = from { m["from"] = json!(f); } out.push(m); }
         } else if let Some(Value::Array(a)) = c {
             for b in a {
                 let bt = b.get("type").and_then(|x| x.as_str()).unwrap_or("");
@@ -569,15 +602,25 @@ pub fn find_session(sid: &str) -> Option<FileInfo> {
 
 /// What the list shows about a chat.
 #[derive(Clone, Default)]
-pub struct Summary { pub title: String, pub cwd: String, pub tokens: f64, pub cost: f64, pub model: String }
+pub struct Summary { pub title: String, pub cwd: String, pub tokens: f64, pub cost: f64, pub model: String, pub ctx: f64 }
 pub fn summary(f: &FileInfo) -> Summary {
     match summarize_cached(f) {
-        Some(r) => Summary { title: if r.title.is_empty() { "Untitled".into() } else { r.title }, cwd: r.cwd, tokens: r.tok, cost: r.cost, model: r.model },
+        Some(r) => Summary { title: if r.title.is_empty() { "Untitled".into() } else { r.title }, cwd: r.cwd, tokens: r.tok, cost: r.cost, model: r.model, ctx: r.ctx },
         None => Summary { title: "Untitled".into(), ..Default::default() },
     }
 }
 impl Summary {
     pub fn json(&self) -> Value { json!({"title": self.title, "cwd": self.cwd, "tokens": crate::util::num(self.tokens), "cost": self.cost, "model": self.model}) }
+}
+
+static WINDOWS: Mutex<Option<HashMap<String, f64>>> = Mutex::new(None);
+/// Claude Code said how much a model can hold.
+pub fn note_window(model: &str, n: f64) { if n > 0.0 { WINDOWS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(model.to_string(), n); } }
+/// About how big a chat gets before Claude Code makes it smaller by itself: around 400,000 tokens on the models that hold a million, else most of the window.
+pub fn room_of(model: &str) -> f64 {
+    let known = WINDOWS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(model).copied());
+    let five = ["claude-opus-5", "claude-sonnet-5", "claude-haiku-5", "claude-fable-5"].iter().any(|m| model.starts_with(m));
+    let w = known.unwrap_or(if five { 1_000_000.0 } else { 200_000.0 }); if w >= 1_000_000.0 { 400_000.0 } else { (w * 0.8).round() }
 }
 
 /// Claude Code programs open now, by working folder (Linux only).
@@ -619,7 +662,7 @@ pub fn sessions_with(active: &std::collections::HashSet<String>, keep: Option<&d
             if has_proc { if let Some(c) = open.get_mut(&s.cwd) { if *c > 0 { live = true; *c -= 1; } } } else { live = age < 120.0; }
         }
         out.push(json!({"id": f.id, "title": s.title, "cwd": s.cwd, "mtime": f.mtime.floor() as i64, "live": live,
-            "busy": active.contains(&f.id) || (!quiet.contains(&f.id) && age < 20.0), "tokens": crate::util::num(s.tokens), "cost": s.cost, "model": s.model}));
+            "busy": active.contains(&f.id) || (!quiet.contains(&f.id) && age < 20.0), "tokens": crate::util::num(s.tokens), "cost": s.cost, "model": s.model, "ctx": crate::util::num(s.ctx), "ctxMax": crate::util::num(room_of(&s.model))}));
     }
     out
 }

@@ -81,6 +81,7 @@ async fn run(args: Vec<String>, parent: Option<u32>) {
         _ = terminated() => {}
         _ = orphaned(parent) => { eprintln!("The program that watches this server is gone; stopping, so a new start finds the port free."); }
     }
+    hearth_relay::live::stop_all();
     for j in r.jobs.lock().unwrap().values() { if !j.is_done() { jobs::kill_tree(*j.pid.lock().unwrap(), false); } }
 }
 

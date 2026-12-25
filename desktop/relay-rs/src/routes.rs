@@ -132,11 +132,12 @@ impl Relay {
             match &self.root { Some(root) => self.visible_session(&sm.cwd, f.mtime) && (sm.cwd.is_empty() || under(&sm.cwd, root) || crate::chathub::describe_chat(f, Some(root), true).is_some()), None => self.worth_listing(f) }
         };
         let cfg = self.read_cfg();
+        let behind = crate::live::behind();
         let prefs_of = |id: &str| merge(&json!({"call": "off", "run": "auto", "kind": "code"}), cfg.g("prefs").g(id));
         let own: Vec<Value> = crate::core::sessions_with(&run, Some(&keep), 300, &quiet, &self.pinned_ids()).into_iter().map(|x| {
             let id = x.s("id"); let p = prefs_of(&id);
             let shared = self.shares.by_session(&id).map(|s| crate::shares::Shares::live(&s).len() as i64).unwrap_or(-1);
-            merge(&x, &json!({"running": run.contains(&id) || far.contains(&id), "kind": p.g("kind"), "root": p.get("root") == Some(&Value::Bool(true)), "shared": shared}))
+            merge(&x, &json!({"running": run.contains(&id) || far.contains(&id), "kind": p.g("kind"), "root": p.get("root") == Some(&Value::Bool(true)), "shared": shared, "bg": behind.get(&id)}))
         }).collect();
         let have: std::collections::HashSet<String> = own.iter().map(|x| x.s("id")).collect();
         let away: Vec<Value> = self.hub_sync.as_ref().map(|h| h.elsewhere(false).into_iter().filter(|e| !have.contains(&e.s("id")) && !e.s("cwd").is_empty()).map(|e| json!({"id": e.s("id"), "title": e.s("title"), "cwd": e.s("cwd"), "mtime": e.n("mtime").floor() as i64, "live": false, "busy": false, "running": far.contains(&e.s("id")), "kind": prefs_of(&e.s("id")).g("kind"), "elsewhere": e.s("machine")})).collect()).unwrap_or_default();
@@ -298,7 +299,7 @@ impl Relay {
             ("mods", "") if n == 1 => { let full = q.qs("full") == "1"; let me = self.clone(); let off = self.mods_off(); return j(200, tokio::task::spawn_blocking(move || crate::mods::list(&me.dir, &off, full)).await.unwrap_or_default()); }
             ("mods", "chats") if n == 2 => { let me = self.clone(); return j(200, tokio::task::spawn_blocking(move || me.mod_chats()).await.unwrap_or_default()); }
             ("mods", id) if n == 2 => { return match crate::mods::read_text(&self.dir, id) { Some(t) => j(200, json!({"id": id, "text": t})), None => j(404, json!({"error": "no such mod"})) }; }
-            ("status", _) => return j(200, json!({"away": self.away(), "build": self.build, "version": crate::VERSION, "canSelfUpdate": self.o.self_update, "listeners": self.clients(), "root": self.root, "allowBypass": self.o.allow_bypass, "moveRoot": self.move_root, "laptop": crate::agent::laptop_online(self), "queued": self.hub.lock().unwrap().work.len()})),
+            ("status", _) => return j(200, json!({"away": self.away(), "build": self.build, "version": crate::VERSION, "canSelfUpdate": self.o.self_update, "steer": true, "listeners": self.clients(), "root": self.root, "allowBypass": self.o.allow_bypass, "moveRoot": self.move_root, "laptop": crate::agent::laptop_online(self), "queued": self.hub.lock().unwrap().work.len()})),
             ("voice", "status") => return self.proxy_voice(q).await,
             ("usage-report", _) => { let d = qn("days"); let days = if d == Some(0.0) { 0 } else { d.unwrap_or(30.0).clamp(1.0, 365.0) as i64 }; let extra = self.usage_report_extra(); let r = tokio::task::spawn_blocking(move || crate::core::report(days, &extra)).await.unwrap_or_default(); return j(200, merge(&r, &json!({"scope": if self.hub_sync.is_some() { "account" } else { "device" }}))); }
             ("stats", _) => { let d = qn("days").filter(|x| *x != 0.0).unwrap_or(30.0).clamp(1.0, 3650.0) as i64; return j(200, tokio::task::spawn_blocking(move || crate::core::stats(d)).await.unwrap_or_default()); }
@@ -432,8 +433,9 @@ impl Relay {
                     let f = crate::core::find_session(&sid);
                     let quiet = self.jobs.lock().unwrap().values().any(|j| j.is_done() && j.id() == sid);
                     let running = run.contains(&sid) || far.contains(&sid);
-                    let busy = running || (!quiet && f.map(|f| (now_ms() - f.mtime) / 1000.0 < 20.0).unwrap_or(false));
-                    return j(200, json!({"running": running, "busy": busy}));
+                    let busy = running || (!quiet && f.as_ref().map(|f| (now_ms() - f.mtime) / 1000.0 < 20.0).unwrap_or(false));
+                    let ctx = f.map(|f| crate::core::summary(&f).ctx).unwrap_or(0.0);
+                    return j(200, json!({"running": running, "busy": busy, "bg": crate::live::behind().get(&sid), "ctx": num(ctx)}));
                 }
                 "prefs" => return j(200, self.get_prefs(&sid)),
                 "stream" => { let Some(job) = self.job(&sid) else { return j(404, json!({"error": "not running"})) }; return self.attach(&job, qn("from").unwrap_or(0.0).max(0.0) as usize); }

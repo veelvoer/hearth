@@ -2,6 +2,7 @@
 # Runs every test file. HEARTH_RUST_FRONT=/path/to/hearth-relay runs the relay tests through the Rust front. Usage: sh desktop/test/run-all.sh
 cd "$(dirname "$0")/.." || exit 1
 bad=0
+export HEARTH_NO_LIVE=1   # the pretend Claudes here read their input to the end; live.test.js tests the Claude that stays
 # a test that fails can leave its relay running; the next test would then talk to the wrong one
 reap() { ps -eo pid,args | awk '/\.cache\/hearth-/ && !/awk/ && !/hearth-node/ {print $1}' | xargs -r kill 2>/dev/null; sleep 0.3; }
 for f in test/*.test.js; do

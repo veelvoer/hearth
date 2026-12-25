@@ -334,6 +334,11 @@ impl App {
                 ui::button(ui, &t, "Primary button", Kind::Filled, true);
             });
             ui.add_space(14.0);
+            ui.label(ui::label_m(&t, "Width of the chat", 13.0).color(t.on_variant)); ui.add_space(4.0);
+            let wide = self.setting("chatWide").as_str().unwrap_or("").to_string();
+            ui.horizontal(|ui| { for (k, l) in [("", "Normal"), ("wide", "Wide"), ("full", "Whole window")] { if ui::chip(ui, &t, l, wide == k).clicked() { self.set_setting("chatWide", json!(k)); } } });
+            ui.add_space(14.0);
+            self.trow(ui, "sendCtrl", false, "Send with Ctrl+Enter", "Enter then starts a new line."); ui.add_space(8.0);
             self.trow(ui, "motion", true, "Animations", "Short fades and gliding highlights. Turn off for the lightest, fastest app.");
         });
         self.gap(ui);

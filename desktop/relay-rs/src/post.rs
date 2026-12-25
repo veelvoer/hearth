@@ -500,6 +500,10 @@ impl Relay {
                     let mut b2 = b.clone(); self.sync_run_prefs(&sid, &mut b2);   // mode, model and effort, picked on any device
                     return j(200, self.get_prefs(&sid));
                 }
+                "steer" => {   // a word to Claude while it works
+                    if limited_now() { return j(403, json!({"error": "This key is limited: wait until Claude is done."})); }
+                    return match crate::live::steer(self, &sid, &b.s("text")) { Ok(()) => j(200, json!({"ok": true})), Err(e) => j(409, json!({"error": e})) };
+                }
                 "send" => return self.send(&sid, b, gz).await,
                 _ => {}
             }
@@ -570,6 +574,7 @@ impl Relay {
         }
         let Some(f) = crate::core::find_session(sid) else { return j(404, json!({"error": "This chat is already gone."})) };
         if self.job_busy(sid) { return j(409, json!({"error": "Claude is working on this chat. Stop it first."})); }
+        crate::live::stop(sid);
         if self.shares.by_session(sid).is_some() { return j(409, json!({"error": "This chat is shared. Stop sharing it first."})); }
         if self.workflows.lock().unwrap().contains_key(sid) { return j(409, json!({"error": "This chat has a workflow. Stop it first."})); }
         let r = (|| -> std::io::Result<()> {
@@ -591,6 +596,11 @@ impl Relay {
 
     /// A message for a chat (or the first one of a new chat).
     async fn send(self: &Arc<Self>, sidr: &str, mut b: Value, gz: bool) -> Resp {
+        if sidr == "new" && !b.s("from").is_empty() {   // a fresh chat that goes on from an earlier one: a short account of it goes along
+            let Some(f) = crate::core::find_session(&b.s("from")) else { return json_resp(404, &json!({"error": "That chat is not on this computer."}), gz) };
+            if !self.visible_session(&crate::core::summary(&f).cwd, f.mtime) { return json_resp(403, &json!({"error": "that chat is outside the projects folder"}), gz); }
+            let t = format!("{}\n\n{}", b.s("text"), crate::core::earlier(&f)); set(&mut b, "text", json!(t));
+        }
         let j = |code: u16, v: Value| json_resp(code, &v, gz);
         // the run settings of a chat (mode, model, effort) live here, so every device uses the same: what a device sends is kept
         // for the chat, and a device that sends none of them (the watch, "continue" from a notification) gets the chat's own

@@ -19,9 +19,11 @@ static HUB_FAILS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::n
 static HUB_GATE: Mutex<Option<(String, Instant, String)>> = Mutex::new(None);
 
 #[derive(Clone, Default)]
-pub struct Sess { pub id: String, pub title: String, pub cwd: String, pub mtime: f64, pub busy: bool, pub talk: bool, pub live: bool, pub pinned: bool, pub label: String, pub model: String, pub tokens: f64, pub cost: f64, pub machine: String, pub hub: bool }
+pub struct Sess { pub id: String, pub title: String, pub cwd: String, pub mtime: f64, pub busy: bool, pub talk: bool, pub live: bool, pub pinned: bool, pub label: String, pub model: String, /** What Claude has in mind, and about where Claude Code makes the chat smaller. */ pub ctx: f64, pub ctx_max: f64, /** What still runs in the background. */ pub bg: Vec<String>, pub tokens: f64, pub cost: f64, pub machine: String, pub hub: bool }
 #[derive(Clone, Default)]
 pub struct Msg { pub role: String, pub text: String, pub name: String, pub detail: String, pub desc: String, pub result: String, pub error: bool, pub ts: f64,
+    /// You said it while Claude was working.
+    pub during: bool,
     /// What an edit did: lines with - + or a space in front.
     pub change: String }
 #[derive(Clone, Default)]
@@ -41,13 +43,13 @@ pub struct Proj { pub name: String, pub path: String }
 #[derive(Clone, Default)]
 pub struct Run { pub key: String, pub sid: String, pub done: bool, pub error: String,
     /// What you sent, when, and everything Claude said and did since, in order: the same pieces the finished chat is made of.
-    pub sent: String, pub at: f64, pub parts: Vec<Msg> }
+    pub status: String, pub sent: String, pub at: f64, /** Said during the work, not read by Claude yet. */ pub waiting: Vec<String>, pub parts: Vec<Msg> }
 impl Run {
     pub fn add_text(&mut self, x: &str) { match self.parts.last_mut() { Some(m) if m.role == "assistant" => m.text.push_str(x), _ => self.parts.push(Msg { role: "assistant".into(), text: x.into(), ..Default::default() }) } }
     pub fn text(&self) -> String { self.parts.iter().filter(|m| m.role == "assistant").map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n\n") }
 }
 /// A step of Claude (a tool with what it was given), from the stream or from the chat file.
-fn step_msg(m: &Value) -> Msg { let i = m.get("input").cloned().unwrap_or(Value::Null); Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: ["plan", "command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default(), desc: i.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string(), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts"), change: crate::code::change(&s(m, "name"), &i) } }
+fn step_msg(m: &Value) -> Msg { let i = m.get("input").cloned().unwrap_or(Value::Null); Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: ["plan", "command", "file_path", "pattern", "path", "url"].iter().find_map(|k| i.get(*k).and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default(), desc: i.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string(), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts"), during: b(m, "during"), change: crate::code::change(&s(m, "name"), &i) } }
 
 #[derive(Default)]
 pub struct Store {
@@ -159,7 +161,7 @@ impl Api {
                 { let ht = self.st.lock().unwrap_or_else(|e| e.into_inner()).hub_tags.clone(); if let (Some(o), Some(h)) = (tags.as_object_mut(), ht.as_object()) { for (k, v) in h { let e = o.entry(k.clone()).or_insert_with(|| json!({})); if let (Some(eo), Some(vo)) = (e.as_object_mut(), v.as_object()) { for (kk, vv) in vo { eo.entry(kk.clone()).or_insert_with(|| vv.clone()); } } } } }
                 let mut l: Vec<Sess> = arr(&v).iter().filter(|x| !s(x, "id").is_empty()).map(|x| {
                     let id = s(x, "id"); let t = tags.get(&id).cloned().unwrap_or(json!({}));
-                    Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), label: s(&t, "label"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: s(x, "machine"), hub: false, id }
+                    Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), label: s(&t, "label"), model: s(x, "model"), ctx: n(x, "ctx"), ctx_max: n(x, "ctxMax"), bg: arr(x.get("bg").unwrap_or(&Value::Null)).iter().filter_map(|b| b.as_str().map(String::from)).collect(), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: s(x, "machine"), hub: false, id }
                 }).collect();
                 // chats that only exist on the linked server (run there, outside the projects folder, or on another computer) are listed too
                 if self.hub().0 != self.base { if let Some(hv) = self.hub_sessions() {
@@ -167,7 +169,7 @@ impl Api {
                     for x in &arr(&hv) { let id = s(x, "id"); if id.is_empty() || have.contains(&id) { continue; }
                         let mine = s(x, "elsewhere"); let own = !mine.is_empty() && mine == hearth_relay::util::hostname();   // this computer's own chats outside its folders: the files are here, so they are read and continued here
                         let t = tags.get(&id).cloned().unwrap_or(json!({}));
-                        l.push(Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), label: s(&t, "label"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: if own { String::new() } else if mine.is_empty() { "server".into() } else { mine }, hub: !own, id }); } } }
+                        l.push(Sess { title: { let nm = s(&t, "name"); if nm.is_empty() { s(x, "title") } else { nm } }, cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: b(x, "running") || b(x, "busy"), talk: s(x, "kind") == "talk", live: b(x, "live"), pinned: b(&t, "pin"), label: s(&t, "label"), model: s(x, "model"), ctx: n(x, "ctx"), ctx_max: n(x, "ctxMax"), bg: arr(x.get("bg").unwrap_or(&Value::Null)).iter().filter_map(|b| b.as_str().map(String::from)).collect(), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: if own { String::new() } else if mine.is_empty() { "server".into() } else { mine }, hub: !own, id }); } } }
                 l.sort_by(|a, c| c.pinned.cmp(&a.pinned).then(c.mtime.partial_cmp(&a.mtime).unwrap_or(std::cmp::Ordering::Equal)));
                 sess_cache_save(&l);
                 let top: Vec<String> = l.iter().filter(|x| !x.busy).take(6).map(|x| x.id.clone()).collect();
@@ -463,13 +465,13 @@ impl Api {
     }
 
     /// Sends a message and follows the run live. `id` empty = a new chat in `cwd`.
-    pub fn send(self: &Arc<Self>, id: String, text: String, cwd: String, mode: String, model: String, effort: String, kind: &str, on_srv: bool, branch: Option<Value>, pc: String) {
+    pub fn send(self: &Arc<Self>, id: String, text: String, cwd: String, mode: String, model: String, effort: String, kind: &str, on_srv: bool, branch: Option<Value>, pc: String, from: String) {
         let key = if id.is_empty() { "new".to_string() } else { id.clone() };
         self.set(|st| { st.failed.remove(&id); st.run = Some(Run { key: key.clone(), sid: id.clone(), sent: text.clone(), at: chrono::Utc::now().timestamp_millis() as f64, ..Default::default() }); });
         let me = self.clone(); let kind = kind.to_string();
         std::thread::spawn(move || {
             let mut body = json!({"text": text, "mode": mode, "model": model, "effort": effort});
-            if id.is_empty() { body["cwd"] = json!(cwd); if kind == "talk" { body["kind"] = json!("talk"); } else if let Some(b) = branch { body["worktree"] = b; } if !pc.is_empty() { body["run"] = json!(pc); } }   // worktree: its own branch in its own folder
+            if id.is_empty() { body["cwd"] = json!(cwd); if kind == "talk" { body["kind"] = json!("talk"); } else if let Some(b) = branch { body["worktree"] = b; } if !from.is_empty() { body["from"] = json!(from); } if !pc.is_empty() { body["run"] = json!(pc); } }   // worktree: its own branch in its own folder
             let (base, token) = if on_srv || (!id.is_empty() && me.is_hub(&id)) { me.hub() } else { (me.base.clone(), me.token.clone()) };
             let url = format!("{}/sessions/{}/send", base, if id.is_empty() { "new" } else { &id });
             let mut had_output = false; let mut next = 0u64;   // the number of the next event: after a lost connection the rest is asked from there
@@ -484,8 +486,10 @@ impl Api {
                         let Some(run) = st.run.as_mut() else { return };
                         match s(&ev, "t").as_str() {
                             "session" => { run.sid = s(&ev, "id"); }
-                            "delta" => { run.add_text(&s(&ev, "text")); }
-                            "tool" => { let mut m = step_msg(&ev); m.role = "tool".into(); run.parts.push(m); }
+                            "status" => { run.status = s(&ev, "text"); }
+                            "user" => { let x = s(&ev, "text"); if let Some(i) = run.waiting.iter().position(|w| w.trim() == x.trim()) { run.waiting.remove(i); } run.parts.push(Msg { during: true, role: "user".into(), text: s(&ev, "text"), ts: n(&ev, "ts"), ..Default::default() }); }
+                            "delta" => { run.status.clear(); run.add_text(&s(&ev, "text")); }
+                            "tool" => { run.status.clear(); let mut m = step_msg(&ev); m.role = "tool".into(); run.parts.push(m); }
                             "done" => if b(&ev, "error") { run.error = s(&ev, "text"); },
                             "fail" => run.error = s(&ev, "text"),
                             _ => {}
@@ -533,6 +537,11 @@ impl Api {
         });
     }
 
+    /// Says something to Claude while it works. When that cannot be, the message waits for the end (the app picks it up from "steer_back").
+    pub fn steer(self: &Arc<Self>, id: String, text: String) {
+        let me = self.clone(); { let (i, x) = (id.clone(), text.clone()); self.set(move |st| if let Some(r) = st.run.as_mut().filter(|r| r.sid == i) { r.waiting.push(x); }); }
+        std::thread::spawn(move || { if me.scall(&id, "POST", &format!("/sessions/{id}/steer"), Some(json!({"text": text}))).is_err() { let x = text.clone(); me.set(move |st| if let Some(r) = st.run.as_mut() { r.waiting.retain(|w| *w != x); }); me.put("steer_back", json!({"id": id, "text": text})); } else if me.st.lock().unwrap_or_else(|e| e.into_inner()).run.as_ref().map(|r| r.sid != id).unwrap_or(true) { me.load_msgs(&id); } });
+    }
     /// Looks at the relay now and then, but only while the window is in front.
     /// Is the server (the linked one, else this computer) answering? Three misses in a row before it is called unreachable.
     pub fn check_hub(&self) {
@@ -595,13 +604,13 @@ fn trim_days(v: &mut Value) {
 fn sess_cache_path() -> std::path::PathBuf { hearth_relay::util::home().join(".cache").join("hearth-native").join("chat-list.json") }
 /// The chat list of the last visit: the list shows at once when the app opens, the fresh one replaces it.
 fn sess_cache_save(l: &[Sess]) {
-    let v: Vec<Value> = l.iter().take(300).map(|x| json!({"id": x.id, "title": x.title, "cwd": x.cwd, "mtime": x.mtime, "busy": false, "talk": x.talk, "live": false, "pinned": x.pinned, "label": x.label, "model": x.model, "tokens": x.tokens, "cost": x.cost, "machine": x.machine, "hub": x.hub})).collect();
+    let v: Vec<Value> = l.iter().take(300).map(|x| json!({"id": x.id, "title": x.title, "cwd": x.cwd, "mtime": x.mtime, "busy": false, "talk": x.talk, "live": false, "pinned": x.pinned, "label": x.label, "model": x.model, "ctx": x.ctx, "ctxMax": x.ctx_max, "tokens": x.tokens, "cost": x.cost, "machine": x.machine, "hub": x.hub})).collect();
     let p = sess_cache_path(); if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
     let tmp = p.with_extension("tmp"); if std::fs::write(&tmp, Value::Array(v).to_string()).is_ok() { let _ = std::fs::rename(&tmp, &p); }
 }
 fn sess_cache_load() -> Vec<Sess> {
     let Some(v) = std::fs::read_to_string(sess_cache_path()).ok().and_then(|x| serde_json::from_str::<Value>(&x).ok()) else { return vec![] };
-    arr(&v).iter().filter(|x| !s(x, "id").is_empty()).map(|x| Sess { id: s(x, "id"), title: s(x, "title"), cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: false, talk: b(x, "talk"), live: false, pinned: b(x, "pinned"), label: s(x, "label"), model: s(x, "model"), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: s(x, "machine"), hub: b(x, "hub") }).collect()
+    arr(&v).iter().filter(|x| !s(x, "id").is_empty()).map(|x| Sess { id: s(x, "id"), title: s(x, "title"), cwd: s(x, "cwd"), mtime: n(x, "mtime"), busy: false, talk: b(x, "talk"), live: false, pinned: b(x, "pinned"), label: s(x, "label"), model: s(x, "model"), ctx: n(x, "ctx"), ctx_max: n(x, "ctxMax"), bg: arr(x.get("bg").unwrap_or(&Value::Null)).iter().filter_map(|b| b.as_str().map(String::from)).collect(), tokens: n(x, "tokens"), cost: n(x, "cost"), machine: s(x, "machine"), hub: b(x, "hub") }).collect()
 }
 impl Api {
     /// Shows the list of the last visit before the first answer arrives (not as "offline": nothing was asked yet).
@@ -625,7 +634,7 @@ fn msg_cache_save(id: &str, l: &[Msg]) {
 }
 fn msg_cache_load(id: &str) -> Option<Vec<Msg>> {
     let p = msg_cache_path(id)?; let v: Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
-    let l: Vec<Msg> = arr(&v).iter().map(|m| Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: s(m, "detail"), desc: s(m, "desc"), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts"), change: s(m, "change") }).collect();
+    let l: Vec<Msg> = arr(&v).iter().map(|m| Msg { role: s(m, "role"), text: s(m, "text"), name: s(m, "name"), detail: s(m, "detail"), desc: s(m, "desc"), result: s(m, "result"), error: b(m, "error"), ts: n(m, "ts"), during: b(m, "during"), change: s(m, "change") }).collect();
     if l.is_empty() { None } else { Some(l) }
 }
 
@@ -664,7 +673,7 @@ mod follow_tests {
         });
         let st: Shared = Default::default(); let dir = std::env::temp_dir().join(format!("hearth-follow-{port}"));
         let api = Arc::new(Api { base: format!("http://127.0.0.1:{port}"), token: "t".into(), st: st.clone(), ctx: Default::default(), focus: AtomicBool::new(true), watch: Mutex::new(String::new()), tab: std::sync::atomic::AtomicU8::new(0), dir, range: std::sync::atomic::AtomicU32::new(30), tails: Mutex::new(Default::default()) });
-        api.send(String::new(), "hi".into(), "/tmp".into(), "auto".into(), String::new(), String::new(), "code", false, None, String::new());
+        api.send(String::new(), "hi".into(), "/tmp".into(), "auto".into(), String::new(), String::new(), "code", false, None, String::new(), String::new());
         for _ in 0..200 { std::thread::sleep(Duration::from_millis(30)); let g = st.lock().unwrap(); match &g.run { Some(r) => { *seen.lock().unwrap() = r.text(); assert!(r.error.is_empty(), "{}", r.error); } None => break } }
         let a = asked.lock().unwrap().clone();
         assert_eq!(a.len(), 2, "sent once, then followed: {a:?}"); assert!(a[1].contains("/sessions/s1/stream?from=3"), "{a:?}");

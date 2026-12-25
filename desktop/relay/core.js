@@ -140,7 +140,7 @@ function applyTitle(o, r) {
   if (o.type === 'ai-title') r.title = o.aiTitle || r.title;
   r.cwd = r.cwd || (typeof o.cwd === 'string' ? o.cwd : '');
   if (!r.title && o.type === 'user' && !o.isSidechain) {
-    const t = textOf((o.message || {}).content).trim();
+    const t = splitEarlier(textOf((o.message || {}).content).trim())[0];
     if (t && !t.startsWith('<')) r.title = t.slice(0, 80);
   }
 }
@@ -259,6 +259,8 @@ function turnLine(u, ms) {
 function messages(sid, tail = 80) { return messagesOf(findSession(sid), tail); }
 
 /** Same, for a chat file that lives somewhere else (for example a copy stored for another computer). */
+/** A chat that goes on from an earlier one carries a short account of it behind your words: [your words, the name of that chat]. */
+function splitEarlier(t) { const k = '<earlier-chat title="', i = t.indexOf(k); return i < 0 ? [t, null] : [t.slice(0, i).trim(), t.slice(i + k.length).split('"')[0]]; }
 function messagesOf(f, tail = 80) {
   if (!f) return [];
   const entries = entriesOf(f.file), results = {}, out = [];
@@ -277,7 +279,13 @@ function messagesOf(f, tail = 80) {
     turn = null;
   };
   for (const o of entries) {
-    if (o.isSidechain || (o.type !== 'user' && o.type !== 'assistant')) continue;
+    if (o.isSidechain) continue;
+    if (o.type === 'attachment') {   // typed while Claude was working: it is kept apart in the file, and belongs in the chat
+      const a = o.attachment || {}, t = a.type === 'queued_command' && (a.commandMode || 'prompt') === 'prompt' ? textOf(a.prompt).trim() : '';
+      if (t && !t.startsWith('<')) out.push({ role: 'user', text: t, ts: Math.floor(isoTs(o) * 1000), during: true });
+      continue;
+    }
+    if (o.type !== 'user' && o.type !== 'assistant') continue;
     const c = (o.message || {}).content, ts = Math.floor(isoTs(o) * 1000);
     if (o.type === 'assistant' && turn) {
       const m = o.message || {}, us = m.usage;
@@ -290,7 +298,7 @@ function messagesOf(f, tail = 80) {
     }
     if (o.type === 'user') {
       const t = textOf(c).trim();
-      if (t && !t.startsWith('<')) { flush(); turn = { start: ts, end: ts, ids: new Map() }; out.push({ role: 'user', text: t, ts }); }
+      if (t && !t.startsWith('<')) { flush(); turn = { start: ts, end: ts, ids: new Map() }; const [said, from] = splitEarlier(t); out.push({ role: 'user', text: said, ts, ...(from != null ? { from } : {}) }); }
     } else if (Array.isArray(c)) {
       for (const b of c) {
         if (b.type === 'text' && (b.text || '').trim()) out.push({ role: 'assistant', text: b.text.trim(), ts });
