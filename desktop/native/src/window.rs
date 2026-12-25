@@ -79,6 +79,11 @@ mod left_over {
     pub fn answer() { unsafe { let mut m: Msg = std::mem::zeroed(); for _ in 0..200 { if PeekMessageW(&mut m, 0, 0, 0, 1) == 0 { break; } DispatchMessageW(&m); } } }
 }
 
+/// On Wayland a closed window only leaves the screen when the event loop goes round once more. This gives it that round: a window that is
+/// given up before anything is drawn in it, so nothing is ever seen of it.
+#[cfg(target_os = "linux")]
+fn one_more_round() { let o = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_visible(false).with_inner_size([64.0, 64.0]), ..Default::default() }; let _ = eframe::run_native("Hearth", o, Box::new(|_| Err("done".into()))); }
+
 /// The window is closed, but the relay in this program still has Claude at work (or other windows use it). It goes on without a window until that is done,
 /// says so, and then leaves by itself. Opening Hearth in the meantime uses this relay, so you see the work going on.
 pub fn finish_the_work(relay: &hearth_relay::relay::Relay, api: &std::sync::Arc<crate::api::Api>, dir: &Path) {
@@ -89,6 +94,7 @@ pub fn finish_the_work(relay: &hearth_relay::relay::Relay, api: &std::sync::Arc<
     let set = |k: &str| crate::theme::read_sys(dir).settings[k].as_bool().unwrap_or(true);
     let mut before = working(); if before.is_empty() && !others() { return; }
     #[cfg(windows)] left_over::take_away();
+    #[cfg(target_os = "linux")] if std::env::var_os("WAYLAND_DISPLAY").is_some() { one_more_round(); }
     if !before.is_empty() { let l: Vec<String> = before.iter().map(|i| title(i)).collect(); crate::app::notify("Claude keeps working", &format!("{}. Hearth closes by itself when it is done.", if l.len() < 3 { l.join(", ") } else { format!("{} chats", l.len()) })); }
     let mut asked: std::collections::HashSet<String> = api.st.lock().unwrap_or_else(|e| e.into_inner()).asks.iter().map(|a| a.req.clone()).collect(); let mut quiet = 0;
     loop {
