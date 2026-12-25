@@ -344,6 +344,11 @@ impl Api {
         if got != want { return Err("The download does not match its checksum, so it was not installed.".into()); }
         Ok(())
     }
+    /// An update restarts Hearth, and that would cut Claude off: it waits until the chats of this computer are done.
+    fn wait_for_claude(&self) {
+        let mut said = false;
+        while crate::window::at_work() { if !said { said = true; self.toast("The update is ready. Hearth restarts when Claude is done."); } std::thread::sleep(Duration::from_secs(2)); }
+    }
     pub fn install_update(self: &Arc<Self>, ver: String) {
         let me = self.clone();
         std::thread::spawn(move || {
@@ -359,9 +364,9 @@ impl Api {
                     if let Err(e) = Self::verify_download(&ver, &format!("Hearth-{ver}-linux-x86_64.AppImage"), &tmp) { let _ = std::fs::remove_file(&tmp); return Err(e); }
                     use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
                     std::fs::rename(&tmp, &exe).map_err(|e| e.to_string())?;
-                    std::process::Command::new(&exe).spawn().map_err(|e| e.to_string())?; Ok(())
+                    Ok(())
                 })();
-                match res { Ok(()) => { me.toast("Updated. Restarting…"); std::thread::sleep(Duration::from_millis(600)); crate::clean_exit(); } Err(e) => me.toast(e) }
+                match res { Ok(()) => { me.wait_for_claude(); me.toast("Updated. Restarting…"); std::thread::sleep(Duration::from_millis(600)); me.toast(crate::window::start_again()); } Err(e) => me.toast(e) }
             }
             #[cfg(windows)]
             {
@@ -377,6 +382,7 @@ impl Api {
                     let file = tmp.join(&name);
                     { let mut f = std::fs::File::create(&file).map_err(|e| e.to_string())?; let n = std::io::copy(&mut r.into_reader(), &mut f).map_err(|e| e.to_string())?; if n < 3_000_000 { return Err("The download is too small. Try again later.".into()); } }
                     if let Err(e) = Self::verify_download(&ver, &name, &file) { let _ = std::fs::remove_file(&file); return Err(e); }
+                    me.wait_for_claude();
                     if installed {
                         // the installer runs quietly, then the app starts again
                         std::process::Command::new("cmd").raw_arg(format!("/c start /wait \"\" \"{}\" /S && start \"\" \"{}\"", file.display(), exe.display())).creation_flags(0x0800_0000).spawn().map_err(|e| e.to_string())?;

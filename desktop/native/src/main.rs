@@ -142,6 +142,7 @@ fn main() -> eframe::Result {
     // the relay of this computer, inside the app (if one already runs here as a service, that one is used)
     let o = hearth_relay::relay::Opts { dir: dir.to_string_lossy().to_string(), port, host: "0.0.0.0".into(), name: Some(hearth_relay::util::hostname()), public_mode: false, projects_root: None, allow_bypass: true, allow_remote: false,
         self_update: false, relay_dir: String::new(), move_root: hearth_relay::util::home().join("projects").to_string_lossy().to_string(), seed_token: String::new(), voice: None };
+    window::let_the_old_one_go();
     let mut port = port;
     // taken, but nobody answers there: another connection of this computer happens to use the port for a moment, or an old Hearth is just closing
     let mut first = rt.block_on(hearth_relay::boot::embedded(o.clone()));
@@ -149,7 +150,7 @@ fn main() -> eframe::Result {
     while t0.elapsed().as_millis() < 3000 { if !matches!(first, Err((true, _))) { break; } alive = health(port); if alive { break; } std::thread::sleep(std::time::Duration::from_millis(250)); first = rt.block_on(hearth_relay::boot::embedded(o.clone())); }
     let mut mine: Option<Arc<hearth_relay::relay::Relay>> = None;
     let token = match first {
-        Ok(r) => { let t = r.token.clone(); mine = Some(r); t }
+        Ok(r) => { let t = r.token.clone(); let _ = window::RELAY.set(r.clone()); mine = Some(r); t }
         Err((_, why)) => {
             let find = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|j| j.get("token").and_then(|x| x.as_str()).map(|s| s.to_string()));
             // every key this computer has is tried: the first one may be of another Hearth
@@ -158,7 +159,7 @@ fn main() -> eframe::Result {
                 None => {
                     // the port is used by another program (for example the web-based Hearth): start this computer's relay on the next free port
                     let mut got = None;
-                    for p in 47611u16..47631 { let mut o2 = o.clone(); o2.port = p; if let Ok(r) = rt.block_on(hearth_relay::boot::embedded(o2)) { got = Some((p, r.token.clone())); mine = Some(r); break; } }
+                    for p in 47611u16..47631 { let mut o2 = o.clone(); o2.port = p; if let Ok(r) = rt.block_on(hearth_relay::boot::embedded(o2)) { got = Some((p, r.token.clone())); let _ = window::RELAY.set(r.clone()); mine = Some(r); break; } }
                     match got { Some((p, t)) => { port = p; t } None => { eprintln!("Hearth: the relay could not start ({why})"); let _ = std::fs::remove_file(state_dir().join("running")); std::process::exit(1); } }
                 }
             }

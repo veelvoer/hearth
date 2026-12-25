@@ -37,13 +37,35 @@ pub fn relay_from(dir: &Path, mine: bool) {
     if mine { let _ = std::fs::write(&f, std::process::id().to_string()); }
     let _ = TAKEOVER.set(!mine && std::fs::read_to_string(&f).map(|p| alive(&p)).unwrap_or(false));
 }
+/// The relay in this program, if it runs one.
+pub static RELAY: OnceLock<std::sync::Arc<hearth_relay::relay::Relay>> = OnceLock::new();
+fn works(relay: &hearth_relay::relay::Relay) -> std::collections::HashSet<String> {
+    let mut w = relay.running_ids();
+    for (id, x) in relay.workflows.lock().unwrap_or_else(|e| e.into_inner()).iter() { if x["state"].as_str() == Some("running") { w.insert(id.clone()); } } w
+}
+/// Would Claude be cut off if this program stopped now?
+pub fn at_work() -> bool { RELAY.get().map(|r| !works(r).is_empty()).unwrap_or(false) }
+/// The same program again, in the same place (after an update: the new one). Only comes back when that failed, with why.
+pub fn start_again() -> String {
+    let Some(e) = exe() else { return "Hearth could not restart. Close it and open it again.".into() }; let mut c = Command::new(e); c.env_remove("HEARTH_UI").env_remove("HEARTH_CRASHED");
+    crate::read::stop();
+    if only().is_none() { let _ = std::fs::remove_file(crate::state_dir().join("running")); }
+    #[cfg(unix)] { use std::os::unix::process::CommandExt; format!("Hearth could not restart: {}", c.exec()) }
+    #[cfg(not(unix))] { match c.spawn() { Ok(_) => std::process::exit(0), Err(e) => format!("Hearth could not restart: {e}") } }
+}
+/// Hearth before 1.60 started the new version first and left half a second later: the new one waits for that, or it would use a relay that is about to go.
+pub fn let_the_old_one_go() {
+    #[cfg(target_os = "linux")] {
+        if only().is_some() { return; }
+        let p = unsafe { libc::getppid() }; let name = |p: i32| std::fs::read_to_string(format!("/proc/{p}/comm")).unwrap_or_default();
+        if p <= 1 || name(p).is_empty() || name(p) != name(std::process::id() as i32) { return; }
+        let t = Instant::now(); while unsafe { libc::getppid() } == p && t.elapsed().as_millis() < 3000 { std::thread::sleep(std::time::Duration::from_millis(50)); }
+    }
+}
 /// The window is closed, but the relay in this program still has Claude at work (or other windows use it). It goes on without a window until that is done,
 /// says so, and then leaves by itself. Opening Hearth in the meantime uses this relay, so you see the work going on.
 pub fn finish_the_work(relay: &hearth_relay::relay::Relay, api: &std::sync::Arc<crate::api::Api>, dir: &Path) {
-    let working = || -> std::collections::HashSet<String> {
-        let mut w = relay.running_ids();
-        for (id, x) in relay.workflows.lock().unwrap_or_else(|e| e.into_inner()).iter() { if x["state"].as_str() == Some("running") { w.insert(id.clone()); } } w
-    };
+    let working = || works(relay);
     let me = std::process::id().to_string();
     let others = || many_of_mine() || std::fs::read_to_string(crate::state_dir().join("running")).map(|p| p.trim() != me && alive(&p)).unwrap_or(false);
     let title = |id: &str| api.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().find(|s| s.id == id).map(|s| s.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "a chat".into());
@@ -116,11 +138,7 @@ impl App {
         let port = self.api.base.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(47601);
         if std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), std::time::Duration::from_millis(300)).is_ok() { *l = (true, None); return; }
         *l = (false, None); drop(l);
-        let Some(e) = exe() else { return }; let mut c = Command::new(e); c.env_remove("HEARTH_UI").env_remove("HEARTH_CRASHED");
-        crate::read::stop();
-        if only().is_none() { let _ = std::fs::remove_file(crate::state_dir().join("running")); }
-        #[cfg(unix)] { use std::os::unix::process::CommandExt; let _ = c.exec(); }
-        #[cfg(not(unix))] { if c.spawn().is_ok() { std::process::exit(0); } }
+        let why = start_again(); self.api.toast(why);
     }
 }
 
