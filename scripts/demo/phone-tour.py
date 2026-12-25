@@ -172,8 +172,32 @@ def login():
     tab('Chats'); tap('Why is the export so slow', False, 2); check('a server where Claude is logged out offers to log in', see('Log in to Claude', 12)); shot('96-logged-out')
     tap('Log in to Claude'); time.sleep(5); shot('96b-page'); sh('shell', 'am', 'start', '-n', PKG + '/.MainActivity'); time.sleep(2); check('it waits for the code', see('Copy the code it gives you', 8)); shot('96c-code')
     b = find('Open the page'); sh('shell', 'input', 'tap', str(W // 2), str(b['b'][1] - int(H * .045))); time.sleep(1); typ('demo#code1'); back(); any_tap('Log in'); time.sleep(3); check('and is gone when that worked', not find('Claude is not logged in', False)); shot('96d-done')
+def finger(times=1):
+    for _ in range(times): sh('emu', 'finger', 'touch', '1'); time.sleep(.7); sh('emu', 'finger', 'remove', '1'); time.sleep(.7)
+def enroll():   # a (simulated) fingerprint on the phone, through Android's own screens
+    sh('shell', 'am', 'start', '-a', 'android.settings.FINGERPRINT_ENROLL'); time.sleep(4)
+    for _ in range(14):
+        if find('PIN', False) and not find('finger', False): typ('1234'); sh('shell', 'input', 'keyevent', '66'); time.sleep(3)
+        if any(find(w) for w in ('Done', 'DONE')): break
+        if not any(tap(w, must=False) for w in ('I agree', 'I AGREE', 'Agree', 'More', 'MORE', 'Next', 'NEXT', 'Start', 'START', 'OK')): finger(3)
+    shot('97-finger-setup'); tap('Done', must=False); sh('shell', 'input', 'keyevent', '3'); d = sh('shell', 'dumpsys', 'fingerprint').decode('utf8', 'replace'); return '"count":' in d and '"count":0' not in d
+def prompted(t=10): return see('Unlock Hearth', t) or see('Hearth can control your server', 1)
+def pin(): typ('1234'); sh('shell', 'input', 'keyevent', '66'); time.sleep(3)
+def reopen(): sh('shell', 'am', 'force-stop', PKG); time.sleep(1); sh('shell', 'am', 'start', '-n', PKG + '/.MainActivity'); time.sleep(4)
+def lock():   # a lock that asks nothing locked somebody out: turn it on, close Hearth, and get back in every way there is
+    print(sh('shell', 'locksettings', 'set-pin', '1234').decode()); tab('Settings'); tap('Safety', scroll=3); time.sleep(1); n = find('Lock Hearth')
+    if not n: return fail('no lock setting')
+    sh('shell', 'input', 'tap', str(int(W * .86)), str((n['b'][1] + n['b'][3]) // 2)); check('turning the lock on asks for the screen lock first', see('Turn on the Hearth lock', 10)); shot('97-turn-on'); pin(); shot('97b-on')
+    reopen(); check('a locked Hearth asks by itself', prompted()); shot('97c-asks'); check('and shows nothing of the chats', not find('Fix login form', False))
+    pin(); check('the PIN opens it', see('Chats', 10, True) and not find('Hearth is locked')); shot('97d-open')
+    reopen(); prompted(); back(); time.sleep(1); check('closing the prompt leaves it locked', see('Hearth is locked', 6)); shot('97e-closed'); tap('Unlock'); check('the Unlock button asks again', prompted()); back(); time.sleep(1)
+    tap('Use PIN, pattern or password'); time.sleep(2); shot('97f-pin-screen'); pin(); check('the PIN screen of the phone opens it too', see('Chats', 10, True) and not find('Hearth is locked'))
+    have = enroll(); print('a fingerprint is set up:', have)
+    if have: reopen(); check('with a fingerprint it asks by itself', prompted()); shot('97g-finger'); finger(); check('the finger opens it', see('Chats', 10, True) and not find('Hearth is locked')); shot('97h-finger-open')
+    sh('shell', 'locksettings', 'clear', '--old', '1234'); reopen(); check('without a screen lock on the phone nobody is stuck', see('Chats', 12, True) and not find('Hearth is locked'))
 sh('shell', 'cmd', 'uimode', 'night', 'yes'); sh('shell', 'pm', 'grant', PKG, 'android.permission.POST_NOTIFICATIONS'); sh('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1'); sh('logcat', '-c')   # the emulator's own home screen sometimes hangs and would cover the app; crashes of Hearth are still found in the log
-for f in (first, chats, chat, during, approve, new, homes, settings, big, light, offline, code, login): print('==', f.__name__, flush=True); section(f.__name__, f)
+for f in (first, chats, chat, during, approve, new, homes, settings, big, light, offline, code, login, lock):
+  if not os.environ.get('ONLY') or f.__name__ in os.environ['ONLY'].split(): print('==', f.__name__, flush=True); section(f.__name__, f)
 log = sh('logcat', '-d', '-b', 'crash').decode('utf8', 'replace'); mine = PKG in log
 if mine: open(f'{OUT}/crash.txt', 'w').write(log); fail('the app crashed, see crash.txt')
 print(f'{oks} passed, {len(fails)} failed'); sys.exit(1 if fails else 0)

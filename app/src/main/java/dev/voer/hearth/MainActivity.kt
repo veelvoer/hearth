@@ -57,6 +57,8 @@ class MainActivity : ComponentActivity() {
         handle(intent)
     }
 
+    /** The phone's PIN screen, for the app lock. */
+    val confirmLock = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { AppLock.screenLockSaid(it.resultCode == RESULT_OK) }
     private val notifPerm = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
     private var askedNotif = false
 
@@ -150,7 +152,7 @@ private fun Root() {
     }
     Box(Modifier.fillMaxSize().glow()) {
         // the app stays alive under the lock (open chat and drafts survive); the lock is its own full-screen window, so it covers any open dialog too
-        if (tour) Welcome { Store.setOnboarded(c, true); tour = false; (c as? MainActivity)?.askNotifications(); if (it) Tour.start() } else Main()
+        if (tour) Welcome { Store.setOnboarded(c, true); tour = false; (c.activity() as? MainActivity)?.askNotifications(); if (it) Tour.start() } else Main()
         TourOverlay()
         if (!AppLock.locked) Ui.pendingPair?.let { PairConfirm(it, Ui.pendingPairCode) { Ui.pendingPair = null; Ui.pendingPairCode = null } }   // also over the first-run setup, where a QR can be scanned
         if (AppLock.locked) androidx.compose.ui.window.Dialog(onDismissRequest = {}, properties = androidx.compose.ui.window.DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { LockScreen() }

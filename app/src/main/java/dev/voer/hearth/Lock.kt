@@ -36,26 +36,40 @@ object AppLock {
         if (locked && !Store.appLock(c)) locked = false
     }
 
+    private var asking: android.os.CancellationSignal? = null   // the prompt that is open now; a newer one replaces it, so an old one can never keep the button dead
+
     /** Shows the system prompt (framework BiometricPrompt). [ok] runs after a fingerprint, face or the screen lock was accepted. */
     fun prompt(a: android.app.Activity, title: String = "Unlock Hearth", ok: () -> Unit) {
-        if (prompting) return
         if (!canLock(a)) { note = "This phone has no screen lock."; return }
-        prompting = true
+        val mine = android.os.CancellationSignal(); val before = asking; asking = mine; runCatching { before?.cancel() }
+        prompting = true; note = ""
+        fun over(why: String) { if (asking === mine) { asking = null; prompting = false; note = why } }
         runCatching {
             val b = android.hardware.biometrics.BiometricPrompt.Builder(a).setTitle(title).setSubtitle("Hearth can control your server")
             if (Build.VERSION.SDK_INT >= 30) b.setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
             else @Suppress("DEPRECATION") b.setDeviceCredentialAllowed(true)
-            b.build().authenticate(android.os.CancellationSignal(), a.mainExecutor, object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) { prompting = false; note = ""; ok() }
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) { prompting = false; note = errString?.toString().orEmpty() }
+            b.build().authenticate(mine, a.mainExecutor, object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) { if (asking === mine) { over(""); ok() } }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) { over(errString?.toString().orEmpty().ifBlank { "That did not work. Try again." }) }
             })
-        }.onFailure { prompting = false; note = it.message ?: "Could not show the unlock prompt." }
+        }.onFailure { over(it.message ?: "Could not show the unlock prompt.") }
     }
 
     fun unlock(a: android.app.Activity) {
         if (!canLock(a)) { locked = false; return }   // the screen lock was removed after the app lock was turned on: there is nothing to check against (and nobody else could have removed it)
         prompt(a) { locked = false }
     }
+
+    /** The phone's own PIN, pattern or password screen: the other way in when the fingerprint prompt does not come or does not work on this phone. */
+    fun screenLock(a: MainActivity) {
+        if (!canLock(a)) { locked = false; return }
+        val k = a.getSystemService(android.content.Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+        @Suppress("DEPRECATION") val i = k.createConfirmDeviceCredentialIntent("Unlock Hearth", "Hearth can control your server") ?: run { note = "The screen lock could not be shown."; return }
+        val before = asking; asking = null; runCatching { before?.cancel() }; prompting = true; note = ""
+        runCatching { a.confirmLock.launch(i) }.onFailure { prompting = false; note = it.message ?: "The screen lock could not be shown." }
+    }
+    /** What the PIN screen said. */
+    fun screenLockSaid(ok: Boolean) { prompting = false; if (ok) { note = ""; locked = false } else note = "Not unlocked. Try again." }
 
     /** Turning it on: only with a screen lock, and only after it was used once (so nobody locks themselves out). */
     fun turnOn(a: android.app.Activity, done: (String) -> Unit) {
@@ -64,12 +78,14 @@ object AppLock {
     }
 }
 
+// Inside a dialog or a sheet the context is a wrapper around the activity: a plain cast gives nothing there, and then the lock could never be opened. So: activity().
 /** Covers everything while locked. The prompt shows by itself once per lock; the button asks again. */
 @Composable
 fun LockScreen() {
-    val a = LocalContext.current as? android.app.Activity
+    val a = LocalContext.current.activity()
     LaunchedEffect(AppLock.rev) { kotlinx.coroutines.delay(300); if (AppLock.locked && a != null) AppLock.unlock(a) }
     androidx.activity.compose.BackHandler { a?.moveTaskToBack(true) }
+    var pressed by remember(AppLock.rev) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).clickable(remember { MutableInteractionSource() }, null) {}.systemBarsPadding().padding(32.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Spark(56.dp)
@@ -79,7 +95,8 @@ fun LockScreen() {
         Txt("Use your fingerprint or screen lock to open it.", T.body, muted = true)
         if (AppLock.note.isNotBlank()) { Spacer(Modifier.height(8.dp)); Txt(AppLock.note, T.small, color = MaterialTheme.colorScheme.error) }
         Spacer(Modifier.height(28.dp))
-        Button("Unlock", Modifier.fillMaxWidth()) { if (a != null) AppLock.unlock(a) }
+        Button("Unlock", Modifier.fillMaxWidth()) { pressed = true; if (a != null) AppLock.unlock(a) else AppLock.note = "The unlock prompt could not be shown. Close Hearth and open it again." }
+        if ((pressed || AppLock.note.isNotBlank()) && a is MainActivity) { Spacer(Modifier.height(8.dp)); TextAction("Use PIN, pattern or password") { AppLock.screenLock(a) } }
     }
 }
 
@@ -99,7 +116,7 @@ fun LockOfferCard() {
         if (err.isNotBlank()) Txt(err, T.small, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
         Spacer(Modifier.height(8.dp))
         ActionRow {
-            TextAction("Turn on") { val a = c as? android.app.Activity ?: return@TextAction; AppLock.turnOn(a) { e -> if (e.isBlank()) due = false else err = e } }
+            TextAction("Turn on") { val a = c.activity() ?: return@TextAction; AppLock.turnOn(a) { e -> if (e.isBlank()) due = false else err = e } }
             TextAction("Not now") { Store.setLockAsked(c); due = false }
         }
     }
@@ -115,7 +132,7 @@ fun AppLockCard() {
         Head("lock", "Lock Hearth", "Ask for your fingerprint or screen lock when Hearth opens, and when you come back after more than a minute away. Hearth can run commands on your server, so this keeps it safe if your phone is left unlocked or taken. Allow in a notification then opens Hearth first; Deny still works right away.") {
             Switch(on, { want ->
                 err = ""
-                if (want) { val a = c as? android.app.Activity ?: return@Switch; AppLock.turnOn(a) { e -> if (e.isBlank()) on = true else err = e } }
+                if (want) { val a = c.activity() ?: return@Switch; AppLock.turnOn(a) { e -> if (e.isBlank()) on = true else err = e } }
                 else { Store.setAppLock(c, false); on = false }
             })
         }
