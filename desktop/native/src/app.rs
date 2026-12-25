@@ -96,12 +96,12 @@ impl App {
         if let Some((t, f)) = self.drafts.remove(to) { self.composer = t; self.files = f; }
     }
     /// Writes the drafts down now and then, so a crash or a restart does not take them.
-    fn keep_drafts(&mut self) {
-        if self.drafts_at.elapsed().as_millis() < 1500 { return; } self.drafts_at = std::time::Instant::now();
+    fn keep_drafts(&mut self, closing: bool) {
+        if !closing && self.drafts_at.elapsed().as_millis() < 1500 { return; } self.drafts_at = std::time::Instant::now();
         let mut m: Vec<(String, String)> = self.drafts.iter().filter(|(_, v)| !v.0.trim().is_empty()).map(|(k, v)| (k.clone(), v.0.clone())).collect(); if !self.composer.trim().is_empty() { m.push((self.draft_key(), self.composer.clone())); } m.sort();
         use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); m.hash(&mut h); let sig = h.finish(); if sig == self.drafts_sig { return; } self.drafts_sig = sig;
         let v: serde_json::Map<String, Value> = m.into_iter().map(|(k, v)| (k, json!(v.chars().take(200_000).collect::<String>()))).collect(); let p = crate::window::drafts_file(&self.dir);
-        std::thread::spawn(move || { let _ = hearth_relay::util::write_atomic_private(&p, Value::Object(v).to_string().as_bytes()); });
+        let w = std::thread::spawn(move || { let _ = hearth_relay::util::write_atomic_private(&p, Value::Object(v).to_string().as_bytes()); }); if closing { let _ = w.join(); }
     }
     pub fn open(&mut self, id: &str) { self.move_draft(id); self.window_draft(id); self.form.remove("find"); self.mods_chat_opened(id); self.api.seed_from_cache(id); self.prefs_for.clear(); self.api.put(&format!("prefs_{id}"), Value::Null); self.form.remove(&format!("prefs_{id}")); self.sel = Some(id.to_string()); self.newc = false; *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = id.to_string(); let a = self.api.clone(); let id = id.to_string(); std::thread::spawn(move || a.load_msgs(&id)); }
     pub fn is_busy(&self, id: &str) -> bool { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); st.sessions.iter().any(|s| s.id == id && s.busy) || st.run.as_ref().map(|r| (r.sid == id || (r.sid.is_empty() && id.is_empty())) && !r.done).unwrap_or(false) }
@@ -189,7 +189,7 @@ impl App {
         let one = crate::window::only();
         if let Some(id) = one { if !self.form.contains_key("win_open") { self.form.insert("win_open".into(), "1".into()); self.tab = Tab::Chats; self.open(id); if let Some((t, _)) = self.drafts.remove(id) { self.composer = t; } } }
         self.window_frame(ctx);
-        if one.is_none() || !crate::window::main_is_open(&crate::state_dir()) { self.notify_changes(); } self.keep_drafts();
+        if one.is_none() || !crate::window::main_is_open(&crate::state_dir()) { self.notify_changes(); } self.keep_drafts(ctx.input(|i| i.viewport().close_requested()));   // when the window closes: what stands there now, not what stood there a second ago
         if one.is_none() { self.mods_sync(ctx); self.mods_frame(ctx); }
         // test hook: HEARTH_UI=home|home:plan|history|settings|chat|new|new:branch|new:project|model|model:all|open:title|open:title:menu|open:title:panel|open:title:steps|needs|send:text
         // tour:home,1500,history,1500,chat walks through the views, with pauses in ms (to film the moves)
