@@ -26,11 +26,22 @@ pub fn words(md: &str) -> String {
     out.join("\n")
 }
 
+/// The language of a text, by its small words: espeak reads everything as English when nobody tells it. Unsure means English.
+fn language(text: &str) -> &'static str {
+    const L: [(&str, &[&str]); 5] = [
+        ("en", &["the", "and", "is", "of", "to", "it", "you", "that", "with", "for"]), ("nl", &["de", "het", "een", "en", "van", "ik", "je", "niet", "dat", "met", "is", "voor"]),
+        ("de", &["der", "die", "das", "und", "ist", "nicht", "ich", "ein", "mit", "für", "zu"]), ("fr", &["le", "la", "les", "et", "est", "une", "des", "pas", "pour", "que", "dans"]),
+        ("es", &["el", "los", "y", "es", "una", "para", "que", "con", "del", "por", "las"])];
+    let low = text.to_lowercase(); let mut n = [0usize; 5];
+    for w in low.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).take(600) { for (i, (_, l)) in L.iter().enumerate() { if l.contains(&w) { n[i] += 1; } } }
+    let best = (1..5).max_by_key(|&i| n[i]).unwrap_or(0); if n[best] >= 3 && n[best] * 2 > n[0] * 3 { L[best].0 } else { "en" }
+}
+
 fn on_path(p: &str) -> bool { std::env::var_os("PATH").map(|x| std::env::split_paths(&x).any(|d| d.join(p).is_file())).unwrap_or(false) }
 fn voice() -> Option<(&'static str, Vec<&'static str>)> {
     if cfg!(target_os = "macos") { return Some(("say", vec!["-f", "-"])); }
     if cfg!(windows) { return Some(("powershell", vec!["-NoProfile", "-WindowStyle", "Hidden", "-Command", "[Console]::InputEncoding=[Text.Encoding]::UTF8; $t=[Console]::In.ReadToEnd(); Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak($t)"])); }
-    [("espeak-ng", vec!["--stdin"]), ("espeak", vec!["--stdin"]), ("spd-say", vec!["-w", "--"])].into_iter().find(|(p, _)| on_path(p))
+    [("espeak-ng", vec!["--stdin"]), ("espeak", vec!["--stdin"]), ("spd-say", vec!["-w"])].into_iter().find(|(p, _)| on_path(p))
 }
 /// Whether this computer can speak at all: without a voice there is no button.
 pub fn can() -> bool { static C: OnceLock<bool> = OnceLock::new(); *C.get_or_init(|| voice().is_some()) }
@@ -48,7 +59,8 @@ pub fn toggle(md: &str) -> Result<(), String> {
     let k = key(md); if reading(k) { stop(); return Ok(()); }
     stop(); let (p, args) = voice().ok_or("This computer has no voice.")?;
     let mut cmd = Command::new(p); cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
-    if p == "spd-say" { cmd.arg(words(md).chars().take(20_000).collect::<String>()); }
+    if p.starts_with("espeak") { cmd.args(["-v", language(&words(md))]); }
+    if p == "spd-say" { cmd.args(["-l", language(&words(md))]); cmd.arg("--").arg(words(md).chars().take(20_000).collect::<String>()); }
     #[cfg(windows)] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }
     let mut c = cmd.spawn().map_err(|e| format!("Could not read aloud: {e}"))?;
     let (text, pipe) = (words(md), c.stdin.take());
@@ -59,6 +71,10 @@ pub fn toggle(md: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn the_voice_speaks_the_language_of_the_answer() {
+        assert_eq!(language("I added 6 tests and all of them pass. The parser is ready for you."), "en"); assert_eq!(language("Klaar. Ik heb het zoekvak boven de lijst gezet, en de tests van de parser slagen."), "nl");
+        assert_eq!(language("Das ist fertig. Die Suche filtert und zeigt nicht mehr alles, ich habe ein Feld für dich."), "de"); assert_eq!(language("C'est fait. La recherche est dans la barre et les tests passent, pas de souci pour toi."), "fr"); assert_eq!(language("npm run build"), "en");
+    }
     #[test] fn a_voice_gets_words_not_markup() {
         assert_eq!(words("## Done\n\nAll **48** tests pass, see [the log](http://x/y).\n\n```sh\nrm -rf x\n```\n- one\n- two!"), "Done.\nAll 48 tests pass, see the log.\nThere is code here, see the screen.\none.\ntwo!");
         assert_eq!(words("| a | b |\n|---|---|\n| 1 | 2 |"), "a , b.\n1 , 2.");
