@@ -994,7 +994,11 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
     val total = msgs.size + parts.size
     // the end stays in view while Claude writes, but not when you scrolled up to read something
     var follow by remember { mutableStateOf(true) }
-    LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { moving -> if (!moving) follow = !list.canScrollForward } }
+    LaunchedEffect(list) {   // only your own finger decides
+        var mine = false
+        launch { list.interactionSource.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Start) mine = true } }
+        snapshotFlow { list.isScrollInProgress }.collect { moving -> if (!moving && mine) { mine = false; follow = !list.canScrollForward } }
+    }
     LaunchedEffect(total, parts.lastOrNull()?.text?.length) { if (total > 0 && follow && !list.isScrollInProgress) list.scrollToItem(maxOf(total, list.layoutInfo.totalItemsCount - 1)) }
 
     val side = remember { mutableStateListOf<Triple<String, String, Boolean>>() }   // side questions (like /btw): question, answer, failed. They answer while Claude keeps working and are not part of the chat

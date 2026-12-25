@@ -83,7 +83,7 @@ fun FindComputers(flat: Boolean = false, onConnected: (List<Machine>) -> Unit) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(12.dp)); Txt("Looking…", T.body, muted = true)
             }
-            found.isNullOrEmpty() -> Txt("No computer found. Is Hearth open on your computer, and are both on the same Wi-Fi? If so, the firewall of the computer may hold it back: allow Hearth there, or scan the QR code.", T.small, muted = true)
+            found.isNullOrEmpty() -> Txt(if (onWifi(appC)) "No computer found. Is Hearth open on your computer, and are both on the same Wi-Fi? If so, the firewall of the computer may hold it back: allow Hearth there, or scan the QR code." else "Your phone is not on Wi-Fi. Turn Wi-Fi on; Hearth then looks by itself.", T.small, muted = true)
             else -> found!!.forEach { m ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(end = 16.dp)) { Txt(m.name, T.body); Txt("On this Wi-Fi", T.small, muted = true) }
@@ -130,3 +130,6 @@ fun ScanQrButton(modifier: Modifier = Modifier) {
         if (msg.isNotBlank()) { Spacer(Modifier.height(6.dp)); Txt(msg, T.small, color = MaterialTheme.colorScheme.error) }
     }
 }
+
+/** Is this phone on a Wi-Fi network right now? */
+fun onWifi(c: android.content.Context): Boolean = runCatching { val cm = c.getSystemService(android.net.ConnectivityManager::class.java); @Suppress("DEPRECATION") cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true } }.getOrDefault(true)

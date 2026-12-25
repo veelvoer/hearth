@@ -117,6 +117,18 @@ pub fn detect_call(text: &str) -> Option<&'static str> {
     Some(if att.is_match(text) { "attention" } else { "done" })
 }
 fn thrash_re() -> regex::Regex { regex::Regex::new(r"(?i)autocompact is thrashing|context refilled to the limit").unwrap() }
+/// While a run of a chat is being started, no second one can start.
+struct OneAtATime(String);
+static STARTING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+impl OneAtATime { fn take(sid: &str) -> Option<Self> { let mut g = STARTING.lock().unwrap_or_else(|e| e.into_inner()); if g.iter().any(|x| x == sid) { return None; } g.push(sid.to_string()); Some(OneAtATime(sid.to_string())) } }
+impl Drop for OneAtATime { fn drop(&mut self) { STARTING.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| *x != self.0); } }
+/// The beginning of an answer for a notification: one line, no headings, stars, ticks or code.
+pub fn in_short(s: &str, max: usize) -> String {
+    let mut code = false; let mut out: Vec<String> = vec![];
+    for l in s.lines() { let t = l.trim(); if t.starts_with("```") { code = !code; continue; } if code || t.is_empty() || t.chars().all(|c| "|-: *_".contains(c)) { continue; } out.push(t.trim_start_matches('#').trim_start_matches("- ").trim_start_matches("> ").replace("**", "").replace('`', "").trim().to_string()); }
+    let one = out.iter().map(|l| if l.ends_with(['.', '!', '?', ':', ',']) { l.clone() } else { format!("{l}.") }).collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= max { one } else { let c: String = one.chars().take(max).collect(); format!("{}…", c.rsplit_once(' ').map(|x| x.0).unwrap_or(&c)) }
+}
 fn auth_re() -> regex::Regex { regex::Regex::new(r"(?i)OAuth (session|token)|Failed to authenticate|authentication_error|not logged in|please run /?login|invalid[_ ]api[_ ]key").unwrap() }
 pub fn limit_re() -> regex::Regex { regex::Regex::new(r"(?i)(usage|rate)\s+limit\s+(reached|hit)|hit your (usage |session |weekly )?limit|reached your (usage |session |weekly )?limit|limit reached").unwrap() }
 
@@ -148,7 +160,7 @@ impl Relay {
         else if let Some(m) = crate::models::cli_model(&model) { args.extend(["--model".into(), m]); }   // an alias or an exact model id, checked: nothing else reaches the command line
         let effort = body.s("effort");
         if kind != "talk" && !effort.is_empty() && crate::models::valid_effort(&effort) { args.extend(["--effort".into(), effort]); }
-        let (mut cwd, key);
+        let mut _one: Option<OneAtATime> = None; let (mut cwd, key);
         if sid_param == "new" {
             cwd = if is_mod { let w = crate::mods::work_dir(&self.dir); let _ = std::fs::create_dir_all(&w); let _ = std::fs::create_dir_all(crate::mods::dir(&self.dir)); w.to_string_lossy().to_string() } else if kind == "talk" { std::path::Path::new(self.root.as_deref().or(self.move_root.as_deref()).map(String::from).unwrap_or_else(|| home().to_string_lossy().to_string()).as_str()).join("Talks").to_string_lossy().to_string() } else { body.s("cwd") };
             if kind == "talk" { let _ = std::fs::create_dir_all(&cwd); }
@@ -167,6 +179,7 @@ impl Relay {
             let Some(f) = crate::core::find_session(sid_param) else { return Err((404, "no such session".into())) };
             let s = crate::core::summary(&f);
             if !self.visible_session(&s.cwd, f.mtime) { return Err((403, "that chat is outside the projects folder".into())); }
+            let Some(o) = OneAtATime::take(sid_param) else { return Err((409, "Claude is still working on this chat".into())) }; _one = Some(o);   // two messages at the very same moment: one of them starts
             if self.job_busy(sid_param) { return Err((409, "Claude is still working on this chat".into())); }
             cwd = if s.cwd.is_empty() { home().to_string_lossy().to_string() } else { s.cwd.clone() };
             if !std::path::Path::new(&cwd).exists() { return Err((409, "The project's files haven't reached this computer yet (still syncing). Try again in a moment.".into())); }
@@ -517,9 +530,9 @@ impl Relay {
         let prefs = self.get_prefs(&sid);
         let base = self.base_for(&sid, &job.cwd);
         let seconds = ((now_ms() - job.started) / 1000.0).round();
-        let body = if text.trim().is_empty() { result } else { text.trim().to_string() };
-        let tail: String = { let n = body.chars().count(); body.chars().skip(n.saturating_sub(220)).collect() };
-        let txt = format!("{}{}", if err { "Something went wrong. " } else { "" }, tail);
+        // the answer itself (not every word on the way to it), from its beginning, without the marks of its layout
+        let body = if result.trim().is_empty() { text.trim().to_string() } else { result };
+        let txt = format!("{}{}", if err { "Something went wrong. " } else { "" }, in_short(&body, 220));
         let call = prefs.s("call");
         self.publish(merge(&base, &json!({"kind": if err { "error" } else { "done" }, "call": if call != "off" && !err { true } else { call == "attention" }, "text": txt.trim(), "seconds": seconds})));
         if call == "done" { self.set_prefs(&sid, json!({"call": "off"})); }
@@ -783,5 +796,14 @@ pub async fn run_once(claude: &str, args: Vec<String>, cwd: &str, stdin: String,
                 Err(_) => Err((502, clip(&{ let e = String::from_utf8_lossy(&o.stderr).to_string(); if !e.is_empty() { e } else if !out.is_empty() { out } else { "Claude gave no answer.".into() } }, 300))),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_notification_is_the_answer_in_plain_words() {
+        assert_eq!(super::in_short("## Done\n\nI added **the box** in `a.js`.\n\n```js\nlet a = 1;\n```\n- it works", 220), "Done. I added the box in a.js. it works.");
+        let long = super::in_short(&"word ".repeat(100), 40); assert!(long.ends_with('…') && long.chars().count() <= 41, "{long}");
     }
 }

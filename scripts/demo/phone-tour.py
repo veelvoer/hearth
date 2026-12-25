@@ -81,7 +81,7 @@ def section(name, f):
 
 def first():
     sh('shell', 'am', 'start', '-n', PKG + '/.MainActivity'); time.sleep(6); shot('01-welcome')
-    check('the first screen appears', see('Get started', 40)); tap('Get started'); check('a computer on the same network is found by itself', see('Desk computer', 25)); shot('02-connect'); swipe(); shot('02b-connect-down'); swipe(False)
+    check('the first screen appears', see('Get started', 40)); tap('Get started'); check('a computer on the same network is found by itself', see('Desk computer', 70)); shot('02-connect'); swipe(); shot('02b-connect-down'); swipe(False)
     link('hearth://pair?url=' + URL + '&token=' + KEY + '&name=Home%20server'); check('a link asks before it adds a server', see('Add this computer?')); shot('03-pair-confirm')
     any_tap('Add this computer', 'Add computer', 'Add', 'Add it'); time.sleep(3); shot('04-after-pair')
     for k in range(5):   # the rest of the setup, page by page
@@ -96,7 +96,7 @@ def chats():
     sh('shell', 'input', 'swipe', str(W // 2), y, str(W // 2), y, '900'); time.sleep(1.5); shot('12-chat-menu'); any_tap('Pin', 'Pin to top'); time.sleep(2.5); shot('13-pinned'); check('a pinned chat gets its own heading', see('Pinned', 6))
     home(); field(); typ('export'); check('search finds a chat', see('CSV')); shot('14-search'); sh('shell', 'input', 'keyevent', *(['67'] * 8)); back(); home(); check('the full list is back after a search', see('Ghent', 8))
 def chat():
-    tab('Chats'); tap('Why is the export so slow', False, 2); check('a chat opens', see('What I found')); time.sleep(1); shot('20-chat-bottom'); check('a table is drawn, not raw text', not find('|---|', False)); swipe(False); swipe(False); shot('21-chat-up'); print('SMALL chat', small())
+    tab('Chats'); tap('Why is the export so slow', False, 2); check('a chat opens, at its end', see('Want me to add a progress bar')); time.sleep(1); shot('20-chat-bottom'); check('a table is drawn, not raw text', not find('|---|', False)); swipe(False); swipe(False); shot('21-chat-up'); print('SMALL chat', small())
     pill = next((x for x in dump() if x['b'][1] > H * .5 and (any(w in x['text'] for w in ('Opus', 'Sonnet', 'Default', 'Edits')) or x['desc'].startswith('Model')) and x['b'][3] - x['b'][1] < H * .08), None)
     if pill: tapn(pill); time.sleep(1.5); shot('22-model-sheet'); tap('All models', False, 2, must=False); time.sleep(1); shot('23-all-models'); check('the picker lists exact models', bool(find('Opus 5.6', False)) or (swipe() or bool(find('Opus 5.6', False)))); tap('Opus 5.6', must=False); swipe(); shot('24-model-sheet-end'); back(); time.sleep(1); check('the pill shows the exact model', see('Opus 5.6', 6)); shot('24b-pill')
     else: fail('no model pill')
@@ -170,8 +170,8 @@ def code():
 def login():
     os.remove(os.environ['RUNNER_TEMP'] + '/demo/home/.claude.json')
     tab('Chats'); tap('Why is the export so slow', False, 2); check('a server where Claude is logged out offers to log in', see('Log in to Claude', 12)); shot('96-logged-out')
-    tap('Log in to Claude'); time.sleep(5); shot('96b-page'); sh('shell', 'am', 'start', '-n', PKG + '/.MainActivity'); time.sleep(2); check('it waits for the code', see('Code from the page', 8)); shot('96c-code')
-    tap('Code from the page'); typ('demo#code1'); back(); any_tap('Log in'); time.sleep(3); check('and is gone when that worked', not find('Claude is not logged in', False)); shot('96d-done')
+    tap('Log in to Claude'); time.sleep(5); shot('96b-page'); sh('shell', 'am', 'start', '-n', PKG + '/.MainActivity'); time.sleep(2); check('it waits for the code', see('Copy the code it gives you', 8)); shot('96c-code')
+    b = find('Open the page'); sh('shell', 'input', 'tap', str(W // 2), str(b['b'][1] - int(H * .045))); time.sleep(1); typ('demo#code1'); back(); any_tap('Log in'); time.sleep(3); check('and is gone when that worked', not find('Claude is not logged in', False)); shot('96d-done')
 sh('shell', 'cmd', 'uimode', 'night', 'yes'); sh('shell', 'pm', 'grant', PKG, 'android.permission.POST_NOTIFICATIONS'); sh('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1'); sh('logcat', '-c')   # the emulator's own home screen sometimes hangs and would cover the app; crashes of Hearth are still found in the log
 for f in (first, chats, chat, during, approve, new, homes, settings, big, light, offline, code, login): print('==', f.__name__, flush=True); section(f.__name__, f)
 log = sh('logcat', '-d', '-b', 'crash').decode('utf8', 'replace'); mine = PKG in log

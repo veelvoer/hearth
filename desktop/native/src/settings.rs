@@ -43,7 +43,7 @@ const NAV: [(&str, &str, &str, &str, &str); 13] = [
     ("safety", "lock", "Safety", "", "safety backup budget limit plan plain language improve never allow access lost remove limited keys devices"),
     ("routines", "calendar_clock", "Routines", "", "routine schedule remember notes memory what it did"),
     ("updates", "cloud_download", "Updates", "", "update version github release"),
-    ("help", "support", "Help and support", "", "support contact email bug"),
+    ("help", "support", "Help and support", "", "support contact email bug keys keyboard shortcuts"),
     ("about", "info", "About", "", "version source release notes"),
     ("server", "server", "Server", "Advanced", "memory usage runs out health check"),
     ("tools", "tool", "Tools for Claude", "Advanced", "tool command mcp add"),
@@ -280,9 +280,10 @@ impl App {
         let t = self.t;
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
             ui::card_head(ui, &t, "bell_ring", "Alerts", "You get a notification when your usage crosses these levels. “Session reset” tells you when a heavy 5-hour session rolls over and you have a fresh one.");
+            ui.label(RichText::new("Tell me when I have used this much").size(14.0).color(t.on_surface)); ui.add_space(4.0);
             let th: Vec<i64> = self.setting("thresholds").as_array().map(|a| a.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_else(|| vec![75, 90]);
             ui.horizontal_wrapped(|ui| { for v in [50, 75, 90, 100] { if ui::chip(ui, &t, &format!("{v}%"), th.contains(&v)).clicked() { let mut x = th.clone(); if let Some(i) = x.iter().position(|y| *y == v) { x.remove(i); } else { x.push(v); } self.set_setting("thresholds", json!(x)); } } });
-            ui.add_space(8.0); self.trow(ui, "notifyReset", false, "Session reset", "");
+            ui.add_space(8.0); self.trow(ui, "notifyReset", false, "Session reset", "When a full session starts again.");
         });
         self.gap(ui);
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
@@ -351,7 +352,15 @@ impl App {
     }
 
     // ───────── Help, About, Beta ─────────
-    fn p_help(&mut self, ui: &mut Ui) { self.support_card(ui); }
+    fn p_help(&mut self, ui: &mut Ui) {
+        self.support_card(ui); self.gap(ui); let t = self.t; let k = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+        ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
+            ui::card_head(ui, &t, "terminal", "Keys", "");
+            for (key, what) in [(format!("{k}+N"), "New chat"), (format!("{k}+K"), "Go to a chat or a page by its name"), (format!("{k}+F"), "Find in the open chat; press again to search all chats"), (format!("{k}+1 to 4"), "Chats, Home, History, Settings"), ("Alt+Up, Alt+Down".into(), "From one of your messages to the next"), ("Up, in an empty box".into(), "What you said before"), ("Esc, twice".into(), "Stop Claude"), ("Shift+Enter".into(), "A new line")] {
+                ui::row2(ui, 190.0, |ui| { ui.label(RichText::new(what).size(14.0).color(t.on_surface)); }, |ui| { ui.label(RichText::new(key).font(ui::medium(13.0)).color(t.on_variant)); }); ui.add_space(6.0);
+            }
+        });
+    }
     fn p_about(&mut self, ui: &mut Ui) {
         let t = self.t; let ver = env!("CARGO_PKG_VERSION");
         ui::card(ui, &t, t.container, R_L, 24.0, |ui| { ui.set_width(ui.available_width());

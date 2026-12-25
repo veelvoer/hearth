@@ -52,6 +52,13 @@ const procs = () => { try { return require('child_process').execSync(`ps -eo arg
   ok('18 Claude gets ready while you type: one, and no chat appears', g.j.ok === true && g2.j.ok === false && ((await req('GET', '/sessions')).j || []).length === n0, JSON.stringify([g.j, g2.j]));
   let rid = ''; r = await say('new', 'the message', { model: 'sonnet' }, (s) => { rid = s; }); ok('19 your message goes to that one', /search box/.test(words(r)) && procs() === before && (await chat(rid))[0] === 'user:the message', JSON.stringify([before, procs(), words(r)]));
   ok('20 a limited key cannot start one', (await req('POST', '/sessions/new/ready', { cwd: app }, lk)).j.ok === false); ok('21 nor one in a folder that is not there', (await req('POST', '/sessions/new/ready', { cwd: app + '/nope' })).j.ok === false);
+  // things that go wrong
+  const killAll = () => { for (const l of require('child_process').execSync('ps -eo pid,args').toString().split('\n')) if (l.includes(T + '/bin/claude')) try { process.kill(Number(l.trim().split(' ')[0]), 'SIGKILL'); } catch { /* gone */ } };
+  await say(nid, 'one more'); killAll(); r = await say(nid, 'after a crash'); ok('23 the Claude that stayed died: your next message just works', /search box/.test(words(r)) && !r.l.some((x) => x.error), JSON.stringify(r.l.filter((x) => x.t !== 'delta')).slice(0, 300));
+  await sleep(300); killAll(); await sleep(500); r = await say(nid, 'and a while later'); ok('24 also when it died a while ago', /search box/.test(words(r)) && !r.l.some((x) => x.error));
+  await say(nid, 'a long dev server'); killAll(); await sleep(700); me = await row(nid); r = await say(nid, 'and now'); ok('25 what ran in the background died with it: it is not shown any more, and the chat goes on', !me.bg && /search box/.test(words(r)), JSON.stringify(me.bg));
+  const many = await Promise.all(Array.from({ length: 6 }, (_, i) => say('new', 'at once ' + i))); await sleep(1500); ok('26 six at once: all answer, and only two stay ready', many.every((x) => /search box/.test(words(x))) && Number(procs()) <= 2, procs());
+  const twice = await Promise.all([say(nid, 'first'), say(nid, 'second')]); ok('27 two messages to one chat at the same moment: one goes, the other is told to wait', twice.filter((x) => x.code === 200).length === 1 && twice.some((x) => x.code === 409), JSON.stringify(twice.map((x) => x.code)));
   relay.kill('SIGTERM'); await sleep(1200); ok('22 nothing stays behind when Hearth stops', procs() === '0', procs());
   fs.rmSync(T, { recursive: true, force: true }); console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })();
