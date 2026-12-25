@@ -37,6 +37,32 @@ pub fn relay_from(dir: &Path, mine: bool) {
     if mine { let _ = std::fs::write(&f, std::process::id().to_string()); }
     let _ = TAKEOVER.set(!mine && std::fs::read_to_string(&f).map(|p| alive(&p)).unwrap_or(false));
 }
+/// The window is closed, but the relay in this program still has Claude at work (or other windows use it). It goes on without a window until that is done,
+/// says so, and then leaves by itself. Opening Hearth in the meantime uses this relay, so you see the work going on.
+pub fn finish_the_work(relay: &hearth_relay::relay::Relay, api: &std::sync::Arc<crate::api::Api>, dir: &Path) {
+    let working = || -> std::collections::HashSet<String> {
+        let mut w = relay.running_ids();
+        for (id, x) in relay.workflows.lock().unwrap_or_else(|e| e.into_inner()).iter() { if x["state"].as_str() == Some("running") { w.insert(id.clone()); } } w
+    };
+    let me = std::process::id().to_string();
+    let others = || many_of_mine() || std::fs::read_to_string(crate::state_dir().join("running")).map(|p| p.trim() != me && alive(&p)).unwrap_or(false);
+    let title = |id: &str| api.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().find(|s| s.id == id).map(|s| s.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "a chat".into());
+    let set = |k: &str| crate::theme::read_sys(dir).settings[k].as_bool().unwrap_or(true);
+    let mut before = working(); if before.is_empty() && !others() { return; }
+    if !before.is_empty() { let l: Vec<String> = before.iter().map(|i| title(i)).collect(); crate::app::notify("Claude keeps working", &format!("{}. Hearth closes by itself when it is done.", if l.len() < 3 { l.join(", ") } else { format!("{} chats", l.len()) })); }
+    let mut asked: std::collections::HashSet<String> = api.st.lock().unwrap_or_else(|e| e.into_inner()).asks.iter().map(|a| a.req.clone()).collect(); let mut quiet = 0;
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let now = working(); let seen = others();   // another window tells you what happens; without one, this does
+        if !seen {
+            for id in before.difference(&now) { if set("notifyDone") { crate::app::notify(&title(id), "Claude is done"); } }
+            api.load_asks(); let asks = api.st.lock().unwrap_or_else(|e| e.into_inner()).asks.clone();
+            for a in asks { if asked.insert(a.req.clone()) && set(if a.kind == "permission" { "notifyPerm" } else { "notifyQuestion" }) { crate::app::notify(&format!("{}: {}", title(&a.session), if a.kind == "permission" { "needs your OK" } else { "has a question" }), "Open Hearth to answer."); } }
+        }
+        quiet = if now.is_empty() && !seen { quiet + 1 } else { 0 }; before = now;
+        if quiet >= 4 { return; }
+    }
+}
 fn exe() -> Option<PathBuf> {
     let p = std::env::current_exe().ok()?; let s = p.to_string_lossy().to_string();
     Some(s.strip_suffix(" (deleted)").map(PathBuf::from).unwrap_or(p))   // Linux says so after an update: the new one stands in the same place
@@ -49,7 +75,8 @@ fn running(id: &str) -> bool {
 }
 
 /// Do several windows stand side by side? Then one in the background is looked at too.
-pub fn many() -> bool { only().is_some() || { let mut k = KIDS.lock().unwrap_or_else(|e| e.into_inner()); k.as_mut().map(|m| { m.retain(|_, c| matches!(c.try_wait(), Ok(None))); !m.is_empty() }).unwrap_or(false) } }
+pub fn many() -> bool { only().is_some() || many_of_mine() }
+fn many_of_mine() -> bool { { let mut k = KIDS.lock().unwrap_or_else(|e| e.into_inner()); k.as_mut().map(|m| { m.retain(|_, c| matches!(c.try_wait(), Ok(None))); !m.is_empty() }).unwrap_or(false) } }
 
 impl App {
     /// Opens this chat in a window of its own; what you were typing goes along.
