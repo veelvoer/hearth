@@ -212,7 +212,7 @@ impl App {
                     ui.label(RichText::new(name).font(ui::medium(17.0)).color(t.on_surface)); ui.add_space(4.0);
                     let Some(l) = l else { ui.label(ui::muted(&t, "Send Claude a message and your limit shows up here.", 13.5)); return; };
                     let live = l.resets > now;
-                    ui.horizontal_wrapped(|ui| { ui.label(RichText::new(if live { format!("Resets in {}", dur_ms(l.resets - now)) } else { "Fresh window".into() }).size(14.5).color(t.on_surface)); if live { ui.label(ui::muted(&t, &format!("· {}", at_time(l.resets, win > 86400e3 * 2.0)), 12.0)); } });
+                    ui.horizontal_wrapped(|ui| { ui.label(RichText::new(if live { format!("Resets in {}", dur_ms(l.resets - now)) } else { "Fresh window".into() }).size(14.5).color(t.on_surface)); if live { ui.label(ui::muted(&t, &format!("·\u{a0}{}", at_time(l.resets, win > 86400e3 * 2.0)), 12.0)); } });
                     if live {
                         let start = l.resets - win; let el = (now - start).clamp(1.0, win); let frac = el / win;
                         let (projected, hits) = if frac < 0.04 || l.pct <= 0.0 { (l.pct, None) } else { let p = l.pct / frac; (p, if p > 100.0 { Some(start + el * 100.0 / l.pct) } else { None }) };
