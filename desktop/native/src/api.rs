@@ -389,7 +389,7 @@ impl Api {
                     } else {
                         // the portable file: a small script puts the new one in place after this app has closed
                         let bat = tmp.join("hearth-swap.bat");
-                        std::fs::write(&bat, format!("@echo off\r\nfor /l %%i in (1,1,30) do (move /y \"{f}\" \"{t}\" >nul 2>&1 && goto done)\r\ntimeout /t 1 >nul\r\n:done\r\nstart \"\" \"{t}\"\r\n", f = file.display(), t = exe.display())).map_err(|e| e.to_string())?;
+                        std::fs::write(&bat, swap_script(&file.to_string_lossy(), &exe.to_string_lossy())).map_err(|e| e.to_string())?;
                         std::process::Command::new("cmd").args(["/c", &bat.to_string_lossy()]).creation_flags(0x0800_0000).spawn().map_err(|e| e.to_string())?;
                     }
                     Ok(())
@@ -606,6 +606,13 @@ impl Api {
     }
 }
 
+/// Puts the new portable file in the place of the old one, once this app has really closed (it tries for 40 seconds, a second apart), and starts it.
+/// UTF-8, for a user name with an accent in the path; ping is the wait that also works without a window.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn swap_script(new: &str, old: &str) -> String {
+    let (n, o) = (new.replace('%', "%%"), old.replace('%', "%%"));
+    format!("@echo off\r\nchcp 65001 >nul\r\nfor /l %%i in (1,1,40) do (move /y \"{n}\" \"{o}\" >nul 2>&1 && goto done & ping -n 2 127.0.0.1 >nul)\r\n:done\r\nstart \"\" \"{o}\"\r\n")
+}
 fn regex_like(name: &str) -> bool { name.contains("Write") || name.contains("Edit") }
 
 /// The `=== native ===` lines of a mod file, as typed values (on/off, numbers, text). The app knows its own keys and ignores the rest.

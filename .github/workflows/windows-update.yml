@@ -1,0 +1,23 @@
+# The update on a real Windows, from one release to the newest: push to a branch win-update/<old>-<new>, for example win-update/1.60.1-1.60.2.
+name: Windows update
+on:
+  push: { branches: ['win-update/**'] }
+permissions: { contents: read }
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - shell: bash
+        env: { GH_TOKEN: '${{ github.token }}', REF: '${{ github.ref_name }}', PYTHONIOENCODING: utf-8 }
+        run: |
+          mkdir winapp; gh release download 26.3.3 -R pal1000/mesa-dist-win -p 'mesa3d-26.3.3-release-msvc.7z'
+          7z x -y -omesa mesa3d-26.3.3-release-msvc.7z >/dev/null; cp mesa/x64/opengl32.dll mesa/x64/libgallium_wgl.dll winapp/
+          pip install -q pyautogui pygetwindow pillow
+          V=${REF#win-update/}; python scripts/demo/win-update.py "${V%%-*}" "${V##*-}" pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-update, path: pictures }
