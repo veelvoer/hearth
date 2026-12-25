@@ -436,8 +436,8 @@ impl Relay {
                     let quiet = self.jobs.lock().unwrap().values().any(|j| j.is_done() && j.id() == sid);
                     let running = run.contains(&sid) || far.contains(&sid);
                     let busy = running || (!quiet && f.as_ref().map(|f| (now_ms() - f.mtime) / 1000.0 < 20.0).unwrap_or(false));
-                    let ctx = f.map(|f| crate::core::summary(&f).ctx).unwrap_or(0.0);
-                    return j(200, json!({"running": running, "busy": busy, "bg": crate::live::behind().get(&sid), "ctx": num(ctx)}));
+                    let (ctx, room) = f.map(|f| { let s = crate::core::summary(&f); (s.ctx, crate::core::room_of(&s.model)) }).unwrap_or((0.0, 0.0));
+                    return j(200, json!({"running": running, "busy": busy, "bg": crate::live::behind().get(&sid), "ctx": num(ctx), "ctxMax": num(room)}));
                 }
                 "prefs" => return j(200, self.get_prefs(&sid)),
                 "stream" => { let Some(job) = self.job(&sid) else { return j(404, json!({"error": "not running"})) }; return self.attach(&job, qn("from").unwrap_or(0.0).max(0.0) as usize); }

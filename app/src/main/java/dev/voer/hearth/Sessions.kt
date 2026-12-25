@@ -946,8 +946,8 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
     if (optionsOpen) UsageDialog(gInfo, guest, shareKey, choice, onChanged = { choiceRev++ }) { optionsOpen = false }
     BackHandler { back() }
 
-    var behind by remember { mutableStateOf<List<String>>(emptyList()) }; var inMind by remember { mutableStateOf(0L) }   // what still runs in the background, and how much Claude has in mind
-    fun standing(st: Relay.State) { behind = st.bg; inMind = st.ctx }
+    var behind by remember { mutableStateOf<List<String>>(emptyList()) }; var inMind by remember { mutableStateOf(0L) }; var full by remember { mutableStateOf(0) }   // what still runs in the background, and how much Claude has in mind
+    fun standing(st: Relay.State) { behind = st.bg; inMind = st.ctx; full = if (st.room > 0) (st.ctx * 100 / st.room).toInt().coerceAtMost(100) else 0 }
     var tail by remember(s0.id) { mutableStateOf(80) }   // a long chat comes in from its end
     suspend fun reload() {
         if (sess.id.isEmpty()) return
@@ -1138,7 +1138,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
                 Text(sess.title, style = T.h2.copy(fontSize = 17.sp, lineHeight = 21.sp), color = cs.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (working) { Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(cs.primary)); Spacer(Modifier.width(6.dp)) }
-                Txt(listOf(if (guest) "Shared by ${m.label}" else if (sess.kind == "talk") "Talk" else folder(sess.cwd), if (guest) null else m.name, if (sess.root) "root" else null, if (call != "off") "will call you" else null, if (working) (if (asks.isNotEmpty()) "waiting for your OK" else "working") else null).filterNotNull().joinToString(" · "), T.small.copy(fontSize = 12.sp), muted = true, modifier = Modifier.weight(1f, fill = false), maxLines = 1)
+                Txt(listOf(if (guest) "Shared by ${m.label}" else if (sess.kind == "talk") "Talk" else folder(sess.cwd), if (guest) null else m.name, if (sess.root) "root" else null, if (call != "off") "will call you" else null, if (working) (if (asks.isNotEmpty()) "waiting for your OK" else "working") else if (full >= 50) "$full% full" else null).filterNotNull().joinToString(" · "), T.small.copy(fontSize = 12.sp), muted = true, modifier = Modifier.weight(1f, fill = false), maxLines = 1)
                 }
             }
             if (sess.id.isNotEmpty() && sharedChat) { IconAction("people", "Shared chat settings", Alignment.CenterEnd, 40.dp) { optionsOpen = true } }

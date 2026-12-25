@@ -525,10 +525,10 @@ object Relay {
         try { c.outputStream.use { it.write(JSONObject().put("text", text).toString().toByteArray()) }; if (c.responseCode != 200) throw ApiException(c.responseCode, "Not now") } finally { c.disconnect() }
     }
     /** How a chat stands: does Claude work on it, what still runs in the background, how many tokens Claude has in mind. */
-    class State(val busy: Boolean, val bg: List<String>, val ctx: Long)
+    class State(val busy: Boolean, val bg: List<String>, val ctx: Long, val room: Long)
     fun state(m: Machine, id: String): State? = runCatching {
         val o = JSONObject(getJson(m, "/sessions/$id/state")); val b = o.optJSONArray("bg")
-        State(o.optBoolean("busy"), if (b == null) emptyList() else (0 until b.length()).map { b.getString(it) }, o.optLong("ctx"))
+        State(o.optBoolean("busy"), if (b == null) emptyList() else (0 until b.length()).map { b.getString(it) }, o.optLong("ctx"), o.optLong("ctxMax"))
     }.getOrNull()
 
     /** Is Claude working on this chat right now? Null when this server is too old to say. */
