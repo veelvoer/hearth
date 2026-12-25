@@ -692,6 +692,9 @@ impl App {
                 }
                 // the message: it grows with what you write and scrolls past a few lines
                 let mut enter = false;
+                // you just start typing: it goes into the message, without a click first
+                let elsewhere = self.rename_id.is_some() || ["fs_open", "pal_open", "find", "newproj_open"].iter().any(|k| self.form.contains_key(*k));
+                if !elsewhere && ui.memory(|m| m.focused().is_none() && !m.any_popup_open()) && ui.input(|i| !i.modifiers.command && !i.modifiers.alt && i.events.iter().any(|e| matches!(e, egui::Event::Text(x) if !x.trim().is_empty()))) { ui.memory_mut(|m| m.request_focus(cid)); }
                 egui::ScrollArea::vertical().id_source("compscroll").max_height(190.0).auto_shrink([false, true]).show(ui, |ui| {
                     let te = ui.add(egui::TextEdit::multiline(&mut self.composer).id(cid).hint_text(if busy { "Claude is working. What you send goes in right away." } else { "Message Claude" }).frame(false).desired_rows(2).desired_width(f32::INFINITY));
                     if te.changed() && !busy && !self.composer.trim().is_empty() && self.val("new_pc").is_empty() && self.val("wt_on") != "1" { let cwd = if id.is_empty() { self.new_cwd.clone() } else { String::new() }; if !id.is_empty() || self.new_talk || !cwd.is_empty() { self.api.ready(id, &cwd, id.is_empty() && self.new_talk, &self.mode, &self.model, &self.effort, id.is_empty() && self.val("new_srv") == "1"); } }
