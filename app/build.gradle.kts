@@ -20,8 +20,8 @@ android {
         applicationId = "dev.voer.hearth"
         minSdk = 29
         targetSdk = 35
-        versionCode = 16003
-        versionName = "1.60.3"
+        versionCode = 16004
+        versionName = "1.60.4"
     }
     signingConfigs {
         if (!keyProps.isEmpty) create("release") {

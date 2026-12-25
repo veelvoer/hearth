@@ -183,14 +183,18 @@ def enroll():   # a (simulated) fingerprint on the phone, through Android's own 
     shot('97-finger-setup'); tap('Done', must=False); sh('shell', 'input', 'keyevent', '3'); d = sh('shell', 'dumpsys', 'fingerprint').decode('utf8', 'replace'); return '"count":' in d and '"count":0' not in d
 def prompted(t=10): return see('Unlock Hearth', t) or see('Hearth can control your server', 1)
 def pin(): typ('1234'); sh('shell', 'input', 'keyevent', '66'); time.sleep(3)
+def leave():   # Back closes the keyboard first, then the prompt
+    for _ in range(3):
+        if find('Unlock'): return
+        back()
 def reopen(): sh('shell', 'am', 'force-stop', PKG); time.sleep(1); sh('shell', 'am', 'start', '-n', PKG + '/.MainActivity'); time.sleep(4)
 def lock():   # a lock that asks nothing locked somebody out: turn it on, close Hearth, and get back in every way there is
-    print(sh('shell', 'locksettings', 'set-pin', '1234').decode()); tab('Settings'); tap('Safety', scroll=3); time.sleep(1); n = find('Lock Hearth')
+    print(sh('shell', 'locksettings', 'set-pin', '1234').decode()); tab('Settings'); tap('Safety', scroll=3); time.sleep(1); n = find('Lock Hearth', False)
     if not n: return fail('no lock setting')
     sh('shell', 'input', 'tap', str(int(W * .86)), str((n['b'][1] + n['b'][3]) // 2)); check('turning the lock on asks for the screen lock first', see('Turn on the Hearth lock', 10)); shot('97-turn-on'); pin(); shot('97b-on')
     reopen(); check('a locked Hearth asks by itself', prompted()); shot('97c-asks'); check('and shows nothing of the chats', not find('Fix login form', False))
     pin(); check('the PIN opens it', see('Chats', 10, True) and not find('Hearth is locked')); shot('97d-open')
-    reopen(); prompted(); back(); time.sleep(1); check('closing the prompt leaves it locked', see('Hearth is locked', 6)); shot('97e-closed'); tap('Unlock'); check('the Unlock button asks again', prompted()); back(); time.sleep(1)
+    reopen(); prompted(); leave(); check('closing the prompt leaves it locked', see('Hearth is locked', 6)); shot('97e-closed'); tap('Unlock'); check('the Unlock button asks again', prompted()); leave()
     tap('Use PIN, pattern or password'); time.sleep(2); shot('97f-pin-screen'); pin(); check('the PIN screen of the phone opens it too', see('Chats', 10, True) and not find('Hearth is locked'))
     have = enroll(); print('a fingerprint is set up:', have)
     if have: reopen(); check('with a fingerprint it asks by itself', prompted()); shot('97g-finger'); finger(); check('the finger opens it', see('Chats', 10, True) and not find('Hearth is locked')); shot('97h-finger-open')
