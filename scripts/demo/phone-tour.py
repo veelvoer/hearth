@@ -28,6 +28,7 @@ def swipe(up=True): a, b = int(H * .72), int(H * .3); sh('shell', 'input', 'swip
 def tap(q, exact=True, scroll=0, must=True):
     for i in range(scroll + 1):
         n = find(q, exact)
+        if n and i < scroll and n['b'][1] > H * .84: swipe(); continue   # it lies under the bar at the bottom
         if n: tapn(n); return True
         if i < scroll: swipe()
     if must: fail(f'could not find "{q}"')
@@ -103,9 +104,9 @@ def chat():
 def during():
     tab('Chats'); tap('Rename the settings page', False, 2); time.sleep(1)
     if not field(): return fail('no message box')
-    typ('in steps and a long dev server'); tap('Send'); time.sleep(1.5)
+    typ('slow and in steps with a long dev server'); tap('Send'); time.sleep(1.5)
     if field(): typ('use a round box'); tap('Tell Claude now'); time.sleep(.4); shot('28-said-during')
-    check('the words show while Claude writes them', see('I will look at the list', 6))
+    check('the words show while Claude writes them', see('I will look at the list', 40) and bool(find('Claude reads it after this step', False)))
     check('a word during the work reaches Claude', see('And as you said', 30)); back(); time.sleep(1); shot('28b-answered')
     check('what still runs is shown, and the chat is not working', see('Still running', 15) and not find('Tell Claude now')); shot('28c-still-running')
     tap('Stop'); time.sleep(2.5); check('Stop ends it', not find('Still running', False))

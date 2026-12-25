@@ -26,7 +26,7 @@ async function turn(text, wake) {
   if (/slow/i.test(text)) await sleep(20000);
   if (/count to/i.test(text)) await sleep(2500);
   // "dev server": something that keeps running after the answer (6 seconds), and Claude says so when it ends
-  if (/dev server/i.test(text)) { const t = { id: 't' + Date.now(), text: 'Run the dev server' }; tasks.push(t); tasksChanged(); answer = 'The dev server is running on port 3000.'; setTimeout(() => { if (!tasks.includes(t)) return; tasks.splice(tasks.indexOf(t), 1); tasksChanged(); woken = 'The dev server has stopped.'; pump(); }, /long/i.test(text) ? 60000 : 6000); }
+  if (/dev server/i.test(text)) { const t = { id: 't' + Date.now(), text: 'Run the dev server' }; tasks.push(t); tasksChanged(); answer = 'The dev server is running on port 3000.'; setTimeout(() => { if (!tasks.includes(t)) return; tasks.splice(tasks.indexOf(t), 1); tasksChanged(); woken = 'The dev server has stopped.'; pump(); }, /long/i.test(text) ? 240000 : 6000); }
   const risky = /ask risky/i.test(text);
   if (/ask permission|ask risky/i.test(text) && arg('--settings')) {
     const hook = JSON.parse(fs.readFileSync(arg('--settings'), 'utf8')).hooks.PermissionRequest[0].hooks[0].command;

@@ -6,9 +6,10 @@ fs.mkdirSync(path.join(os.homedir(), '.cache'), { recursive: true }); const T = 
 for (const d of ['home', 'proj', 'd']) fs.mkdirSync(path.join(T, d), { recursive: true });
 const DAY = 86400000, now = Date.now();
 // a week that reset 2 hours ago (so the reset weekday has a small first piece and a long last piece)
-const end = now - 2 * 3600000 + 7 * DAY;
+const ago = Math.min(2 * 3600000, (now % DAY) / 2);   // the same day, also just after midnight
+const end = now - ago + 7 * DAY;
 fs.writeFileSync(path.join(T, 'd', 'usage.json'), JSON.stringify({ week: { pct: 1, resetsAt: end }, session: { pct: 0, resetsAt: now + 4 * 3600000 }, at: now }));
-fs.writeFileSync(path.join(T, 'd', 'weekhist.json'), JSON.stringify([{ t: now - 3600000, w: 1, r: end }]));
+fs.writeFileSync(path.join(T, 'd', 'weekhist.json'), JSON.stringify([{ t: now - ago / 2, w: 1, r: end }]));
 fs.writeFileSync(path.join(T, 'd', 'weekplan.json'), JSON.stringify({ 5: 94, 6: 0, 1: 0 }));   // pins in the old format (unknown week)
 const relay = spawn('node', [path.join(__dirname, '..', 'relay', 'standalone.js'), '--dir', path.join(T, 'd'), '--port', '47794', '--host', '127.0.0.1', '--projects', path.join(T, 'proj')], { env: { ...process.env, HOME: path.join(T, 'home') }, stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
