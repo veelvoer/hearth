@@ -15,8 +15,8 @@ mesa = [os.path.join('winapp', f) for f in ('opengl32.dll', 'libgallium_wgl.dll'
 def go(name, exe, want):
     for m in mesa: subprocess.call(['cmd', '/c', 'copy', '/y', os.path.abspath(m), os.path.dirname(exe)], stdout=subprocess.DEVNULL)
     before = sha(exe); env = dict(os.environ, HOME=home, HEARTH_DATA_DIR=data, CM_PORT='48900', GALLIUM_DRIVER='llvmpipe'); subprocess.Popen([exe], env=env); time.sleep(15); shot(name + '-1-before')
-    w = pygetwindow.getWindowsWithTitle('Hearth')[0]; sw, sh = pyautogui.size(); right = min(w.left + w.width, sw); bottom = min(w.top + w.height, sh - 40)
-    pyautogui.click(right - 91, bottom - 59); time.sleep(6); shot(name + '-2-pressed')
+    w = pygetwindow.getWindowsWithTitle('Hearth')[0]; w.restore(); w.resizeTo(1000, 690); w.moveTo(10, 10); time.sleep(2); w = pygetwindow.getWindowsWithTitle('Hearth')[0]; shot(name + '-1b-smaller'); sw, sh = pyautogui.size(); right = min(w.left + w.width, sw); bottom = min(w.top + w.height, sh - 40)
+    print(w.left, w.top, w.width, w.height); pyautogui.click(right - 100, bottom - 66); time.sleep(6); shot(name + '-2-pressed')
     t = time.time()
     while time.time() - t < 120 and sha_or(exe) in (before, None): time.sleep(2)
     print('replaced after %.0f s' % (time.time() - t)); time.sleep(15); shot(name + '-3-after')
