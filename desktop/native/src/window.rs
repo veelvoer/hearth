@@ -155,11 +155,15 @@ impl App {
     }
     /// A small screen (or one with everything enlarged): the window starts no bigger than what is there, or the message box would be below the edge.
     fn fit_the_screen(&mut self, ctx: &egui::Context) {
-        if self.form.contains_key("win_fit") { return; }
-        let (screen, inner) = ctx.input(|i| (i.viewport().monitor_size, i.viewport().inner_rect)); let (Some(m), Some(r)) = (screen, inner) else { return };
+        // asked in the first moment, a window manager sometimes forgets it: so a little later, and again when it did not help
+        let tries: u32 = self.val("win_fit").parse().unwrap_or(0); if tries > 4 { return; }
+        let due = 150 + tries as u128 * 450; let t = self.app_t0.elapsed().as_millis(); if t < due { ctx.request_repaint_after(std::time::Duration::from_millis((due - t) as u64)); return; }
+        let (screen, inner, full) = ctx.input(|i| (i.viewport().monitor_size, i.viewport().inner_rect, i.viewport().maximized)); let (Some(m), Some(r)) = (screen, inner) else { return };
         if m.x < 100.0 || m.y < 100.0 { return; }
-        self.form.insert("win_fit".into(), "1".into());
-        if let Some(s) = fitting(r.size(), m) {
+        self.form.insert("win_fit".into(), (tries + 1).to_string());
+        let fits = full == Some(true) || fitting(r.size(), m).is_none(); if fits && tries > 0 { self.form.insert("win_fit".into(), "9".into()); return; }
+        ctx.request_repaint_after(std::time::Duration::from_millis(450));
+        if let (false, Some(s)) = (fits, fitting(r.size(), m)) {
             if only().is_none() { ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true)); }
             else { ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(s)); ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(((m.x - s.x) / 2.0).max(0.0), 8.0))); }
         }
