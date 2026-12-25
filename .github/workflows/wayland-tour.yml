@@ -1,0 +1,20 @@
+# The desktop app on Wayland: push to a branch wayland-tour/<n>. The pictures are kept as an artifact.
+name: Wayland tour
+on:
+  push: { branches: ['wayland-tour/**'] }
+permissions: { contents: read }
+jobs:
+  tour:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q sway grim jq wtype libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libssl-dev libgl1-mesa-dri libegl1 libgles2 >/dev/null
+      - run: cargo build --release
+        working-directory: desktop/native
+      - run: bash scripts/demo/wayland-tour.sh desktop/native/target/release/hearth-native pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: wayland-tour, path: pictures }
