@@ -19,14 +19,14 @@ jobs:
         shell: bash
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          mkdir app && cp desktop/native/target/release/hearth-native.exe app/Hearth.exe
+          mkdir winapp; cp desktop/native/target/release/hearth-native.exe winapp/Hearth.exe
           gh release download 26.3.3 -R pal1000/mesa-dist-win -p 'mesa3d-26.3.3-release-msvc.7z'
-          7z x -y -omesa mesa3d-26.3.3-release-msvc.7z >/dev/null && cp mesa/x64/opengl32.dll mesa/x64/libgallium_wgl.dll app/ && cp mesa/x64/dxil.dll app/ 2>/dev/null || true
+          7z x -y -omesa mesa3d-26.3.3-release-msvc.7z >/dev/null && cp mesa/x64/opengl32.dll mesa/x64/libgallium_wgl.dll winapp/; cp mesa/x64/dxil.dll winapp/ || true
           pip install -q pyautogui pygetwindow pillow
       - name: Run it
         shell: bash
         env: { GALLIUM_DRIVER: llvmpipe, PYTHONIOENCODING: utf-8 }
-        run: python scripts/demo/win-tour.py app/Hearth.exe pictures
+        run: python scripts/demo/win-tour.py winapp/Hearth.exe pictures
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: windows-tour, path: pictures }
