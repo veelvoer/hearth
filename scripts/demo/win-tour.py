@@ -47,7 +47,7 @@ sid = [os.path.basename(f)[:-6] for f in glob.glob(home + '/.claude/projects/**/
 q = start(HEARTH_WINDOW=sid); time.sleep(9); shot('05-own-window'); check('a chat in its own window, next to the first', p.poll() is None and q.poll() is None)
 for w in wins('Hearth')[:1]: close(w)
 check('the first window closes', until(lambda: p.poll() is not None, 20)); time.sleep(5)
-check('the window that is left has a server again', until(health, 30)); time.sleep(5); shot('06-left'); check('and is on the screen', until(lambda: wins('Why is') or wins('Write') or wins('Hearth'), 10))
+check('the window that is left has a server again', until(health, 30)); time.sleep(5); shot('06-left'); check('and is on the screen', until(lambda: any(wins(x) for x in ('Hearth', 'Make the', 'Write', 'Fix', 'Why is', 'Add a', 'Plan', 'Rename', 'A question')), 10))
 subprocess.call(['taskkill', '/f', '/im', os.path.basename(exe)], stdout=subprocess.DEVNULL)
 for f in glob.glob(home + '/.cache/hearth-native/*.log'): print(f, open(f, encoding='utf8', errors='replace').read()[-1500:])
 print(f'{passed} passed, {failed} failed'); sys.exit(1 if failed else 0)

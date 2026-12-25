@@ -62,6 +62,23 @@ pub fn let_the_old_one_go() {
         let t = Instant::now(); while unsafe { libc::getppid() } == p && t.elapsed().as_millis() < 3000 { std::thread::sleep(std::time::Duration::from_millis(50)); }
     }
 }
+/// Windows leaves the closed window on the screen, frozen, as long as this program lives: it is taken away here, and the messages Windows still
+/// sends (you log off, for example) keep getting an answer.
+#[cfg(windows)]
+mod left_over {
+    #[repr(C)] struct Msg { hwnd: isize, message: u32, wparam: usize, lparam: isize, time: u32, x: i32, y: i32, private: u32 }
+    #[link(name = "user32")] extern "system" {
+        fn EnumThreadWindows(thread: u32, f: extern "system" fn(isize, isize) -> i32, l: isize) -> i32;
+        fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
+        fn PeekMessageW(m: *mut Msg, hwnd: isize, min: u32, max: u32, remove: u32) -> i32;
+        fn DispatchMessageW(m: *const Msg) -> isize;
+    }
+    #[link(name = "kernel32")] extern "system" { fn GetCurrentThreadId() -> u32; }
+    extern "system" fn hide(hwnd: isize, _: isize) -> i32 { unsafe { ShowWindow(hwnd, 0); } 1 }
+    pub fn take_away() { unsafe { EnumThreadWindows(GetCurrentThreadId(), hide, 0); } }
+    pub fn answer() { unsafe { let mut m: Msg = std::mem::zeroed(); for _ in 0..200 { if PeekMessageW(&mut m, 0, 0, 0, 1) == 0 { break; } DispatchMessageW(&m); } } }
+}
+
 /// The window is closed, but the relay in this program still has Claude at work (or other windows use it). It goes on without a window until that is done,
 /// says so, and then leaves by itself. Opening Hearth in the meantime uses this relay, so you see the work going on.
 pub fn finish_the_work(relay: &hearth_relay::relay::Relay, api: &std::sync::Arc<crate::api::Api>, dir: &Path) {
@@ -71,10 +88,12 @@ pub fn finish_the_work(relay: &hearth_relay::relay::Relay, api: &std::sync::Arc<
     let title = |id: &str| api.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().find(|s| s.id == id).map(|s| s.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "a chat".into());
     let set = |k: &str| crate::theme::read_sys(dir).settings[k].as_bool().unwrap_or(true);
     let mut before = working(); if before.is_empty() && !others() { return; }
+    #[cfg(windows)] left_over::take_away();
     if !before.is_empty() { let l: Vec<String> = before.iter().map(|i| title(i)).collect(); crate::app::notify("Claude keeps working", &format!("{}. Hearth closes by itself when it is done.", if l.len() < 3 { l.join(", ") } else { format!("{} chats", l.len()) })); }
     let mut asked: std::collections::HashSet<String> = api.st.lock().unwrap_or_else(|e| e.into_inner()).asks.iter().map(|a| a.req.clone()).collect(); let mut quiet = 0;
     loop {
         std::thread::sleep(std::time::Duration::from_secs(1));
+        #[cfg(windows)] left_over::answer();
         let now = working(); let seen = others();   // another window tells you what happens; without one, this does
         if !seen {
             for id in before.difference(&now) { if set("notifyDone") { crate::app::notify(&title(id), "Claude is done"); } }
