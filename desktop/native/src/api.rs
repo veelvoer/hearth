@@ -371,7 +371,7 @@ impl Api {
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
-                let res = (|| -> Result<(), String> {
+                let res = (|| -> Result<bool, String> {
                     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
                     let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
                     let tmp = std::env::temp_dir().join("hearth-update"); let _ = std::fs::create_dir_all(&tmp);
@@ -387,14 +387,11 @@ impl Api {
                         // the installer runs quietly, then the app starts again
                         std::process::Command::new("cmd").raw_arg(format!("/c start /wait \"\" \"{}\" /S && start \"\" \"{}\"", file.display(), exe.display())).creation_flags(0x0800_0000).spawn().map_err(|e| e.to_string())?;
                     } else {
-                        // the portable file: a small script puts the new one in place after this app has closed
-                        let bat = tmp.join("hearth-swap.bat");
-                        std::fs::write(&bat, swap_script(&file.to_string_lossy(), &exe.to_string_lossy())).map_err(|e| e.to_string())?;
-                        std::process::Command::new("cmd").args(["/c", &bat.to_string_lossy()]).creation_flags(0x0800_0000).spawn().map_err(|e| e.to_string())?;
+                        put_in_place(&file, &exe)?;   // the portable file
                     }
-                    Ok(())
+                    Ok(installed)
                 })();
-                match res { Ok(()) => { me.toast("Updating. Hearth restarts in a moment…"); std::thread::sleep(Duration::from_millis(600)); crate::clean_exit(); } Err(e) => me.toast(e) }
+                match res { Ok(installed) => { me.toast("Updating. Hearth restarts in a moment…"); std::thread::sleep(Duration::from_millis(600)); if installed { crate::clean_exit(); } me.toast(crate::window::start_again()); } Err(e) => me.toast(e) }
             }
             #[cfg(not(any(target_os = "linux", windows)))]
             { let _ = &ver; me.toast("Open the release page to update."); }
@@ -606,12 +603,13 @@ impl Api {
     }
 }
 
-/// Puts the new portable file in the place of the old one, once this app has really closed (it tries for 40 seconds, a second apart), and starts it.
-/// UTF-8, for a user name with an accent in the path; ping is the wait that also works without a window.
+/// The new program takes the place of the running one: Windows lets you rename a program that runs, not overwrite it. When anything fails, the old one is back.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn swap_script(new: &str, old: &str) -> String {
-    let (n, o) = (new.replace('%', "%%"), old.replace('%', "%%"));
-    format!("@echo off\r\nchcp 65001 >nul\r\nfor /l %%i in (1,1,40) do (move /y \"{n}\" \"{o}\" >nul 2>&1 && goto done & ping -n 2 127.0.0.1 >nul)\r\n:done\r\nstart \"\" \"{o}\"\r\n")
+fn put_in_place(new: &std::path::Path, exe: &std::path::Path) -> Result<(), String> {
+    let old = exe.with_extension("old"); let _ = std::fs::remove_file(&old);
+    std::fs::rename(exe, &old).map_err(|e| format!("The new version could not be put in place: {e}"))?;
+    if let Err(e) = std::fs::copy(new, exe) { let _ = std::fs::remove_file(exe); let _ = std::fs::rename(&old, exe); return Err(format!("The new version could not be put in place: {e}")); }
+    let _ = std::fs::remove_file(new); Ok(())
 }
 fn regex_like(name: &str) -> bool { name.contains("Write") || name.contains("Edit") }
 
@@ -714,5 +712,16 @@ mod follow_tests {
         let a = asked.lock().unwrap().clone();
         assert_eq!(a.len(), 2, "sent once, then followed: {a:?}"); assert!(a[1].contains("/sessions/s1/stream?from=3"), "{a:?}");
         assert_eq!(*seen.lock().unwrap(), "one two three"); assert!(st.lock().unwrap().unsent.is_none(), "the message is not given back as if it failed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test] fn an_update_takes_the_place_or_changes_nothing() {
+        let d = std::env::temp_dir().join(format!("hx-José-{}", std::process::id())); std::fs::create_dir_all(&d).unwrap(); let (new, exe) = (d.join("new.exe"), d.join("Hearth.exe"));
+        std::fs::write(&exe, "old").unwrap(); std::fs::write(&new, "new").unwrap(); super::put_in_place(&new, &exe).unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new"); assert!(!new.exists()); assert_eq!(std::fs::read_to_string(d.join("Hearth.old")).unwrap(), "old");
+        assert!(super::put_in_place(&new, &exe).is_err()); assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");   // the download is gone: what was there stays
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

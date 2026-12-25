@@ -51,10 +51,15 @@ pub fn start_again() -> String {
     crate::read::stop();
     if only().is_none() { let _ = std::fs::remove_file(crate::state_dir().join("running")); }
     #[cfg(unix)] { use std::os::unix::process::CommandExt; format!("Hearth could not restart: {}", c.exec()) }
-    #[cfg(not(unix))] { match c.spawn() { Ok(_) => std::process::exit(0), Err(e) => format!("Hearth could not restart: {e}") } }
+    #[cfg(not(unix))] { match c.env("HEARTH_AFTER", "1").spawn() { Ok(_) => std::process::exit(0), Err(e) => format!("Hearth could not restart: {e}") } }
 }
 /// Hearth before 1.60 started the new version first and left half a second later: the new one waits for that, or it would use a relay that is about to go.
-pub fn let_the_old_one_go() {
+pub fn let_the_old_one_go(port: u16) {
+    if cfg!(windows) { if let Ok(e) = std::env::current_exe() { let _ = std::fs::remove_file(e.with_extension("old")); } }   // what an update on Windows left behind
+    if std::env::var_os("HEARTH_AFTER").is_some() {   // started by one that is leaving (Windows cannot restart in place): its port is free in a moment
+        std::env::remove_var("HEARTH_AFTER"); let t = Instant::now();
+        while t.elapsed().as_millis() < 3000 && std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), std::time::Duration::from_millis(200)).is_ok() { std::thread::sleep(std::time::Duration::from_millis(50)); }
+    }
     #[cfg(target_os = "linux")] {
         if only().is_some() { return; }
         let p = unsafe { libc::getppid() }; let name = |p: i32| std::fs::read_to_string(format!("/proc/{p}/comm")).unwrap_or_default();

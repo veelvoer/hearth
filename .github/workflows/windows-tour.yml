@@ -27,6 +27,12 @@ jobs:
         shell: bash
         env: { GALLIUM_DRIVER: llvmpipe, PYTHONIOENCODING: utf-8 }
         run: python scripts/demo/win-tour.py winapp/Hearth.exe pictures
+      - name: An older Hearth updates itself to the newest release
+        shell: bash
+        env: { GH_TOKEN: '${{ github.token }}', PYTHONIOENCODING: utf-8 }
+        run: |
+          sed -i '0,/^version = .*/s//version = "1.59.9"/' desktop/native/Cargo.toml; (cd desktop/native && cargo build --release); cp desktop/native/target/release/hearth-native.exe older.exe
+          python scripts/demo/win-update.py 1.59.9 "$(gh release view -R veelvoer/hearth --json tagName -q .tagName | tr -d v)" pictures older.exe
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: windows-tour, path: pictures }

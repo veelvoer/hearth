@@ -11,6 +11,7 @@ def shot(n): ImageGrab.grab().save(os.path.join(out, n + '.png'))
 def procs(exe): return subprocess.run(['powershell', '-NoProfile', '-Command', f"(Get-Process | Where-Object {{ $_.Path -eq '{exe}' }} | Measure-Object).Count"], capture_output=True, text=True).stdout.strip()
 T = tempfile.mkdtemp(prefix='hx'); home = os.path.join(T, 'home'); data = os.path.join(T, 'data'); os.makedirs(data); subprocess.check_call([sys.executable, os.path.join(here, 'seed.py'), home])
 json.dump({'settings': {'seenVersion': '9.9.9', 'onboarded': True, 'setupDone': True, 'tourDone': True}, 'machines': []}, open(os.path.join(data, 'state.json'), 'w'))
+own = os.path.abspath(sys.argv[4]) if len(sys.argv) > 4 else ''   # a program of your own that says it is older: only that one is updated
 mesa = [os.path.join('winapp', f) for f in ('opengl32.dll', 'libgallium_wgl.dll')]
 def go(name, exe, want):
     for m in mesa: subprocess.call(['cmd', '/c', 'copy', '/y', os.path.abspath(m), os.path.dirname(exe)], stdout=subprocess.DEVNULL)
@@ -25,7 +26,8 @@ def go(name, exe, want):
 def sha_or(f):
     try: return sha(f)
     except OSError: return None
-d = os.path.join(T, 'José'); os.makedirs(d); exe = os.path.join(d, 'Hearth.exe'); os.replace(get(old, f'Hearth-{old}-portable.exe'), exe); go('portable', exe, sha(get(new, f'Hearth-{new}-portable.exe')))
+d = os.path.join(T, 'José'); os.makedirs(d); exe = os.path.join(d, 'Hearth.exe'); os.replace(own or get(old, f'Hearth-{old}-portable.exe'), exe); go('portable', exe, sha(get(new, f'Hearth-{new}-portable.exe')))
+if own: print('failed', bad); sys.exit(bad)
 subprocess.check_call([get(old, f'Hearth-{old}-win-x64.exe'), '/S']); time.sleep(5)
 found = [f for f in glob.glob(os.environ['LOCALAPPDATA'] + '/Hearth*/*.exe') if 'uninstall' not in f.lower()]; print(found); check('the installer puts it somewhere', bool(found))
 if found: go('installed', os.path.abspath(found[0]), None)

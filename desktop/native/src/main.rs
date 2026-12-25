@@ -142,7 +142,7 @@ fn main() -> eframe::Result {
     // the relay of this computer, inside the app (if one already runs here as a service, that one is used)
     let o = hearth_relay::relay::Opts { dir: dir.to_string_lossy().to_string(), port, host: "0.0.0.0".into(), name: Some(hearth_relay::util::hostname()), public_mode: false, projects_root: None, allow_bypass: true, allow_remote: false,
         self_update: false, relay_dir: String::new(), move_root: hearth_relay::util::home().join("projects").to_string_lossy().to_string(), seed_token: String::new(), voice: None };
-    window::let_the_old_one_go();
+    window::let_the_old_one_go(port);
     let mut port = port;
     // taken, but nobody answers there: another connection of this computer happens to use the port for a moment, or an old Hearth is just closing
     let mut first = rt.block_on(hearth_relay::boot::embedded(o.clone()));
