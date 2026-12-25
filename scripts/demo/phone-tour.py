@@ -81,6 +81,7 @@ def section(name, f):
 
 def first():
     sh('shell', 'am', 'start', '-n', PKG + '/.MainActivity'); time.sleep(6); shot('01-welcome')
+    if see('responding', 4): tap('Close app', must=False) or tap('Wait', must=False)   # the home screen of the emulator, not Hearth
     check('the first screen appears', see('Get started', 40)); tap('Get started'); check('a computer on the same network is found by itself', see('Desk computer', 70)); shot('02-connect'); swipe(); shot('02b-connect-down'); swipe(False)
     link('hearth://pair?url=' + URL + '&token=' + KEY + '&name=Home%20server'); check('a link asks before it adds a server', see('Add this computer?')); shot('03-pair-confirm')
     any_tap('Add this computer', 'Add computer', 'Add', 'Add it'); time.sleep(3); shot('04-after-pair')
