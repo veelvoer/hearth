@@ -19,7 +19,7 @@ mod script;
 mod modui;
 mod connect;
 mod md;
-mod phone;
+mod phone; mod read;
 mod signin;
 mod svg;
 mod theme;
@@ -74,17 +74,16 @@ extern "C" fn on_term(sig: libc::c_int, info: *mut libc::siginfo_t, _: *mut libc
     let num = |mut v: i64, out: &mut [u8; 20]| -> usize { let mut t = [0u8; 20]; let mut k = 0; if v == 0 { t[0] = b'0'; k = 1; } while v > 0 { t[k] = b'0' + (v % 10) as u8; v /= 10; k += 1; } for i in 0..k { out[i] = t[k - 1 - i]; } k };
     let mut d = [0u8; 20];
     put(b"exit on signal "); let k = num(sig as i64, &mut d); put(&d[..k]); put(b" from pid "); let k = num(from as i64, &mut d); put(&d[..k]); put(b"\n");
-    let mut p = [0u8; 512];
-    let dir = hearth_relay::util::home().join(".cache/hearth-native"); let b = dir.join("running"); let b = b.as_os_str().as_encoded_bytes();
-    let l = dir.join("exits.log"); let lb = l.as_os_str().as_encoded_bytes();
-    if b.len() < 500 && lb.len() < 500 {
-        let mut q = [0u8; 512]; q[..lb.len()].copy_from_slice(lb);
-        unsafe { let fd = libc::open(q.as_ptr() as *const libc::c_char, libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND, 0o600); if fd >= 0 { libc::write(fd, line.as_ptr() as *const libc::c_void, n); libc::close(fd); } }
-        p[..b.len()].copy_from_slice(b);
-        unsafe { libc::unlink(p.as_ptr() as *const libc::c_char); libc::_exit(0); }
-    }
+    // nothing here may allocate: the signal can come in the middle of a malloc, and a second one would wait for the first for ever
+    // (the app then never closed and kept its port). The paths were made at start.
+    if let Some((running, exits)) = EXITS.get() { unsafe {
+        let fd = libc::open(exits.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND, 0o600); if fd >= 0 { libc::write(fd, line.as_ptr() as *const libc::c_void, n); libc::close(fd); }
+        libc::unlink(running.as_ptr());
+    } }
     unsafe { libc::_exit(0); }
 }
+#[cfg(unix)]
+static EXITS: std::sync::OnceLock<(std::ffi::CString, std::ffi::CString)> = std::sync::OnceLock::new();
 #[cfg(unix)]
 static FATAL: std::sync::OnceLock<(std::ffi::CString, String)> = std::sync::OnceLock::new();
 #[cfg(unix)]
@@ -99,6 +98,8 @@ extern "C" fn on_fatal(sig: libc::c_int) {
 }
 fn install_crash_log() {
     #[cfg(unix)] unsafe {
+        let c = |f: &str| std::ffi::CString::new(hearth_relay::util::home().join(".cache/hearth-native").join(f).as_os_str().as_encoded_bytes()).unwrap_or_default();
+        let _ = EXITS.set((c("running"), c("exits.log")));
         for s in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] { let mut a: libc::sigaction = std::mem::zeroed(); a.sa_sigaction = on_term as usize; a.sa_flags = libc::SA_SIGINFO; libc::sigaction(s, &a, std::ptr::null_mut()); }
         let _ = FATAL.set((std::ffi::CString::new(state_dir().join("crash.log").as_os_str().as_encoded_bytes()).unwrap_or_default(), format!("--- fatal signal · Hearth {}\n", env!("CARGO_PKG_VERSION"))));
         for s in [libc::SIGSEGV, libc::SIGBUS, libc::SIGABRT, libc::SIGILL] { let mut a: libc::sigaction = std::mem::zeroed(); a.sa_sigaction = on_fatal as usize; a.sa_flags = libc::SA_ONSTACK; libc::sigaction(s, &a, std::ptr::null_mut()); }
@@ -127,6 +128,7 @@ fn window_icon() -> eframe::egui::IconData {
 /// Is there a Hearth on this port that answers (and takes this key)?
 fn answers(port: u16, path: &str, token: &str) -> bool { ureq::get(&format!("http://127.0.0.1:{port}{path}")).set("Authorization", &format!("Bearer {token}")).timeout(std::time::Duration::from_secs(3)).call().map(|r| r.status() == 200).unwrap_or(false) }
 
+fn health(port: u16) -> bool { ureq::get(&format!("http://127.0.0.1:{port}/health")).timeout(std::time::Duration::from_millis(1200)).call().map(|r| r.status() == 200).unwrap_or(false) }
 fn main() -> eframe::Result {
     let argv: Vec<String> = std::env::args().collect();
     // Claude starts this program for its ask_user tool, every time a chat runs: it must not touch the crash marker or signal handlers of the real app
@@ -143,12 +145,13 @@ fn main() -> eframe::Result {
     let mut port = port;
     // taken, but nobody answers there: another connection of this computer happens to use the port for a moment, or an old Hearth is just closing
     let mut first = rt.block_on(hearth_relay::boot::embedded(o.clone()));
-    for _ in 0..12 { if !matches!(first, Err((true, _))) || answers(port, "/health", "") { break; } std::thread::sleep(std::time::Duration::from_millis(250)); first = rt.block_on(hearth_relay::boot::embedded(o.clone())); }
+    let mut alive = false; let t0 = std::time::Instant::now();   // at most a few seconds in all: a program that hangs on the port must not keep the window away
+    while t0.elapsed().as_millis() < 3000 { if !matches!(first, Err((true, _))) { break; } alive = health(port); if alive { break; } std::thread::sleep(std::time::Duration::from_millis(250)); first = rt.block_on(hearth_relay::boot::embedded(o.clone())); }
     let token = match first {
         Ok(r) => r.token.clone(),
         Err((_, why)) => {
             let find = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|j| j.get("token").and_then(|x| x.as_str()).map(|s| s.to_string()));
-            match find(hearth_relay::util::home().join(".config/hearth-node/relay.json")).or_else(|| find(dir.join("relay.json"))).or_else(|| std::env::var("HEARTH_TOKEN").ok()).filter(|t| answers(port, "/status", t)) {
+            match find(hearth_relay::util::home().join(".config/hearth-node/relay.json")).or_else(|| find(dir.join("relay.json"))).or_else(|| std::env::var("HEARTH_TOKEN").ok()).filter(|t| alive && answers(port, "/status", t)) {
                 Some(t) => t,
                 None => {
                     // the port is used by another program (for example the web-based Hearth): start this computer's relay on the next free port

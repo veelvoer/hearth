@@ -177,7 +177,7 @@ impl App {
         if ver != self.seen_ver || sd != self.sys_dark || nsig != self.mods_sig {
             self.seen_ver = ver; self.sys_dark = sd; self.mods_sig = nsig;
             let nt = self.make_tokens(sd); if nt != self.t { self.t = nt; theme::apply(ctx, &nt); }
-            ctx.set_zoom_factor(nat["text-scale"].as_f64().unwrap_or(1.0) as f32);
+            ctx.set_zoom_factor((nat["text-scale"].as_f64().unwrap_or(1.0) * self.setting("textScale").as_f64().unwrap_or(1.0)).clamp(0.7, 2.0) as f32);
         }
         let t = self.t;
         self.api.tab.store(match self.tab { Tab::Home => 1, Tab::History => 2, Tab::Settings => 3, Tab::Chats => 0 }, Ordering::Relaxed);
@@ -332,8 +332,11 @@ impl App {
         if let Some((text, at)) = toast {
             let el = at.elapsed().as_secs_f32(); let (p, out) = if t.motion { (ui::ease(el), ((el - 3.8) / 0.2).clamp(0.0, 1.0)) } else { (1.0, 0.0) }; let a = p * (1.0 - out);
             let rise = (1.0 - p) * 8.0; let up = if self.tab == Tab::Chats { -150.0 } else { -28.0 };   // above the message box
-            egui::Area::new(Id::new("toast")).order(egui::Order::Tooltip).anchor(Align2::CENTER_BOTTOM, vec2(0.0, up + rise)).interactable(false).show(ctx, |ui| {
-                egui::Frame::none().fill(t.on_surface.gamma_multiply(a)).rounding(Rounding::same(12.0)).inner_margin(egui::Margin::symmetric(16.0, 11.0)).show(ui, |ui| { ui.label(RichText::new(text).color(t.surface.gamma_multiply(a))); });
+            // each text its own size: a short text after a long one (or the other way round) kept the old width and broke in the wrong place
+            let wrap = (ctx.screen_rect().width() - 80.0).clamp(160.0, 560.0);   // not inside fonts(): that holds the lock screen_rect needs
+            let g = ctx.fonts(|f| f.layout(text.clone(), egui::FontId::proportional(14.0), t.surface.gamma_multiply(a), wrap));
+            egui::Area::new(Id::new(("toast", &text))).order(egui::Order::Tooltip).anchor(Align2::CENTER_BOTTOM, vec2(0.0, up + rise)).interactable(false).show(ctx, |ui| {
+                egui::Frame::none().fill(t.on_surface.gamma_multiply(a)).rounding(Rounding::same(12.0)).inner_margin(egui::Margin::symmetric(16.0, 11.0)).show(ui, |ui| { let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover()); ui.painter().galley(r.min, g.clone(), t.surface); });
             });
             if p < 1.0 || el > 3.75 { ctx.request_repaint(); } else { ctx.request_repaint_after(std::time::Duration::from_secs_f32((3.8 - el).max(0.01))); }   // every frame while it moves, none while it stands
         }

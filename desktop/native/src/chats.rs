@@ -560,7 +560,10 @@ impl App {
             "tool" => {}
             "meta" if m.text == "You stopped Claude here." => { ui.label(ui::muted(&t, &m.text, 13.0)); }
             _ if m.text.contains(" output · ") && m.text.lines().count() == 1 => { ui.label(ui::muted(&t, &m.text, 12.5)); }   // the tokens of an answer
-            _ => { md::render(ui, &m.text, &t); if (last_words && m.ts > 0.0 || !foot.is_empty()) && !m.text.contains(" output · ") { let when = if m.ts > 0.0 && self.nm_b("timestamps") != Some(false) { clock(m.ts) } else { String::new() }; let line = [when.as_str(), foot].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join("  ·  "); ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 4.0; ui.label(ui::muted(&t, &line, 12.0)); if ui::icon_text(ui, &t, "copy", "Copy", false).on_hover_text("Copy this answer").clicked() { ui.ctx().copy_text(m.text.clone()); self.api.toast("Answer copied."); } }); } }
+            _ => { md::render(ui, &m.text, &t); if (last_words && m.ts > 0.0 || !foot.is_empty()) && !m.text.contains(" output · ") { let when = if m.ts > 0.0 && self.nm_b("timestamps") != Some(false) { clock(m.ts) } else { String::new() }; let line = [when.as_str(), foot].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join("  ·  "); ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 4.0; ui.label(ui::muted(&t, &line, 12.0)); if ui::icon_text(ui, &t, "copy", "Copy", false).on_hover_text("Copy this answer").clicked() { ui.ctx().copy_text(m.text.clone()); self.api.toast("Answer copied."); }
+                if last_words && crate::read::can() { let on = crate::read::reading(crate::read::key(&m.text));
+                    if ui::icon_text(ui, &t, if on { "stop" } else { "volume" }, if on { "Stop reading" } else { "Read aloud" }, on).clicked() { if let Err(e) = crate::read::toggle(&m.text) { self.api.toast(&e); } }
+                    if on { ui.ctx().request_repaint_after(std::time::Duration::from_millis(400)); } } }); } }
         }
     }
 
@@ -861,7 +864,9 @@ impl App {
             ui::centered_text(ui, RichText::new("What should Claude do?").font(ui::medium(36.0)).color(t.on_surface)); ui.add_space(18.0);
         }); });
         // the box stands right under the question, in a fixed place: you can type at once, and no choice below ever moves it
-        self.composer(ui, "", false); ui.add_space(18.0);
+        self.composer(ui, "", false);
+        if let Some((line, near)) = self.limits_line() { ui.add_space(8.0); ui::centered_text(ui, RichText::new(line).size(12.5).color(if near { t.error } else { t.on_variant })); }
+        ui.add_space(18.0);
         ui.horizontal(|ui| { ui.add_space((full - w) / 2.0); ui.vertical(|ui| { ui.set_width(w);
             if linked {   // where Claude works: here, on the server, or on another computer of yours
                 let me = crate::settings::hostname(); let comps = self.d("hubcomps"); let mut wh: Vec<(String, String, bool)> = vec![("This computer".into(), "".into(), true)];
@@ -904,6 +909,12 @@ impl App {
         });
     }
 
+    /// What is left before you begin: how much of the 5-hour session and the week is used, and when the session starts again.
+    fn limits_line(&self) -> Option<(String, bool)> {
+        let (sess, week) = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); (st.session.clone(), st.week.clone()) };
+        limits_words(sess.as_ref(), week.as_ref(), chrono::Utc::now().timestamp_millis() as f64)
+    }
+
     /// "Separate branch" for a new chat in a git project: its own copy of the project on a new branch.
     fn branch_picker(&mut self, ui: &mut Ui, w: f32, srv: bool) {
         let t = self.t; let cwd = self.new_cwd.clone(); let key = format!("branches_{}{cwd}", if srv { "srv:" } else { "" }); let d = self.d(&key);
@@ -927,6 +938,13 @@ impl App {
         }).response.rect;
         let _ = r;
     }
+}
+fn limits_words(sess: Option<&crate::api::Limit>, week: Option<&crate::api::Limit>, now: f64) -> Option<(String, bool)> {
+    let pct = |l: &crate::api::Limit| if l.resets > 0.0 && l.resets < now { 0.0 } else { l.pct };
+    let mut out = vec![]; let mut near = false;
+    if let Some(l) = sess { let p = pct(l); near |= p >= 90.0; out.push(if p > 0.0 && l.resets > now { format!("Session {p:.0}% used, starts again at {}", ui::time_of(l.resets, false)) } else { format!("Session {p:.0}% used") }); }
+    if let Some(l) = week { let p = pct(l); near |= p >= 90.0; out.push(format!("Week {p:.0}% used")); }
+    (!out.is_empty()).then(|| (out.join("  ·  "), near))
 }
 /// The chat while Claude works on it: what was there up to your message, then the live answer. The chat file already holds a part of that answer;
 /// showing both would show it twice, so everything after your message comes from the live run.
@@ -1095,6 +1113,12 @@ fn footer_secs(text: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    #[test] fn the_line_with_what_is_left() {
+        let l = |pct, resets| crate::api::Limit { pct, resets };
+        assert_eq!(super::limits_words(None, None, 5.0), None);
+        assert_eq!(super::limits_words(Some(&l(80.0, 1.0)), Some(&l(12.4, 99.0)), 5.0), Some(("Session 0% used  ·  Week 12% used".into(), false)));   // a session that is over counts as empty
+        assert!(super::limits_words(Some(&l(93.0, 99.0)), None, 5.0).unwrap().1);
+    }
     use super::*;
     #[test]
     fn a_big_chat_left_alone_warns_before_you_send() {

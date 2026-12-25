@@ -12,6 +12,10 @@ impl App {
     // ───────── keyboard ─────────
     /// Ctrl+K: the chat search. Ctrl+1 to 4: Chats, Home, History, Settings.
     pub fn shortcuts(&mut self, ctx: &egui::Context) {
+        // Ctrl and +, - or 0: the size of everything, kept for the next time (egui's own zoom forgets it)
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        let step = ctx.input(|i| { if !i.modifiers.command { return None; } let k = |k| i.num_presses(k) as i64; let d = k(egui::Key::Plus) + k(egui::Key::Equals) - k(egui::Key::Minus); if d != 0 { Some(d) } else if i.key_pressed(egui::Key::Num0) { Some(0) } else { None } });
+        if let Some(d) = step { let now = self.setting("textScale").as_f64().unwrap_or(1.0); let v = if d == 0 { 1.0 } else { ((now * 10.0).round() + d as f64).clamp(8.0, 16.0) / 10.0 }; if v != now { self.set_setting("textScale", serde_json::json!(v)); } self.api.toast(&format!("Text size {:.0}%", v * 100.0)); }
         let (k, n1, n2, n3, n4) = ctx.input(|i| (i.modifiers.command && i.key_pressed(egui::Key::K), i.modifiers.command && i.key_pressed(egui::Key::Num1), i.modifiers.command && i.key_pressed(egui::Key::Num2), i.modifiers.command && i.key_pressed(egui::Key::Num3), i.modifiers.command && i.key_pressed(egui::Key::Num4)));
         if n1 { self.tab = Tab::Chats; } if n2 { self.tab = Tab::Home; } if n3 { self.tab = Tab::History; } if n4 { self.tab = Tab::Settings; }
         if k { let on = self.val("pal_open").is_empty(); if on { self.form.insert("pal_open".into(), "1".into()); self.form.remove("pal_q"); } else { self.form.remove("pal_open"); } }

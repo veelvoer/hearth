@@ -336,6 +336,10 @@ impl App {
                 ui::button(ui, &t, "Primary button", Kind::Filled, true);
             });
             ui.add_space(14.0);
+            ui.label(ui::label_m(&t, "Text size", 13.0).color(t.on_variant)); ui.add_space(4.0);
+            let size = self.setting("textScale").as_f64().unwrap_or(1.0);
+            ui.horizontal(|ui| { for (k, l) in [(0.9, "Small"), (1.0, "Normal"), (1.2, "Large"), (1.4, "Very large")] { if ui::chip(ui, &t, l, (size - k).abs() < 0.01).clicked() { self.set_setting("textScale", json!(k)); } } });
+            ui.add_space(14.0);
             ui.label(ui::label_m(&t, "Width of the chat", 13.0).color(t.on_variant)); ui.add_space(4.0);
             let wide = self.setting("chatWide").as_str().unwrap_or("").to_string();
             ui.horizontal(|ui| { for (k, l) in [("", "Normal"), ("wide", "Wide"), ("full", "Whole window")] { if ui::chip(ui, &t, l, wide == k).clicked() { self.set_setting("chatWide", json!(k)); } } });
@@ -356,7 +360,7 @@ impl App {
         self.support_card(ui); self.gap(ui); let t = self.t; let k = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
             ui::card_head(ui, &t, "terminal", "Keys", "");
-            for (key, what) in [(format!("{k}+N"), "New chat"), (format!("{k}+K"), "Go to a chat or a page by its name"), (format!("{k}+F"), "Find in the open chat; press again to search all chats"), (format!("{k}+1 to 4"), "Chats, Home, History, Settings"), ("Alt+Up, Alt+Down".into(), "From one of your messages to the next"), ("Up, in an empty box".into(), "What you said before"), ("Esc, twice".into(), "Stop Claude"), ("Shift+Enter".into(), "A new line")] {
+            for (key, what) in [(format!("{k}+N"), "New chat"), (format!("{k}+K"), "Go to a chat or a page by its name"), (format!("{k}+F"), "Find in the open chat; press again to search all chats"), (format!("{k}+1 to 4"), "Chats, Home, History, Settings"), ("Alt+Up, Alt+Down".into(), "From one of your messages to the next"), ("Up, in an empty box".into(), "What you said before"), ("Esc, twice".into(), "Stop Claude"), ("Shift+Enter".into(), "A new line"), (format!("{k} and +, - or 0"), "Bigger, smaller or normal text")] {
                 ui::row2(ui, 190.0, |ui| { ui.label(RichText::new(what).size(14.0).color(t.on_surface)); }, |ui| { ui.label(RichText::new(key).font(ui::medium(13.0)).color(t.on_variant)); }); ui.add_space(6.0);
             }
         });
