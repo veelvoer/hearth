@@ -105,6 +105,7 @@ def during():
     if not field(): return fail('no message box')
     typ('in steps and a long dev server'); tap('Send'); time.sleep(1.5)
     if field(): typ('use a round box'); tap('Tell Claude now'); time.sleep(.4); shot('28-said-during')
+    check('the words show while Claude writes them', see('I will look at the list', 6))
     check('a word during the work reaches Claude', see('And as you said', 30)); back(); time.sleep(1); shot('28b-answered')
     check('what still runs is shown, and the chat is not working', see('Still running', 15) and not find('Tell Claude now')); shot('28c-still-running')
     tap('Stop'); time.sleep(2.5); check('Stop ends it', not find('Still running', False))
