@@ -1,5 +1,5 @@
 # The update on a real Windows: an older release, "Update now", and the new version must come back. python win-update.py <old version> <new version> <folder for pictures>
-import glob, hashlib, json, os, subprocess, sys, tempfile, time, urllib.request
+import shutil, glob, hashlib, json, os, subprocess, sys, tempfile, time, urllib.request
 import pyautogui, pygetwindow
 from PIL import ImageGrab
 old, new, out = sys.argv[1:4]; os.makedirs(out, exist_ok=True); here = os.path.dirname(os.path.abspath(__file__)); bad = 0; pyautogui.FAILSAFE = False
@@ -26,7 +26,7 @@ def go(name, exe, want):
 def sha_or(f):
     try: return sha(f)
     except OSError: return None
-d = os.path.join(T, 'José'); os.makedirs(d); exe = os.path.join(d, 'Hearth.exe'); os.replace(own or get(old, f'Hearth-{old}-portable.exe'), exe); go('portable', exe, sha(get(new, f'Hearth-{new}-portable.exe')))
+d = os.path.join(T, 'José'); os.makedirs(d); exe = os.path.join(d, 'Hearth.exe'); shutil.copyfile(own or get(old, f'Hearth-{old}-portable.exe'), exe); go('portable', exe, sha(get(new, f'Hearth-{new}-portable.exe')))
 if own: print('failed', bad); sys.exit(bad)
 subprocess.check_call([get(old, f'Hearth-{old}-win-x64.exe'), '/S']); time.sleep(5)
 found = [f for f in glob.glob(os.environ['LOCALAPPDATA'] + '/Hearth*/*.exe') if 'uninstall' not in f.lower()]; print(found); check('the installer puts it somewhere', bool(found))
