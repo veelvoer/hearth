@@ -1371,7 +1371,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-native"
-version = "1.60.1"
+version = "1.60.2"
 dependencies = [
  "chrono",
  "eframe",
@@ -1390,7 +1390,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-relay"
-version = "1.60.1"
+version = "1.60.2"
 dependencies = [
  "axum",
  "base64 0.22.1",

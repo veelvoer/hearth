@@ -360,7 +360,7 @@ impl App {
         self.support_card(ui); self.gap(ui); let t = self.t; let k = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
             ui::card_head(ui, &t, "terminal", "Keys", "");
-            for (key, what) in [(format!("{k}+N"), "New chat"), (format!("{k}+K"), "Go to a chat or a page by its name"), (format!("{k}+F"), "Find in the open chat; press again to search all chats"), (format!("{k}+1 to 4"), "Chats, Home, History, Settings"), ("Alt+Up, Alt+Down".into(), "From one of your messages to the next"), ("Up, in an empty box".into(), "What you said before"), ("Esc, twice".into(), "Stop Claude"), ("Shift+Enter".into(), "A new line"), (format!("{k} and +, - or 0"), "Bigger, smaller or normal text")] {
+            for (key, what) in [(format!("{k}+N"), "New chat"), (format!("{k}+K"), "Go to a chat or a page by its name"), (format!("{k}+F"), "Find in the open chat; press again to search all chats"), (format!("{k}+1 to 4"), "Chats, Home, History, Settings"), ("Alt+Up, Alt+Down".into(), "From one of your messages to the next"), ("Up, in an empty box".into(), "What you said before"), ("Esc, twice".into(), "Stop Claude"), ("Just type".into(), "Goes into the message"), ("Shift+Enter".into(), "A new line"), (format!("{k} and +, - or 0"), "Bigger, smaller or normal text")] {
                 ui::row2(ui, 190.0, |ui| { ui.label(RichText::new(what).size(14.0).color(t.on_surface)); }, |ui| { ui.label(RichText::new(key).font(ui::medium(13.0)).color(t.on_variant)); }); ui.add_space(6.0);
             }
         });
