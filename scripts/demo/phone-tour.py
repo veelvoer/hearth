@@ -105,8 +105,8 @@ def during():
     tab('Chats'); tap('Rename the settings page', False, 2); time.sleep(1)
     if not field(): return fail('no message box')
     typ('slow and in steps with a long dev server'); tap('Send'); time.sleep(1.5)
-    if field(): typ('use a round box'); tap('Tell Claude now'); time.sleep(.4); shot('28-said-during')
-    check('the words show while Claude writes them', see('I will look at the list', 40) and bool(find('Claude reads it after this step', False)))
+    if field(): typ('use a round box'); tap('Tell Claude now'); check('what you say during the work waits for the next step', see('Claude reads it after this step', 6)); shot('28-said-during')
+    check('the words show while Claude writes them', see('I will look at the list', 40))
     check('a word during the work reaches Claude', see('And as you said', 30)); back(); time.sleep(1); shot('28b-answered')
     check('what still runs is shown, and the chat is not working', see('Still running', 15) and not find('Tell Claude now')); shot('28c-still-running')
     tap('Stop'); time.sleep(2.5); check('Stop ends it', not find('Still running', False))
@@ -160,7 +160,7 @@ def light():
     for t in ('Chats', 'Home', 'History', 'Settings'): tab(t); time.sleep(2); shot('85-light-' + t.lower())
     tab('Chats'); tap('Why is the export so slow', False, 2); time.sleep(2); shot('86-light-chat'); sh('shell', 'cmd', 'uimode', 'night', 'yes'); time.sleep(2)
 def offline():
-    sh('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable'); time.sleep(12); tab('Chats'); shot('90-offline-chats'); check('chats stay in the list without internet', bool(find('Fix login form', False))); tap('Why is the export so slow', False, 2, must=False); time.sleep(3); shot('92-offline-chat'); check('a chat opened before can be read without internet', see('progress bar', 5)); tab('Home'); shot('91-offline-home'); sh('shell', 'cmd', 'connectivity', 'airplane-mode', 'disable'); time.sleep(10)
+    sh('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable'); time.sleep(12); tab('Chats'); shot('90-offline-chats'); check('chats stay in the list without internet', bool(find('Fix login form', False))); tap('Why is the export so slow', False, 2, must=False); time.sleep(3); shot('92-offline-chat'); check('a chat opened before can be read without internet', see('all passing', 8)); tab('Home'); shot('91-offline-home'); sh('shell', 'cmd', 'connectivity', 'airplane-mode', 'disable'); time.sleep(10)
 def code():
     import json, urllib.request
     t = json.load(open(os.environ['RUNNER_TEMP'] + '/lan/data/relay.json'))['token']
