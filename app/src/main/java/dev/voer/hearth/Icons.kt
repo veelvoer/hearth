@@ -47,7 +47,7 @@ val LocalIconAlign = androidx.compose.runtime.compositionLocalOf<Alignment> { Al
 @Composable
 fun InfoDot(title: String, text: String) {
     var open by remember { mutableStateOf(false) }
-    Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).clickable { open = true }, contentAlignment = LocalIconAlign.current) { Glyph("info", 20.dp) }
+    Box(Modifier.size(48.dp).clip(Rounded(50)).clickable { open = true }, contentAlignment = LocalIconAlign.current) { Glyph("info", 20.dp) }
     if (open) AlertDialog(onDismissRequest = { open = false }, confirmButton = { TextAction("Got it") { open = false } }, title = { Txt(title, T.h2) }, text = { Txt(text, T.body) },
         containerColor = MaterialTheme.colorScheme.surfaceVariant)
 }
@@ -55,7 +55,7 @@ fun InfoDot(title: String, text: String) {
 /** A card heading: icon, title and the (i). */
 @Composable
 fun Head(icon: String, title: String, tip: String? = null, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}) =
-    Row(modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {   // at least 40dp, so the text under a heading never touches it
+    Row(modifier.fillMaxWidth().spot(title, Rounded(8.dp), LocalCardLit.current).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {   // at least 40dp, so the text under a heading never touches it
         if (Fx.m3) { Glyph(icon, 22.dp, MaterialTheme.colorScheme.primary); Spacer(Modifier.width(14.dp)); Txt(title, T.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), modifier = Modifier.weight(1f)) } else { Glyph(icon, 18.dp); Spacer(Modifier.width(8.dp)); Label(title, Modifier.weight(1f)) }
         androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterEnd) {   // everything at the right end hugs the right edge
             if (tip != null) { InfoDot(title, tip); Spacer(Modifier.width(8.dp)) }
@@ -66,7 +66,7 @@ fun Head(icon: String, title: String, tip: String? = null, modifier: Modifier = 
 /** A button that is only an icon: just for back, close, send, attach, microphone and the like; everything else says what it does ([TextAction]). */
 @Composable
 fun IconAction(glyph: String, desc: String, align: Alignment = LocalIconAlign.current, size: Dp = 48.dp, onClick: () -> Unit) =
-    Box(Modifier.size(size).clip(RoundedCornerShape(50)).clickable(onClick = onClick, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = desc).semantics { contentDescription = desc }, contentAlignment = align) { MorphGlyph(glyph, 24.dp, MaterialTheme.colorScheme.primary) }
+    Box(Modifier.size(size).clip(Rounded(50)).clickable(onClick = onClick, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = desc).semantics { contentDescription = desc }, contentAlignment = align) { MorphGlyph(glyph, 24.dp, MaterialTheme.colorScheme.primary) }
 
 /** The icon in front of a button's words, only where everybody knows it. The words are always there. */
 val ACTION_ICONS = mapOf(

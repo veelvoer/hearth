@@ -38,8 +38,8 @@ fun AttachedRow(paths: List<String>) {
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         paths.forEach { p ->
             val b = Thumbs.map[p]
-            if (b != null) Image(b.asImageBitmap(), p.substringAfterLast('/'), Modifier.size(96.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
-            else Row(Modifier.clip(RoundedCornerShape(10.dp)).background(softFill()).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (b != null) Image(b.asImageBitmap(), p.substringAfterLast('/'), Modifier.size(96.dp).clip(Rounded(12.dp)), contentScale = ContentScale.Crop)
+            else Row(Modifier.clip(Rounded(10.dp)).background(softFill()).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Glyph("clip", 16.dp, androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.width(6.dp)); Txt(p.substringAfterLast('/').takeLast(28), T.small)
             }
         }

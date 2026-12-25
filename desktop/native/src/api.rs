@@ -434,10 +434,38 @@ impl Api {
         });
     }
     /// The mods of this computer, with what each asks of the native app (read from the file itself, so an older relay works too).
+    /// The phone reads its mods from the server, and yours are made on this computer: the ones that change colours, corners, text and the like go there too,
+    /// with their switch. Only what changed since the last time is sent, so what you change or delete on the phone stays that way.
+    fn share_mods(&self, v: &Value) {
+        static NOT_BEFORE: Mutex<Option<Instant>> = Mutex::new(None);
+        let (hub, _) = self.hub(); if hub == self.base || !v["mods"].is_array() { return; }
+        if NOT_BEFORE.lock().unwrap_or_else(|e| e.into_inner()).map(|t| t > Instant::now()).unwrap_or(false) { return; }
+        let file = self.dir.join("mods-shared.json"); let mut all: Value = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}));
+        let mut sent = all.get(&hub).and_then(|x| x.as_object()).cloned().unwrap_or_default();
+        let todo = mods_to_share(&arr(&v["mods"]), &sent); if todo.is_empty() { return; }
+        let wait = || *NOT_BEFORE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + Duration::from_secs(60));
+        let Ok(there) = self.hcall("GET", "/mods?full=1", None) else { wait(); return };
+        for (id, what) in todo {
+            let before = sent.get(&id).cloned();
+            let r = match &what {
+                Share::Gone => { sent.remove(&id); self.hcall("POST", "/mods", Some(json!({"id": id, "delete": true}))) }
+                Share::Switch(on, mark) => { sent.insert(id.clone(), json!(mark)); self.hcall("POST", "/mods", Some(json!({"id": id, "enabled": on}))) }
+                Share::Whole(on, mark) => {
+                    let known = sent.contains_key(&id); sent.insert(id.clone(), json!(mark));
+                    if !known && arr(&there["mods"]).iter().any(|m| s(m, "id") == id) { continue; }   // the server has its own mod of that name: it stays
+                    let Ok(t) = self.call("GET", &format!("/mods/{id}"), None) else { continue };
+                    self.hcall("POST", "/mods", Some(json!({"import": s(&t, "text")}))).and_then(|_| self.hcall("POST", "/mods", Some(json!({"id": id, "enabled": on}))))
+                }
+            };
+            if r.is_err() { match before { Some(x) => { sent.insert(id, x); } None => { sent.remove(&id); } } wait(); break; }   // tried again later
+        }
+        all[&hub] = Value::Object(sent); let _ = hearth_relay::util::write_atomic_private(&file, all.to_string().as_bytes());
+    }
     pub fn load_mods(&self) {
         let mut v = match self.call("GET", "/mods?full=1", None) { Ok(v) => v, Err(e) => { self.put("mods", json!({"_error": e})); return; } };
         if let Some(list) = v.get_mut("mods").and_then(|l| l.as_array_mut()) { for m in list { let id = s(m, "id");
-            if let Ok(t) = self.call("GET", &format!("/mods/{id}"), None) { let nat = parse_native(&s(&t, "text")); m["hasNative"] = json!(!nat.is_null()); m["native"] = nat; m["script"] = json!(crate::script::section(&s(&t, "text"), "script")); } } }
+            if let Ok(t) = self.call("GET", &format!("/mods/{id}"), None) { let nat = parse_native(&s(&t, "text")); m["hasNative"] = json!(!nat.is_null()); m["native"] = nat; m["mark"] = json!(hearth_relay::util::sha256_hex(s(&t, "text").as_bytes())[..16]); m["script"] = json!(crate::script::section(&s(&t, "text"), "script")); } } }
+        self.share_mods(&v);
         self.put("mods", v);
     }
     /// The support desk (sign in with an emailed code, requests, answers).
@@ -603,6 +631,17 @@ impl Api {
     }
 }
 
+/// What has to happen with a mod on the server: all of it, only its switch, or it is gone here.
+#[derive(Debug, PartialEq)]
+enum Share { Whole(bool, String), Switch(bool, String), Gone }
+fn mods_to_share(here: &[Value], sent: &serde_json::Map<String, Value>) -> Vec<(String, Share)> {
+    let mut out = vec![];
+    for m in here { let (id, on, mark) = (s(m, "id"), b(m, "enabled"), s(m, "mark")); if mark.is_empty() || !(b(m, "hasNative") || b(m, "hasPhone")) { continue; }
+        let now = format!("{mark}{}", if on { "+" } else { "-" });
+        match sent.get(&id).and_then(|x| x.as_str()) { Some(x) if x == now => {} Some(x) if x.starts_with(&mark) => out.push((id, Share::Switch(on, now))), _ => out.push((id, Share::Whole(on, now))) } }
+    for id in sent.keys() { if !here.iter().any(|m| s(m, "id") == *id) { out.push((id.clone(), Share::Gone)); } }
+    out
+}
 /// The new program takes the place of the running one: Windows lets you rename a program that runs, not overwrite it. When anything fails, the old one is back.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn put_in_place(new: &std::path::Path, exe: &std::path::Path) -> Result<(), String> {
@@ -717,6 +756,13 @@ mod follow_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test] fn only_what_changed_goes_to_the_server() {
+        use super::{mods_to_share, Share}; use serde_json::json;
+        let here = vec![json!({"id": "a", "enabled": true, "mark": "11", "hasNative": true}), json!({"id": "b", "enabled": false, "mark": "22", "hasPhone": true}), json!({"id": "web", "enabled": true, "mark": "33"})];
+        let none = serde_json::Map::new(); assert_eq!(mods_to_share(&here, &none), vec![("a".into(), Share::Whole(true, "11+".into())), ("b".into(), Share::Whole(false, "22-".into()))]);
+        let sent = json!({"a": "11-", "b": "22-", "old": "9+"}); assert_eq!(mods_to_share(&here, sent.as_object().unwrap()), vec![("a".into(), Share::Switch(true, "11+".into())), ("old".into(), Share::Gone)]);
+        let sent = json!({"a": "10+", "b": "22-"}); assert_eq!(mods_to_share(&here, sent.as_object().unwrap()), vec![("a".into(), Share::Whole(true, "11+".into()))]);
+    }
     #[test] fn an_update_takes_the_place_or_changes_nothing() {
         let d = std::env::temp_dir().join(format!("hx-José-{}", std::process::id())); std::fs::create_dir_all(&d).unwrap(); let (new, exe) = (d.join("new.exe"), d.join("Hearth.exe"));
         std::fs::write(&exe, "old").unwrap(); std::fs::write(&new, "new").unwrap(); super::put_in_place(&new, &exe).unwrap();

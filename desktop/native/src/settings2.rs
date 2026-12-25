@@ -189,7 +189,7 @@ impl App {
             if b(&opts, "root") { let rr = &opts["rootReady"];
                 ui::card(ui, &t, if b(rr, "ok") { t.low } else { t.secondary_container }, R_M, 12.0, |ui| { ui.set_width(ui.available_width()); ui.label(RichText::new(if b(rr, "ok") { format!("Ready. {}", s(rr, "how")) } else { format!("Not possible yet: {}", if s(rr, "why").is_empty() { "sudo is not available.".into() } else { s(rr, "why") }) }).size(12.5).color(t.on_surface)); });
                 ui.add_space(6.0); ui.horizontal_wrapped(|ui| { if self.small_btn(ui, "Check again") { go(self, json!({"recheck": true})); } if !b(rr, "ok") && !s(rr, "line").is_empty() && self.small_btn(ui, "Copy the sudoers line") { ui.ctx().copy_text(s(rr, "line")); self.api.toast("Copied. Add it with: sudo visudo"); } }); ui.add_space(8.0); }
-            ui.label(ui::label_m(&t, "Commands allowed for good", 13.0).color(t.on_variant)); ui.add_space(4.0);
+            ui::sub(ui, &t, "Commands allowed for good"); ui.add_space(4.0);
             let rules = arr(&opts["rules"]);
             if rules.is_empty() { ui.label(ui::muted(&t, "None yet. When Claude asks to run a command, choose “Always allow”.", 12.5)); }
             for r in rules { let id = s(&r, "id"); ui::row2(ui, 100.0, |ui| { ui.label(RichText::new(if s(&r, "label").is_empty() { s(&r, "prefix") } else { s(&r, "label") }).monospace().size(13.0).color(t.on_surface)); }, |ui| { if self.small_btn(ui, "Remove") { go(self, json!({"removeRule": id.clone()})); } }); ui.add_space(4.0); }

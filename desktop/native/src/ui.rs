@@ -98,7 +98,9 @@ pub fn set_look(density: f32, radius: f32) { LOOK.with(|l| l.set((density, radiu
 pub fn look() -> (f32, f32) { LOOK.with(|l| l.get()) }
 pub fn card<R>(ui: &mut Ui, t: &Tok, fill: Color32, radius: f32, margin: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     let (dens, rad) = look(); let (radius, margin) = (radius * rad, margin * (0.7 + 0.3 * dens));
-    egui::Frame::none().fill(fill).rounding(Rounding::same(radius)).inner_margin(egui::Margin::same(margin)).show(ui, add).inner
+    let r = egui::Frame::none().fill(fill).rounding(Rounding::same(radius)).inner_margin(egui::Margin::same(margin)).show(ui, add);
+    let a = crate::finder::card(ui); if a > 0.0 { ui.painter().rect(r.response.rect.shrink(1.0), Rounding::same(radius), t.primary.gamma_multiply(0.10 * a), Stroke::new(2.0, t.primary.gamma_multiply(a))); }
+    r.inner
 }
 
 // ───────── motion: one set of rules for the whole app ─────────
@@ -149,7 +151,7 @@ pub fn lazy(ui: &mut Ui, key: Id, add: impl FnOnce(&mut Ui)) {
 // ───────── settings pieces ─────────
 /// The head of a card: icon and name on the left, a small "i" on the right that explains the card when you rest on it.
 pub fn card_head(ui: &mut Ui, t: &Tok, icon: &str, title: &str, info: &str) {
-    ui.horizontal(|ui| {
+    let head = ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
         svg::icon(ui.painter(), icon, r.center(), 20.0, t.on_variant);
         ui.label(egui::RichText::new(title).font(medium(13.5)).color(t.on_variant));
@@ -159,6 +161,7 @@ pub fn card_head(ui: &mut Ui, t: &Tok, icon: &str, title: &str, info: &str) {
             resp.on_hover_ui(|ui| { ui.set_max_width(340.0); ui.label(info); });
         }); }
     });
+    crate::finder::head(ui, head.response.rect, title);
     ui.add_space(8.0);
 }
 /// "● OK" or "● Check", the small status pill.
@@ -216,6 +219,8 @@ pub fn chips_centered(ui: &mut Ui, t: &Tok, items: &[(String, bool)]) -> Option<
 pub fn centered_text(ui: &mut Ui, text: egui::RichText) { ui.vertical_centered(|ui| ui.label(text)); }
 
 pub fn dot(ui: &mut Ui, c: Color32, size: f32) { let (r, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover()); ui.painter().circle_filled(r.center(), size / 2.0, c); }
+/// A small heading above a choice (it can be found in Settings).
+pub fn sub(ui: &mut Ui, t: &Tok, s: &str) { let r = ui.label(label_m(t, s, 13.0).color(t.on_variant)); crate::finder::spot(ui, t, r.rect, s); }
 pub fn label_m(t: &Tok, s: &str, size: f32) -> egui::RichText { egui::RichText::new(s).font(medium(size)).color(t.on_surface) }
 pub fn muted(t: &Tok, s: &str, size: f32) -> egui::RichText { egui::RichText::new(s).size(size).color(t.on_variant) }
 

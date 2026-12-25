@@ -159,7 +159,7 @@ private val M3Dark = darkColorScheme(
 /** The app reads its own roles from a scheme (a card is surfaceVariant, a hairline is outline, a stronger line is outlineVariant): a Material 3 scheme is arranged the same way. */
 private fun androidx.compose.material3.ColorScheme.forApp() = copy(background = surface, surfaceVariant = surfaceContainer, outline = outlineVariant, outlineVariant = outline)
 
-private val M3Shapes = Shapes(extraSmall = RoundedCornerShape(4.dp), small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(12.dp), large = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(28.dp))
+private val M3Shapes = Shapes(extraSmall = Rounded(4.dp), small = Rounded(8.dp), medium = Rounded(12.dp), large = Rounded(20.dp), extraLarge = Rounded(28.dp))
 
 @Composable
 fun ClaudeTheme(content: @Composable () -> Unit) {
@@ -203,7 +203,7 @@ fun Txt(s: String, style: TextStyle = T.body, muted: Boolean = false, color: Col
         if (muted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
 
 @Composable
-fun Label(s: String, modifier: Modifier = Modifier) = Txt(if (Fx.m3) s else s.uppercase(), T.label, muted = true, modifier = modifier)
+fun Label(s: String, modifier: Modifier = Modifier) = Txt(if (Fx.m3) s else s.uppercase(), T.label, muted = true, modifier = modifier.spot(s, Rounded(8.dp)))
 
 /** Slides up and fades in the first time it appears. */
 /** Inside Settings nothing slides, bounces or fades in: pages should just be there. */
@@ -221,7 +221,7 @@ fun Modifier.appear(delayMs: Int = 0): Modifier = composed {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun Modifier.pressable(onLong: (() -> Unit)? = null, shape: androidx.compose.ui.graphics.Shape? = null, onClick: () -> Unit): Modifier = composed {
     // Material 3 with motion on: the expressive press (leans toward the finger, a light follows it, springs back)
-    if (Fx.m3 && Fx.motion && !LocalCalm.current) return@composed this.elastic(shape ?: RoundedCornerShape(16.dp), onLong = onLong, onClick = onClick)
+    if (Fx.m3 && Fx.motion && !LocalCalm.current) return@composed this.elastic(shape ?: Rounded(16.dp), onLong = onLong, onClick = onClick)
     val hap = androidx.compose.ui.platform.LocalHapticFeedback.current
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
@@ -234,17 +234,18 @@ fun Modifier.pressable(onLong: (() -> Unit)? = null, shape: androidx.compose.ui.
 
 @Composable
 fun Card(modifier: Modifier = Modifier, flat: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(if (Fx.m3) 28.dp else 20.dp)
+    val shape = Rounded(if (Fx.m3) 28.dp else 20.dp)
     if (flat) { Column(modifier.fillMaxWidth(), content = content); return }
-    Column(
-        modifier.appear().fillMaxWidth().panel(shape).animateContentSize().padding(if (Fx.m3) 20.dp else 16.dp),
+    val lit = remember { mutableStateOf(false) }; LaunchedEffect(lit.value) { if (lit.value) { delay(2400); lit.value = false } }
+    androidx.compose.runtime.CompositionLocalProvider(LocalCardLit provides lit) { Column(
+        modifier.appear().fillMaxWidth().glow(lit.value, shape).panel(shape).animateContentSize().padding(if (Fx.m3) 20.dp else 16.dp),
         content = content,
-    )
+    ) }
 }
 
 /** The corners of row [i] of [n] in a group: round outside, tight inside. */
 fun groupShape(i: Int, n: Int, outer: Dp = if (Fx.m3) 28.dp else 20.dp, inner: Dp = if (Fx.m3) 6.dp else 20.dp) =
-    RoundedCornerShape(topStart = if (i == 0) outer else inner, topEnd = if (i == 0) outer else inner, bottomStart = if (i == n - 1) outer else inner, bottomEnd = if (i == n - 1) outer else inner)
+    Rounded(topStart = if (i == 0) outer else inner, topEnd = if (i == 0) outer else inner, bottomStart = if (i == n - 1) outer else inner, bottomEnd = if (i == n - 1) outer else inner)
 val GROUP_GAP = 3.dp
 
 /** A title that groups the cards under it, so a long page is easy to find your way in. */
@@ -260,8 +261,8 @@ fun Fold(icon: String, title: String, tip: String? = null, content: @Composable 
     val startOpen = LocalFoldOpen.current
     var open by remember { mutableStateOf(startOpen) }
     val corner by animateDpAsState(if (!Fx.m3) 20.dp else if (open) 32.dp else 24.dp, Spr.fast(), label = "foldShape")   // an open group is rounder
-    val shape = RoundedCornerShape(corner)
-    Column(Modifier.appear().fillMaxWidth().panel(shape).padding(horizontal = if (Fx.m3) 20.dp else 16.dp, vertical = 8.dp)) {
+    val shape = Rounded(corner)
+    Column(Modifier.appear().fillMaxWidth().spot(title, shape) { open = true }.panel(shape).padding(horizontal = if (Fx.m3) 20.dp else 16.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             if (Fx.m3) { Glyph(icon, 22.dp, MaterialTheme.colorScheme.primary); Spacer(Modifier.width(14.dp)); Txt(title, T.body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f)) } else { Glyph(icon, 18.dp); Spacer(Modifier.width(8.dp)); Label(title, Modifier.weight(1f)) }
             if (tip != null) androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterEnd) { InfoDot(title, tip); Spacer(Modifier.width(8.dp)) }
@@ -317,12 +318,12 @@ fun Chip(text: String, selected: Boolean, icon: String? = null, onClick: () -> U
         LaunchedEffect(selected) { if (selected && Fx.motion) { pop.snapTo(.9f); pop.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = 700f)) } }
         FilterChip(selected = selected, onClick = onClick, label = { Text(text, style = T.small.copy(fontWeight = FontWeight.Medium), maxLines = 1) },
             leadingIcon = if (icon != null && selected) { { Glyph(icon, 18.dp, cs.onPrimary) } } else if (icon != null) { { Glyph(icon, 18.dp, cs.onSurfaceVariant) } } else null,
-            shape = RoundedCornerShape(corner), border = null,
+            shape = Rounded(corner), border = null,
             colors = FilterChipDefaults.filterChipColors(selectedContainerColor = cs.primary, selectedLabelColor = cs.onPrimary, labelColor = cs.onSurface, containerColor = cs.surfaceContainerHigh),
             modifier = Modifier.height(40.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.semantics { if (icon != null) contentDescription = text })
         return
     }
-    val shape = RoundedCornerShape(50)
+    val shape = Rounded(50)
     val group = LocalChipGroup.current
     val line by androidx.compose.animation.animateColorAsState(if (selected) (if (group != null) Color.Transparent else cs.primary) else cs.outlineVariant, androidx.compose.animation.core.tween(220), label = "chipline")
     val ink by androidx.compose.animation.animateColorAsState(if (selected) cs.onPrimary else cs.onSurface, androidx.compose.animation.core.tween(220), label = "chipink")
@@ -358,7 +359,7 @@ fun ChipRow(modifier: Modifier = Modifier, horizontalArrangement: Arrangement.Ho
                 val spec = androidx.compose.animation.core.tween<Float>(380, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                 val x by animateFloatAsState(r.left, spec, label = "hlx"); val y by animateFloatAsState(r.top, spec, label = "hly")
                 val w by animateFloatAsState(r.width, spec, label = "hlw"); val hh by animateFloatAsState(r.height, spec, label = "hlh")
-                Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(x.roundToInt(), y.roundToInt()) }.size(with(LocalDensity.current) { w.toDp() }, with(LocalDensity.current) { hh.toDp() }).clip(RoundedCornerShape(50)).background(primary))
+                Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(x.roundToInt(), y.roundToInt()) }.size(with(LocalDensity.current) { w.toDp() }, with(LocalDensity.current) { hh.toDp() }).clip(Rounded(50)).background(primary))
             }
             if (scroll) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = horizontalArrangement) { content() }
             else FlowRow(horizontalArrangement = horizontalArrangement, verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
@@ -374,7 +375,7 @@ fun Button(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
         val pressed by src.collectIsPressedAsState()
         val corner by animateFloatAsState(if (pressed && Fx.motion) 22f else 50f, Spr.fast(), label = "btnShape")
         val squash by animateFloatAsState(if (pressed && Fx.motion) .96f else 1f, Spr.fast(), label = "btnSquash")
-        androidx.compose.material3.Button(onClick = onClick, interactionSource = src, modifier = modifier.graphicsLayer { scaleX = squash; scaleY = squash }, shape = RoundedCornerShape(corner.coerceIn(0f, 50f).toInt()), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp)) {
+        androidx.compose.material3.Button(onClick = onClick, interactionSource = src, modifier = modifier.graphicsLayer { scaleX = squash; scaleY = squash }, shape = Rounded(corner.coerceIn(0f, 50f).toInt()), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp)) {
             val ic = ACTION_ICONS[text]
             if (ic != null) { Glyph(ic, 18.dp, cs.onPrimary); Spacer(Modifier.width(8.dp)) }
             Text(text, style = T.small.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.1.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
@@ -382,7 +383,7 @@ fun Button(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
         return
     }
     Box(
-        modifier.pressable(onClick = onClick).clip(RoundedCornerShape(14.dp)).background(cs.primary).padding(horizontal = 20.dp, vertical = 14.dp),
+        modifier.pressable(onClick = onClick).clip(Rounded(14.dp)).background(cs.primary).padding(horizontal = 20.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center,
     ) { val ic = ACTION_ICONS[text]; Row(verticalAlignment = Alignment.CenterVertically) { if (ic != null) { Glyph(ic, 18.dp, cs.onPrimary); Spacer(Modifier.width(8.dp)) }; Txt(text, T.body.copy(fontWeight = FontWeight.Medium), color = cs.onPrimary) } }
 }
@@ -430,7 +431,7 @@ fun BackLink(text: String, onClick: () -> Unit) {
 @Composable
 fun EmptyState(title: String, sub: String? = null) {
     Column(Modifier.fillMaxWidth().padding(vertical = 36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(96.dp).clip(RoundedCornerShape(30.dp)).background(softFill()), contentAlignment = Alignment.Center) { Spark(56.dp) }
+        Box(Modifier.size(96.dp).clip(Rounded(30.dp)).background(softFill()), contentAlignment = Alignment.Center) { Spark(56.dp) }
         Spacer(Modifier.height(16.dp))
         Txt(title, T.h2, modifier = Modifier.padding(horizontal = 24.dp))
         if (sub != null) { Spacer(Modifier.height(4.dp)); Txt(sub, T.small, muted = true, modifier = Modifier.padding(horizontal = 32.dp)) }
@@ -451,7 +452,7 @@ fun MorphGlyph(name: String, size: Dp = 20.dp, color: Color = MaterialTheme.colo
 fun Skeleton(height: Dp, modifier: Modifier = Modifier, radius: Dp = 20.dp) {
     val tr = androidx.compose.animation.core.rememberInfiniteTransition(label = "skeleton")
     val a by tr.animateFloat(.35f, .75f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse), label = "a")
-    Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(radius)).background(MaterialTheme.colorScheme.outline.copy(alpha = if (Fx.motion) a else .5f)))
+    Box(modifier.fillMaxWidth().height(height).clip(Rounded(radius)).background(MaterialTheme.colorScheme.outline.copy(alpha = if (Fx.motion) a else .5f)))
 }
 
 /** When an item in a column moves to another place (the list was re-ordered), it glides there instead of jumping. */
@@ -473,7 +474,7 @@ fun Pick(label: String, options: List<Pair<String, String>>, value: String, onPi
     var open by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
     Box {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change $label") { open = true }.padding(horizontal = 4.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(Rounded(12.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change $label") { open = true }.padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Txt(label, T.body, modifier = Modifier.weight(1f))
             Txt(options.firstOrNull { it.second == value }?.first ?: options.firstOrNull()?.first.orEmpty(), T.body.copy(fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.End), color = cs.primary, modifier = Modifier.weight(1f))

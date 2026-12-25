@@ -13,7 +13,7 @@ mod settings3;
 mod settings4;
 mod settings5;
 mod settings6;
-mod extras;
+mod extras; mod finder;
 mod mcpui;
 mod script;
 mod modui;

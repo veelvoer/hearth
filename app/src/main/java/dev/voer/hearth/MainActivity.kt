@@ -220,13 +220,13 @@ private fun Main() {
                     val w = maxWidth / tabs.size
                     val nameSize = with(androidx.compose.ui.platform.LocalDensity.current) { minOf(12.sp.toPx(), (w - 4.dp).toPx() / 3.9f).toSp() }   // the names are always there and never wider than their place
                     val px by androidx.compose.animation.core.animateDpAsState(w * tab, androidx.compose.animation.core.spring(0.78f, 380f), label = "pill")   // one pill that slides to the chosen place
-                    Box(Modifier.offset(x = px + (w - 60.dp) / 2, y = 2.dp).width(60.dp).height(30.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(15.dp)).background(softFill()))
+                    Box(Modifier.offset(x = px + (w - 60.dp) / 2, y = 2.dp).width(60.dp).height(30.dp).clip(Rounded(15.dp)).background(softFill()))
                     Row(Modifier.fillMaxWidth()) {
                         tabs.forEachIndexed { i, s ->
                             val on = tab == i
                             val tint by androidx.compose.animation.animateColorAsState(if (on) cs.primary else cs.onSurfaceVariant, androidx.compose.animation.core.tween(260), label = "tint")
                             val pop by androidx.compose.animation.core.animateFloatAsState(if (on) 1.12f else 1f, androidx.compose.animation.core.spring(0.5f, 500f), label = "pop")
-                            Column(Modifier.weight(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).clickable(role = androidx.compose.ui.semantics.Role.Tab, onClickLabel = s) { Ui.tab = i }.semantics { contentDescription = s; selected = on }.padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(Modifier.weight(1f).clip(Rounded(16.dp)).clickable(role = androidx.compose.ui.semantics.Role.Tab, onClickLabel = s) { Ui.tab = i }.semantics { contentDescription = s; selected = on }.padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(Modifier.width(60.dp).height(30.dp), contentAlignment = Alignment.Center) { Box(Modifier.graphicsLayer { scaleX = pop; scaleY = pop }) { Glyph(listOf("chat", "home", "history", "gear")[i], 24.dp, tint) } }
                                 androidx.compose.material3.Text(s, Modifier.padding(top = 2.dp), color = tint, maxLines = 1, softWrap = false,
                                     style = T.small.copy(fontSize = nameSize, lineHeight = 16.sp, fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Medium))

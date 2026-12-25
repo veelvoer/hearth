@@ -405,7 +405,7 @@ object Relay {
         val a = o.optJSONArray("mods") ?: JSONArray()
         val raw = List(a.length()) { a.getJSONObject(it) }
         val pr = o.optJSONArray("problems")?.let { p -> List(p.length()) { p.getJSONObject(it).let { x -> x.optString("file") + ": " + x.optString("error") } } } ?: emptyList()
-        return Triple(raw.map { ModInfo(it.optString("id"), it.optString("name"), it.optString("description"), it.optString("version"), it.optString("author"), it.optBoolean("enabled"), it.optBoolean("hasPhone"), it.optBoolean("hasJs") || it.optBoolean("hasCss")) }, raw, pr)
+        return Triple(raw.map { ModInfo(it.optString("id"), it.optString("name"), it.optString("description"), it.optString("version"), it.optString("author"), it.optBoolean("enabled"), PhoneMods.partOf(it).length() > 0, it.optBoolean("hasJs") || it.optBoolean("hasCss")) }, raw, pr)
     }
     fun modText(m: Machine, id: String): String = JSONObject(getJson(m, "/mods/" + java.net.URLEncoder.encode(id, "UTF-8"))).optString("text")
     fun modSet(m: Machine, id: String, enabled: Boolean? = null, delete: Boolean = false) { val b = JSONObject().put("id", id); if (enabled != null) b.put("enabled", enabled); if (delete) b.put("delete", true); postJson(m, "/mods", b) }

@@ -193,7 +193,7 @@ internal fun PermissionBody(e: CallEvent, maxCommand: Dp) {
     val scroll = rememberScrollState()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Txt(Ask.sentence(e), T.body.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold), maxLines = 4)
-        if (cmd.isNotBlank()) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (dark) Color(0xFF141312) else Color(0xFF2A2823)).heightIn(max = maxCommand).verticalScroll(scroll).padding(horizontal = 12.dp, vertical = 10.dp)) {
+        if (cmd.isNotBlank()) Column(Modifier.fillMaxWidth().clip(Rounded(12.dp)).background(if (dark) Color(0xFF141312) else Color(0xFF2A2823)).heightIn(max = maxCommand).verticalScroll(scroll).padding(horizontal = 12.dp, vertical = 10.dp)) {
             if (!edits) Text(cmd, style = mono, color = ink)
             else cmd.lines().forEachIndexed { i, l -> Text(l, style = mono, color = if (l.startsWith("+ ")) Color(0xFF8FD3A5) else if (l.startsWith("- ")) Color(0xFFF09A8C) else if (i == 0) Color(0xFFB9B4A8) else ink) }
         }
@@ -207,7 +207,7 @@ internal fun PermissionBody(e: CallEvent, maxCommand: Dp) {
 @Composable
 internal fun DecisionButtons(enabled: Boolean, always: String?, allow: String = "Allow", risky: Boolean = false, onAlways: () -> Unit, onDeny: () -> Unit, onAllow: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(if (Fx.m3) 28.dp else 14.dp)
+    val shape = Rounded(if (Fx.m3) 28.dp else 14.dp)
     val role = androidx.compose.ui.semantics.Role.Button
     val strong = T.body.copy(fontWeight = FontWeight.SemiBold)
     Column(Modifier.fillMaxWidth().alpha(if (enabled) 1f else .6f)) {
@@ -219,7 +219,7 @@ internal fun DecisionButtons(enabled: Boolean, always: String?, allow: String = 
                 Text("Don't allow", style = strong, color = if (risky) cs.onPrimary else cs.onSurface, textAlign = TextAlign.Center)
             }
         }
-        if (always != null) Box(Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, role = role, onClick = onAlways).padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+        if (always != null) Box(Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp).clip(Rounded(12.dp)).clickable(enabled = enabled, role = role, onClick = onAlways).padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
             Text(always, style = T.small.copy(fontWeight = FontWeight.Medium), color = cs.primary, textAlign = TextAlign.Center)
         }
     }

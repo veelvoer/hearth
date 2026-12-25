@@ -34,8 +34,8 @@ private val PAGES = listOf(
     SPage("computers", "devices", "Computers and servers", "Where your chats run", "connect add remove pair address token wifi", "Computers"),
     SPage("updates", "sync", "Updates", "Newest version, what changed", "update version download install release"),
     SPage("notifications", "bell", "Notifications and alerts", "Calls, usage alerts, background", "notify call alert battery background threshold refresh sound status bar", "Alerts"),
-    SPage("look", "paint", "Look and feel", "Colors, Home, widgets, voice", "theme dark light color system glass animation widget voice language dashboard home", "Look"),
-    SPage("mods", "sparkle", "Mods", "Change how Hearth looks on the phone", "mod mods add-on accent colour color text size dark light corners animations maker ai share import export", "Mods"),
+    SPage("look", "paint", "Look and feel", "Colors, Home, widgets, voice", "design appearance style theme dark light color colour system glass animation widget voice language dashboard home", "Look"),
+    SPage("mods", "sparkle", "Mods", "Change how Hearth looks on the phone", "mod mods design add-on accent colour color text size dark light corners animations maker ai share import export", "Mods"),
     SPage("routines", "clock", "Routines", "Goals Claude works on by itself", "routine schedule agent automatic daily digest"),
     SPage("safety", "lock", "Safety", "Lock, limits, who has access, plain words", "safety lock fingerprint plain language devices access limit budget backup snapshot undo rules never allow"),
     SPage("advanced", "tool", "Advanced", "Server, tools for Claude, keys, mods", "advanced developer"),
@@ -51,16 +51,19 @@ fun settingsTitle(id: String): String = PAGES.firstOrNull { it.id == id }?.title
 @Composable
 fun SettingsMenu(open: (String) -> Unit) {
     val c = LocalContext.current
-    var find by remember { mutableStateOf("") }
+    val find = Spot.find
     val beta = Store.betaUnlocked(c)
     Header("Settings")
-    Field(find, { find = it }, "Find a setting")
+    Field(find, { Spot.find = it }, "Find a setting")
     val q = find.trim().lowercase()
     if (q.isNotEmpty()) {
-        val hits = (PAGES + listOfNotNull(if (beta) SPage("beta", "flask", "Beta features", "Extras you can switch on", "beta fun water energy") else null, SPage("about", "info", "About", "Version and links", "about version logo credits")))
-            .filter { (it.title + " " + it.sub + " " + it.words).lowercase().contains(q) }
+        val pages = PAGES + listOfNotNull(if (beta) SPage("beta", "flask", "Beta features", "Extras you can switch on", "beta fun water energy") else null, SPage("about", "info", "About", "Version and links", "about version logo credits"))
+        // the parts of the pages too: the one that fits best first. A whole page that fits by another word comes after its parts, and opens at the part that fits.
+        val parts = PARTS.mapNotNull { p -> fits(q, p.title, p.words)?.let { Triple(it * 2 + 1, p, pages.first { x -> x.id == p.page }) } }
+        val hits = (pages.mapNotNull { p -> (fits(q, p.title, "") ?: fits(q, p.title, p.sub + " " + p.words)?.plus(1))?.let { n -> Triple(n * 2, null as SPart?, p) } } + parts).sortedBy { it.first }.take(14)
         if (hits.isEmpty()) Txt("Nothing matches \"$find\".", T.small, muted = true)
-        else SettingsGroup { hits.forEachIndexed { i, p -> SettingsRow(p.icon, p.title, p.sub, i == hits.lastIndex) { open(p.id) } } }
+        else SettingsGroup { hits.forEachIndexed { i, (_, part, p) -> SettingsRow(p.icon, part?.title ?: p.title, if (part != null) "In " + p.title else p.sub, i == hits.lastIndex) {
+            Spot.target = part?.title ?: parts.filter { it.third.id == p.id && fits(q, p.title, "") == null }.minByOrNull { it.first }?.second?.title; open(p.id) } } }
         return
     }
     SettingsGroup(listOf("computers", "look", "notifications", "safety", "routines"), open)
@@ -71,13 +74,13 @@ fun SettingsMenu(open: (String) -> Unit) {
 /** A quiet panel with rows in it. */
 @Composable
 private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.appear().fillMaxWidth().panel(RoundedCornerShape(if (Fx.m3) 28.dp else 20.dp)), content = content)
+    Column(Modifier.appear().fillMaxWidth().panel(Rounded(if (Fx.m3) 28.dp else 20.dp)), content = content)
 }
 
 /** A row in such a panel. */
 @Composable
 private fun SettingsRow(icon: String, title: String, sub: String, last: Boolean, onClick: () -> Unit) {
-    SettingsRow(icon, title, sub, RoundedCornerShape(0.dp), title.length, bare = true, onClick = onClick)
+    SettingsRow(icon, title, sub, Rounded(0.dp), title.length, bare = true, onClick = onClick)
     if (!last && !Fx.m3) Box(Modifier.fillMaxWidth().padding(start = 70.dp).height(1.dp).background(MaterialTheme.colorScheme.outline))
 }
 
@@ -98,7 +101,7 @@ private fun SettingsRow(icon: String, title: String, sub: String, shape: android
     val cs = MaterialTheme.colorScheme
     val (back, ink) = when (tone % 3) { 0 -> cs.primaryContainer to cs.onPrimaryContainer; 1 -> cs.tertiaryContainer to cs.onTertiaryContainer; else -> cs.secondaryContainer to cs.onSecondaryContainer }
     Row(Modifier.fillMaxWidth().then(if (bare) Modifier else Modifier.panel(shape)).clickable(role = Role.Button, onClick = onClick).heightIn(min = 72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(if (Fx.m3) 22.dp else 12.dp)).background(if (Fx.m3) back else softFill()), contentAlignment = Alignment.Center) { Glyph(icon, 22.dp, if (Fx.m3) ink else cs.primary) }
+        Box(Modifier.size(44.dp).clip(Rounded(if (Fx.m3) 22.dp else 12.dp)).background(if (Fx.m3) back else softFill()), contentAlignment = Alignment.Center) { Glyph(icon, 22.dp, if (Fx.m3) ink else cs.primary) }
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
             Txt(title, T.body.copy(fontWeight = FontWeight.SemiBold))
@@ -116,7 +119,7 @@ fun AboutPage(onBeta: () -> Unit) {
     var taps by remember { mutableIntStateOf(0) }
     var last by remember { mutableLongStateOf(0L) }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(112.dp).clip(RoundedCornerShape(32.dp)).background(softFill())
+        Box(Modifier.size(112.dp).clip(Rounded(32.dp)).background(softFill())
             .clickable(role = Role.Button, onClickLabel = "Hearth logo") {
                 val now = System.currentTimeMillis(); taps = if (now - last > 2500) 1 else taps + 1; last = now
                 hap.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -201,7 +204,7 @@ fun BetaPage() {
         list.forEachIndexed { i, f ->
             var on by remember { mutableStateOf(Store.betaOn(c, f.id)) }
             Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(softFill()), contentAlignment = Alignment.Center) { Glyph(f.icon, 22.dp, MaterialTheme.colorScheme.primary) }
+                Box(Modifier.size(40.dp).clip(Rounded(12.dp)).background(softFill()), contentAlignment = Alignment.Center) { Glyph(f.icon, 22.dp, MaterialTheme.colorScheme.primary) }
                 Spacer(Modifier.width(14.dp))
                 Txt(f.title, T.body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
                 InfoDot(f.title, f.about)
@@ -259,8 +262,8 @@ fun FunFactsCard(raw: JSONObject?, period: String = "last 30 days") {
     on.chunked(2).forEach { pair ->   // two tiles to a row: a big number, what it is, and a small line
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             pair.forEach { (f, v) ->
-                Column(Modifier.weight(1f).fillMaxHeight().appear().panel(RoundedCornerShape(18.dp)).padding(14.dp)) {
-                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(softFill()), contentAlignment = Alignment.Center) { Glyph(f.icon, 18.dp, MaterialTheme.colorScheme.primary) }
+                Column(Modifier.weight(1f).fillMaxHeight().appear().panel(Rounded(18.dp)).padding(14.dp)) {
+                    Box(Modifier.size(32.dp).clip(Rounded(10.dp)).background(softFill()), contentAlignment = Alignment.Center) { Glyph(f.icon, 18.dp, MaterialTheme.colorScheme.primary) }
                     Spacer(Modifier.height(8.dp))
                     Txt(v.first, T.h2.copy(fontSize = 20.sp))
                     Txt(f.title, T.small.copy(fontWeight = FontWeight.SemiBold))
@@ -312,7 +315,7 @@ fun FullDashboard(raw: JSONObject?, period: String = "last 30 days") {
 
 @Composable
 private fun DashTile(label: String, value: String, sub: String, modifier: Modifier) {
-    Column(modifier.panel(RoundedCornerShape(18.dp)).padding(14.dp)) {
+    Column(modifier.panel(Rounded(18.dp)).padding(14.dp)) {
         Txt(label, T.small.copy(fontSize = 13.sp), muted = true)
         Txt(value, T.title.copy(fontSize = 26.sp))
         Txt(sub, T.small.copy(fontSize = 13.sp), muted = true)
@@ -350,7 +353,7 @@ fun DoctorCard() {
             val ok = r[1] as Boolean
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.Top) {
-                Box(Modifier.padding(top = 3.dp).size(22.dp).clip(RoundedCornerShape(50)).background(if (ok) Color(0xFF4CAF7D).copy(alpha = .18f) else MaterialTheme.colorScheme.primary.copy(alpha = .18f)), contentAlignment = Alignment.Center) { Glyph(if (ok) "check" else "x", 14.dp, if (ok) Color(0xFF2E8B57) else MaterialTheme.colorScheme.primary) }
+                Box(Modifier.padding(top = 3.dp).size(22.dp).clip(Rounded(50)).background(if (ok) Color(0xFF4CAF7D).copy(alpha = .18f) else MaterialTheme.colorScheme.primary.copy(alpha = .18f)), contentAlignment = Alignment.Center) { Glyph(if (ok) "check" else "x", 14.dp, if (ok) Color(0xFF2E8B57) else MaterialTheme.colorScheme.primary) }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Txt(r[0] as String, T.body.copy(fontWeight = FontWeight.SemiBold))

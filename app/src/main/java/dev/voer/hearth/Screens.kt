@@ -200,7 +200,7 @@ private fun Ring(pct: Float, dia: Dp = 118.dp, stroke: Dp = 11.dp, onClay: Boole
 
 @Composable
 private fun Tile(label: String, value: String, sub: String? = null, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = Rounded(18.dp)
     Column(modifier.panel(shape).padding(14.dp)) {
         Txt(label, T.small.copy(fontSize = 13.sp), muted = true)
         Txt(value, T.title.copy(fontSize = 26.sp))
@@ -254,7 +254,7 @@ private fun WeekColumns(p: WeekPlan, onTap: (PlanDay) -> Unit) {
                 val today = d.state == "today"; val past = d.state == "past"
                 val shown = wholePct(if (past || today) d.used else d.planned)
                 val ink = if (today && Fx.m3) cs.onSecondaryContainer else cs.onSurface
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (today) softFill() else Color.Transparent)
+                Column(Modifier.weight(1f).clip(Rounded(10.dp)).background(if (today) softFill() else Color.Transparent)
                     .let { m -> if (plan.state != "past" && !plan.start) m.clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Plan ${FULL_DAYS[d.wd]}") { onTap(plan) } else m }
                     .clearAndSetSemantics { contentDescription = FULL_DAYS[d.wd] + (if (today) ", today" else "") + ": " + (if (past) "used ${wholePct(d.used)}" else if (today) "used ${wholePct(d.used)}, planned ${wholePct(d.planned)}" else "planned ${wholePct(d.planned)}") + (if (d.fixed) ", chosen by you" else "")
                         if (plan.state != "past" && !plan.start) { role = androidx.compose.ui.semantics.Role.Button; onClick("Plan ${FULL_DAYS[d.wd]}") { onTap(plan); true } } }
@@ -281,11 +281,11 @@ private fun WeekColumns(p: WeekPlan, onTap: (PlanDay) -> Unit) {
 @Composable
 private fun WeekLegend(chosen: Boolean) {
     val cs = MaterialTheme.colorScheme
-    @Composable fun item(text: String, box: Modifier) = Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).then(box)); Spacer(Modifier.width(8.dp)); Txt(text, T.small, muted = true) }
+    @Composable fun item(text: String, box: Modifier) = Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(12.dp).clip(Rounded(3.dp)).then(box)); Spacer(Modifier.width(8.dp)); Txt(text, T.small, muted = true) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         item("Used", Modifier.background(cs.primary))
-        item("Planned", Modifier.border(1.5.dp, cs.outlineVariant, RoundedCornerShape(3.dp)))
-        if (chosen) item("Planned by you", Modifier.border(1.5.dp, cs.primary, RoundedCornerShape(3.dp)))
+        item("Planned", Modifier.border(1.5.dp, cs.outlineVariant, Rounded(3.dp)))
+        if (chosen) item("Planned by you", Modifier.border(1.5.dp, cs.primary, Rounded(3.dp)))
     }
 }
 
@@ -351,7 +351,7 @@ private fun WeekPlanCard() {
         var want by remember(d.wd) { mutableIntStateOf(Math.round(d.target ?: d.planned).toInt().coerceIn(least, 100)) }
         fun step(by: Int) { val next = if (by > 0) (want / 5 + 1) * 5 else ((want + 4) / 5 - 1) * 5; want = next.coerceIn(least, 100) }   // to the next multiple of five
         @Composable fun round(glyph: String, desc: String, on: Boolean, press: () -> Unit) =
-            Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).border(1.dp, if (on) cs.outlineVariant else cs.outline, RoundedCornerShape(50)).clickable(enabled = on, role = androidx.compose.ui.semantics.Role.Button, onClick = press), contentAlignment = Alignment.Center) { Glyph(glyph, 24.dp, if (on) cs.primary else cs.onSurfaceVariant, desc) }
+            Box(Modifier.size(48.dp).clip(Rounded(50)).border(1.dp, if (on) cs.outlineVariant else cs.outline, Rounded(50)).clickable(enabled = on, role = androidx.compose.ui.semantics.Role.Button, onClick = press), contentAlignment = Alignment.Center) { Glyph(glyph, 24.dp, if (on) cs.primary else cs.onSurfaceVariant, desc) }
         androidx.compose.material3.AlertDialog(
             containerColor = cs.surfaceVariant,
             onDismissRequest = { sel = null },
@@ -420,7 +420,7 @@ fun NowScreen() {
         if (Store.betaOn(c, "pep")) Txt(Toys.daily(Toys.PEP), T.body, muted = true)
         if (Store.betaOn(c, "ember")) Ember()
         val s = u?.session
-        val shape = RoundedCornerShape(if (Fx.m3) 36.dp else 22.dp)
+        val shape = Rounded(if (Fx.m3) 36.dp else 22.dp)
         Row(Modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.primary).padding(if (Fx.m3) 24.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Ring(s?.at(now)?.toFloat() ?: 0f, onClay = true)
             Spacer(Modifier.width(18.dp))
@@ -472,8 +472,8 @@ fun NowScreen() {
             }
         }
         val ok = u != null && Ui.error == null
-        Row(Modifier.fillMaxWidth().panel(RoundedCornerShape(18.dp)).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(if (ok) androidx.compose.ui.graphics.Color(0xFF4CAF7D) else MaterialTheme.colorScheme.onSurfaceVariant))
+        Row(Modifier.fillMaxWidth().panel(Rounded(18.dp)).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(7.dp).clip(Rounded(50)).background(if (ok) androidx.compose.ui.graphics.Color(0xFF4CAF7D) else MaterialTheme.colorScheme.onSurfaceVariant))
             Spacer(Modifier.width(10.dp))
             Txt(if (u == null) "Waiting for the first numbers" else if (ok) "Online · updated ${ago(u.at, now)}" else if (offline) "Your phone is offline" else "Can't reach your computer right now", T.small, muted = true)
         }
@@ -586,10 +586,10 @@ fun HistoryScreen() {
         Card {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(bottom = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary)); Spacer(Modifier.width(6.dp)); Txt("Session", T.small, muted = true)
+                    Box(Modifier.size(8.dp).clip(Rounded(50)).background(MaterialTheme.colorScheme.primary)); Spacer(Modifier.width(6.dp)); Txt("Session", T.small, muted = true)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.onSurface)); Spacer(Modifier.width(6.dp)); Txt("Week", T.small, muted = true)
+                    Box(Modifier.size(8.dp).clip(Rounded(50)).background(MaterialTheme.colorScheme.onSurface)); Spacer(Modifier.width(6.dp)); Txt("Week", T.small, muted = true)
                 }
             }
             if (data.size < 2) Txt("Not enough samples yet. Come back after a few refreshes.", T.small, muted = true,
@@ -618,7 +618,7 @@ fun HistoryScreen() {
                         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Bottom, horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(Modifier.fillMaxWidth().weight(1f, fill = true), contentAlignment = Alignment.BottomCenter) {
                                 Box(Modifier.fillMaxWidth().fillMaxHeight((peak / 100).toFloat().coerceIn(0.02f, 1f))
-                                    .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                                    .clip(Rounded(topStart = 4.dp, topEnd = 4.dp))
                                     .background(if (peak == 0.0) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary))
                             }
                             Txt(d.dayOfWeek.getDisplayName(JTextStyle.NARROW, Locale.getDefault()), T.label, muted = true, modifier = Modifier.padding(top = 4.dp))
@@ -674,7 +674,7 @@ private fun pin(c: Context, s: Shape) {
 
 @Composable
 fun Row2(label: String, sub: String? = null, trailing: @Composable () -> Unit) =
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 6.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {   // the label and its switch are read together by TalkBack
+    Row(Modifier.fillMaxWidth().spot(label, Rounded(12.dp)).heightIn(min = 48.dp).padding(vertical = 6.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {   // the label and its switch are read together by TalkBack
         Txt(label, T.body, modifier = Modifier.weight(1f).padding(end = 4.dp))
         if (sub != null) { InfoDot(label, sub); Spacer(Modifier.width(8.dp)) }
         trailing()
@@ -684,11 +684,11 @@ fun Row2(label: String, sub: String? = null, trailing: @Composable () -> Unit) =
 @Composable
 private fun ThemeTile(name: String, page: Color, card: Color, accent: Color, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Column(modifier.clip(RoundedCornerShape(18.dp)).border(if (selected) 2.dp else 1.dp, if (selected) cs.primary else cs.outlineVariant, RoundedCornerShape(18.dp)).clickable(role = androidx.compose.ui.semantics.Role.RadioButton, onClickLabel = name, onClick = onClick).padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.fillMaxWidth().height(84.dp).clip(RoundedCornerShape(12.dp)).background(page).padding(10.dp)) {
-            Column(Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(card).padding(8.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                Box(Modifier.width(36.dp).height(6.dp).clip(RoundedCornerShape(3.dp)).background(accent.copy(alpha = .35f)))
-                Box(Modifier.align(Alignment.End).size(width = 30.dp, height = 14.dp).clip(RoundedCornerShape(7.dp)).background(accent))
+    Column(modifier.clip(Rounded(18.dp)).border(if (selected) 2.dp else 1.dp, if (selected) cs.primary else cs.outlineVariant, Rounded(18.dp)).clickable(role = androidx.compose.ui.semantics.Role.RadioButton, onClickLabel = name, onClick = onClick).padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth().height(84.dp).clip(Rounded(12.dp)).background(page).padding(10.dp)) {
+            Column(Modifier.fillMaxSize().clip(Rounded(8.dp)).background(card).padding(8.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                Box(Modifier.width(36.dp).height(6.dp).clip(Rounded(3.dp)).background(accent.copy(alpha = .35f)))
+                Box(Modifier.align(Alignment.End).size(width = 30.dp, height = 14.dp).clip(Rounded(7.dp)).background(accent))
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -1006,6 +1006,8 @@ fun SettingsScreen() {
     }
     var page by remember { mutableStateOf<String?>(null) }
     fun up() { page = if (page in listOf("server", "tools", "keys", "mods")) "advanced" else null }
+    LaunchedEffect(page, Spot.target) { if (Spot.target != null) { delay(8000); Spot.target = null } }   // a part that is not on this page (an older server): nothing lights up later by surprise
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { Spot.find = ""; Spot.target = null } }
     BackHandler(page != null) { up() }
     Screen {
         if (page == null) { SettingsMenu { page = it } }
@@ -1100,7 +1102,7 @@ fun SettingsScreen() {
         }
         Card { Row2("Simple view in chats", "Hides the tool and command details, so a chat only shows the conversation.") { var on by remember { mutableStateOf(Store.simpleView(c)) }; Switch(on, { on = it; Store.setSimpleView(c, it) }) } }
         Card { Row2("Full dashboard on Home", "Show everything the computer dashboard shows: totals, models, projects, tools and more, below the Home cards.") { var on by remember { mutableStateOf(Store.fullDashboard(c)) }; Switch(on, { on = it; Store.setFullDashboard(c, it) }) } }
-        Column(Modifier.appear().fillMaxWidth().panel(RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.appear().fillMaxWidth().panel(Rounded(20.dp)).padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(Modifier.fillMaxWidth().clickable { sub = "widgets" }.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {   // looks like the folding cards, but opens its own page
                 Glyph("widget", 18.dp); Spacer(Modifier.width(8.dp)); Label("Widgets", Modifier.weight(1f))
                 Box(Modifier.size(48.dp), contentAlignment = Alignment.CenterEnd) { Glyph("chevr", 22.dp) }
@@ -1176,7 +1178,7 @@ fun SettingsScreen() {
             Head("support", "Support", "Found a bug, have a question or an idea? Write to us. We answer by email.")
             Button("Contact", Modifier.fillMaxWidth()) { support = true }
             Spacer(Modifier.height(16.dp))
-            val warn = RoundedCornerShape(12.dp)
+            val warn = Rounded(12.dp)
             Column(Modifier.fillMaxWidth().clip(warn).background(MaterialTheme.colorScheme.primary.copy(alpha = .10f)).border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .35f), warn).padding(12.dp)) {
                 Txt("No reply? Email hearth.support1@gmail.com and say what you did and saw.", T.small)
                 Spacer(Modifier.height(6.dp))

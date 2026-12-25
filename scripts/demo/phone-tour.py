@@ -173,6 +173,31 @@ def login():
     tab('Chats'); tap('Why is the export so slow', False, 2); check('a server where Claude is logged out offers to log in', see('Log in to Claude', 12)); shot('96-logged-out')
     tap('Log in to Claude'); time.sleep(5); shot('96b-page'); sh('shell', 'am', 'start', '-n', PKG + '/.MainActivity'); time.sleep(2); check('it waits for the code', see('Copy the code it gives you', 8)); shot('96c-code')
     b = find('Open the page'); sh('shell', 'input', 'tap', str(W // 2), str(b['b'][1] - int(H * .045))); time.sleep(1); typ('demo#code1'); back(); any_tap('Log in'); time.sleep(3); check('and is gone when that worked', not find('Claude is not logged in', False)); shot('96d-done')
+def near(rgb, by=6):   # how many of the pixels on the screen have this colour
+    d = sh('exec-out', 'screencap')[16:]; return sum(1 for i in range(0, len(d) - 3, 28) if all(abs(d[i + k] - rgb[k]) <= by for k in range(3)))
+def search():   # a setting is found by a word for it, and the part lights up where it is
+    tab('Settings'); field(); typ('design'); time.sleep(1); shot('98-search'); check('"design" finds the part about the look', see('Appearance', 6, True)); tap('Appearance'); shot('98b-lit'); check('and opens the page it is on', see('Material 3', 6, False)); time.sleep(3); shot('98c-after'); back()
+    check('Back returns to what you searched', see('Appearance', 6, True)); swipe(False)
+    e = [n for n in dump() if n['cls'].endswith('EditText')]; tapn(e[0]); sh('shell', 'input', 'keyevent', '123', *(['67'] * 8)); typ('backup'); time.sleep(1); tap('Nightly backup of the chats'); shot('98d-lit-down'); check('a part far down the page comes into view', see('Nightly backup', 4, False)); home()
+def mods():   # a mod made for the computer changes the phone too; a phone mod changes every colour and the corners
+    import json, urllib.request
+    def post(b): urllib.request.urlopen(urllib.request.Request(os.environ.get('SERVER', 'http://127.0.0.1:47602') + '/mods', json.dumps(b).encode(), {'Authorization': 'Bearer ' + KEY, 'Content-Type': 'application/json'}), timeout=10).read()
+    post({'import': '---\nid: green-look\nname: Green look\ndescription: Green accent, sharp corners\nversion: 1\n---\n=== native ===\naccent: #2e9a4e\ncorners: sharp\n'})
+    post({'import': '---\nid: night-sea\nname: Night sea\ndescription: Blue page and cards\nversion: 1\n---\n=== phone ===\nbackground: #0b1e3a\ncard: #14365f\naccent: #ffcc33\ncorners: round\n'})
+    tab('Settings'); tap('Advanced', scroll=3); tap('Mods', scroll=2); check('the mods of the server are listed', see('Green look', 15, False)); shot('99-mods')
+    def switch(name):
+        n = find(name, False)
+        for _ in range(3):
+            if n and n['b'][3] < H * .8: break
+            swipe(); n = find(name, False)
+        sh('shell', 'input', 'tap', str(int(W * .84)), str((n['b'][1] + n['b'][3]) // 2)); time.sleep(4)
+    before = near((0x2e, 0x9a, 0x4e)); switch('Green look'); shot('99b-green'); check('switching it on changes the colour at once', near((0x2e, 0x9a, 0x4e)) > before + 200)
+    home(); tab('Chats'); time.sleep(1); shot('99c-green-chats'); check('and everywhere else too', near((0x2e, 0x9a, 0x4e)) > 200)
+    post({'id': 'green-look', 'enabled': False}); post({'id': 'night-sea', 'enabled': True}); sh('shell', 'input', 'keyevent', '3'); time.sleep(1); sh('shell', 'am', 'start', '-n', PKG + '/.MainActivity'); time.sleep(5); shot('99d-sea')
+    check('what the computer switches on is there when you come back', near((0x0b, 0x1e, 0x3a)) > 2000 and near((0x14, 0x36, 0x5f)) > 2000)
+    for t in ('Home', 'History', 'Settings'): tab(t); time.sleep(1.5); shot('99e-sea-' + t.lower())
+    tab('Chats'); tap('Why is the export so slow', False, 2); time.sleep(2); shot('99f-sea-chat')
+    post({'id': 'night-sea', 'delete': True}); post({'id': 'green-look', 'delete': True}); sh('shell', 'input', 'keyevent', '3'); time.sleep(1); sh('shell', 'am', 'start', '-n', PKG + '/.MainActivity'); time.sleep(5); check('without mods it looks like before', near((0x0b, 0x1e, 0x3a)) < 200); home()
 def finger(times=1):
     for _ in range(times): sh('emu', 'finger', 'touch', '1'); time.sleep(.7); sh('emu', 'finger', 'remove', '1'); time.sleep(.7)
 def enroll():   # a (simulated) fingerprint on the phone, through Android's own screens
@@ -201,7 +226,7 @@ def lock():   # a lock that asks nothing locked somebody out: turn it on, close 
     if have: reopen(); check('with a fingerprint it asks by itself', prompted()); shot('97g-finger'); finger(); check('the finger opens it', see('Chats', 10, True) and not find('Hearth is locked')); shot('97h-finger-open')
     sh('shell', 'locksettings', 'clear', '--old', '1234'); reopen(); check('without a screen lock on the phone nobody is stuck', see('Chats', 12, True) and not find('Hearth is locked'))
 sh('shell', 'cmd', 'uimode', 'night', 'yes'); sh('shell', 'pm', 'grant', PKG, 'android.permission.POST_NOTIFICATIONS'); sh('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1'); sh('logcat', '-c')   # the emulator's own home screen sometimes hangs and would cover the app; crashes of Hearth are still found in the log
-for f in (first, chats, chat, during, approve, new, homes, settings, big, light, offline, code, login, lock):
+for f in (first, chats, chat, during, approve, new, homes, settings, big, light, offline, code, search, mods, login, lock):
   if not os.environ.get('ONLY') or f.__name__ in os.environ['ONLY'].split(): print('==', f.__name__, flush=True); section(f.__name__, f)
 log = sh('logcat', '-d', '-b', 'crash').decode('utf8', 'replace'); mine = PKG in log
 if mine: open(f'{OUT}/crash.txt', 'w').write(log); fail('the app crashed, see crash.txt')

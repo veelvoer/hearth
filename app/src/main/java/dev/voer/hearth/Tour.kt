@@ -92,7 +92,7 @@ fun TourOverlay() {
             (slideInVertically(tween(320)) { if (below) it / 4 else -it / 4 } + fadeIn(tween(320))) togetherWith (slideOutVertically(tween(200)) { if (below) it / 4 else -it / 4 } + fadeOut(tween(160)))
         }, label = "tourcard") { n ->
             val st = STEPS[n.coerceIn(0, STEPS.lastIndex)]
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(18.dp)) {
+            Column(Modifier.fillMaxWidth().clip(Rounded(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(18.dp)) {
                 Txt("${n + 1} / ${STEPS.size}", T.small, muted = true)
                 Spacer(Modifier.height(2.dp))
                 Txt(st.title, T.h2)

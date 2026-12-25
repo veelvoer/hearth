@@ -36,7 +36,7 @@ fun ClaudeCard(m: Machine, look: Any?) {
     fun page(u: String) { if (claudePage(u)) runCatching { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { err = "No browser on this phone could open the page." } }
     val s = st ?: return; val need = s.optString("need"); if (need.isEmpty()) return
     val state = s.optString("state"); val url = s.optString("url"); val said = err.ifBlank { s.optString("error") }; val name = s.optString("name").ifBlank { m.label }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(24.dp)).background(cs.secondaryContainer).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(Rounded(24.dp)).background(cs.secondaryContainer).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val ink = cs.onSecondaryContainer
         Txt(if (need == "install") "Claude Code is not on $name yet" else "Claude is not logged in on $name", T.body.copy(fontWeight = FontWeight.SemiBold), color = ink)
         when {

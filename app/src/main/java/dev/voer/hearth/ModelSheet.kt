@@ -103,7 +103,7 @@ fun raisedFill(): Color = if (Fx.m3 || systemColors()) MaterialTheme.colorScheme
 @Composable
 fun ModelChip(text: String, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(22.dp)
+    val shape = Rounded(22.dp)
     Row(Modifier.heightIn(min = 44.dp).clip(shape).background(raisedFill()).let { if (Fx.m3) it else it.border(1.dp, cs.outline, shape) }.clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model and options", onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Glyph("sliders", 16.dp, cs.primary)
@@ -125,7 +125,7 @@ private fun FamilyHead(name: String, note: String) {
 @Composable
 private fun ModelRow(o: ModelOpt, sel: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (sel) softFill() else Color.Transparent)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(Rounded(12.dp)).background(if (sel) softFill() else Color.Transparent)
         .semantics { selected = sel }.clickable(role = androidx.compose.ui.semantics.Role.RadioButton, onClick = onClick).padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         androidx.compose.material3.RadioButton(sel, null, colors = androidx.compose.material3.RadioButtonDefaults.colors(selectedColor = cs.primary, unselectedColor = cs.onSurfaceVariant))
         Spacer(Modifier.width(12.dp))
@@ -140,7 +140,7 @@ private fun ModelRow(o: ModelOpt, sel: Boolean, onClick: () -> Unit) {
 @Composable
 private fun BigChoice(i: Int, name: String, model: String, line: String, sel: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val shape = if (sel && Fx.m3) RoundedCornerShape(36.dp) else groupShape(i, 3)   // the chosen one is rounder and has the accent colour
+    val shape = if (sel && Fx.m3) Rounded(36.dp) else groupShape(i, 3)   // the chosen one is rounder and has the accent colour
     Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).clip(shape).background(if (sel) cs.primaryContainer else if (Fx.m3) cs.surfaceContainerHigh else cs.surfaceVariant)
         .semantics { selected = sel }.clickable(role = androidx.compose.ui.semantics.Role.RadioButton, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -158,7 +158,7 @@ private fun EffortRow(efforts: List<ModelOpt>, value: String, onPick: (String) -
         efforts.forEachIndexed { i, e ->
             val sel = e.id == value
             val l by androidx.compose.animation.core.animateDpAsState(if (sel || i == 0) 24.dp else 6.dp, Spr.fast(), label = "effL"); val r by androidx.compose.animation.core.animateDpAsState(if (sel || i == efforts.lastIndex) 24.dp else 6.dp, Spr.fast(), label = "effR")
-            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(topStart = l, bottomStart = l, topEnd = r, bottomEnd = r)).background(if (sel) cs.primary else if (Fx.m3) cs.surfaceContainerHigh else cs.surfaceVariant)
+            Box(Modifier.weight(1f).fillMaxHeight().clip(Rounded(topStart = l, bottomStart = l, topEnd = r, bottomEnd = r)).background(if (sel) cs.primary else if (Fx.m3) cs.surfaceContainerHigh else cs.surfaceVariant)
                 .semantics { contentDescription = "Effort " + e.name; selected = sel }
                 .clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { onPick(e.id) }.padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {
                 Text(if (e.id == "xhigh") "X-High" else e.name, style = T.label, color = if (sel) cs.onPrimary else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Clip)
@@ -187,7 +187,7 @@ fun ModelSheet(m: Machine, model: String, effort: String, showModel: Boolean, la
                 ModelRow(ModelOpt("", "Default", "What Claude Code uses" + if (last.isNotBlank()) ". The last answer came from ${Models.modelName(cat, last)}" else ""), model.isEmpty()) { onModel("") }
                 val exact = model.isNotEmpty() && big.none { it.first == model }
                 var all by remember { mutableStateOf(exact) }   // an exact model is chosen: its list is open, so you see it
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = if (all) "Fold the list" else "Show every model") { all = !all }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(Rounded(12.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = if (all) "Fold the list" else "Show every model") { all = !all }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Txt("All models", T.body.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f))
                     if (exact) { Txt(Models.modelName(cat, model), T.small.copy(fontWeight = FontWeight.Medium), color = cs.primary); Spacer(Modifier.width(8.dp)) }
                     Glyph(if (all) "chevu" else "chevd", 20.dp)

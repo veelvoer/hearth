@@ -135,7 +135,7 @@ fun RulesCard() {
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.Top) {
                     val good = result.startsWith("allowed"); val bad = result.startsWith("denied")
-                    Box(Modifier.padding(top = 6.dp).size(8.dp).clip(RoundedCornerShape(50)).background(if (bad) MaterialTheme.colorScheme.primary else if (good) androidx.compose.ui.graphics.Color(0xFF4CAF7D) else MaterialTheme.colorScheme.outlineVariant))
+                    Box(Modifier.padding(top = 6.dp).size(8.dp).clip(Rounded(50)).background(if (bad) MaterialTheme.colorScheme.primary else if (good) androidx.compose.ui.graphics.Color(0xFF4CAF7D) else MaterialTheme.colorScheme.outlineVariant))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) { Txt(text, T.small.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 12.sp), maxLines = 1); Txt(result, T.small.copy(fontSize = 12.sp), muted = true) }
                 }
@@ -448,7 +448,7 @@ fun ChangesDialog(m: Machine, sid: String, cwd: String = "", onUndo: () -> Unit,
     val open = remember(d) { mutableStateMapOf<String, Boolean>() }
     val mono = T.small.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp)
     androidx.compose.ui.window.Dialog(onDismissRequest = onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        androidx.compose.material3.Surface(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 24.dp), shape = RoundedCornerShape(24.dp), color = cs.surfaceVariant) {
+        androidx.compose.material3.Surface(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 24.dp), shape = Rounded(24.dp), color = cs.surfaceVariant) {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -467,7 +467,7 @@ fun ChangesDialog(m: Machine, sid: String, cwd: String = "", onUndo: () -> Unit,
                         files.isEmpty() -> item { Txt("Nothing is different from the last commit.", T.small) }
                         else -> files.forEach { f -> item(f.path) {
                             val isOpen = open[f.path] ?: (files.size <= 3)
-                            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cs.surface)) {
+                            Column(Modifier.fillMaxWidth().clip(Rounded(14.dp)).background(cs.surface)) {
                                 Row(Modifier.fillMaxWidth().clickable { open[f.path] = !isOpen }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Txt(if (isOpen) "▾" else "▸", T.small, muted = true); Spacer(Modifier.width(8.dp))
                                     Column(Modifier.weight(1f)) {

@@ -53,11 +53,20 @@ object PhoneMods {
         card = hex(o.optString("card")); text = hex(o.optString("text"))
         motionOff = o.opt("animations").let { it == false || it == "off" }
     }
-    /** The corner shapes a mod asks for (null = the app's own). */
+    /** How round everything is: a mod can make it sharp or rounder. */
+    val roundness get() = when (corners) { "sharp" -> .2f; "round" -> 1.5f; else -> 1f }
     fun shapes(base: androidx.compose.material3.Shapes): androidx.compose.material3.Shapes {
-        val f = when (corners) { "sharp" -> 0.2f; "round" -> 1.5f; else -> return base }
-        fun r(v: Int) = androidx.compose.foundation.shape.RoundedCornerShape((v * f).dp)
-        return androidx.compose.material3.Shapes(extraSmall = r(4), small = r(8), medium = r(12), large = r(16), extraLarge = r(28))
+        if (corners == null) return base
+        return androidx.compose.material3.Shapes(extraSmall = Rounded(4.dp), small = Rounded(8.dp), medium = Rounded(12.dp), large = Rounded(16.dp), extraLarge = Rounded(28.dp))
+    }
+
+    /** What a mod does on the phone: its own phone part, and for the rest what it does in the computer app when the phone can do that too (colours, corners, text size, dark or light, animations). */
+    fun partOf(mod: JSONObject): JSONObject {
+        val out = JSONObject(); val n = mod.optJSONObject("native")
+        if (n != null) for ((from, to) in listOf("accent" to "accent", "color-primary" to "accent", "color-accent" to "accent", "background" to "background", "color-background" to "background", "color-surface" to "background",
+            "color-card" to "card", "color-container" to "card", "color-text" to "text", "color-on-surface" to "text", "text-scale" to "text-scale", "theme" to "theme", "corners" to "corners", "animations" to "animations")) if (n.has(from) && !n.isNull(from)) out.put(to, n.get(from))
+        mod.optJSONObject("phone")?.let { p -> p.keys().forEach { k -> out.put(k, p.get(k)) } }
+        return out
     }
 
     /** Reads the mods of the server and applies the phone parts of the enabled ones (later mods win). */
@@ -65,20 +74,31 @@ object PhoneMods {
         val m = Store.machines(c).let { l -> l.firstOrNull { it.secure } ?: l.firstOrNull() } ?: return
         val list = runCatching { Relay.mods(m) }.getOrNull() ?: return
         val merged = JSONObject()
-        list.second.forEach { mod -> if (mod.optBoolean("enabled")) mod.optJSONObject("phone")?.let { p -> p.keys().forEach { k -> merged.put(k, p.get(k)) } } }
+        list.second.forEach { mod -> if (mod.optBoolean("enabled")) partOf(mod).let { p -> p.keys().forEach { k -> merged.put(k, p.get(k)) } } }
         sp(c).edit().putString("tweaks", merged.toString()).apply()
         apply(merged)
     }
 
     fun tint(s: androidx.compose.material3.ColorScheme): androidx.compose.material3.ColorScheme {
-        var r = s
-        accent?.let { a -> val on = if (a.luminance() > 0.5f) Color.Black else Color.White; r = r.copy(primary = a, onPrimary = on, primaryContainer = a.copy(alpha = .22f).compositeOver(r.surface), onPrimaryContainer = r.onSurface, secondary = a) }
-        background?.let { b -> r = r.copy(background = b, surface = b) }
-        card?.let { c -> r = r.copy(surfaceVariant = c, surfaceContainer = c) }
-        text?.let { t -> r = r.copy(onSurface = t, onBackground = t) }
+        var r = s; fun on(c: Color) = if (c.luminance() > .45f) Color(0xFF1B1A19) else Color(0xFFF7F5F0)
+        // every shade the app uses follows, or half of the screen keeps the old colours
+        val page = background; val words = text ?: page?.let { on(it) } ?: card?.let { on(it) }
+        if (words != null) r = r.copy(onSurface = words, onBackground = words, onSurfaceVariant = words.copy(alpha = .72f).compositeOver(page ?: card ?: r.surface))
+        if (page != null) r = r.copy(background = page, surface = page, surfaceDim = page, surfaceContainerLowest = page)
+        val base = card ?: page?.let { r.onSurface.copy(alpha = .06f).compositeOver(it) }
+        if (base != null) { fun up(a: Float) = r.onSurface.copy(alpha = a).compositeOver(base)
+            r = r.copy(surfaceVariant = base, surfaceContainer = base, surfaceContainerLow = page?.let { base.copy(alpha = .6f).compositeOver(it) } ?: base, surfaceContainerHigh = up(.05f), surfaceContainerHighest = up(.10f), surfaceBright = up(.10f), outline = up(.16f), outlineVariant = up(.28f)) }
+        accent?.let { a -> val soft = a.copy(alpha = .26f).compositeOver(r.surface)
+            r = r.copy(primary = a, onPrimary = on(a), primaryContainer = soft, onPrimaryContainer = r.onSurface, secondary = a, onSecondary = on(a), secondaryContainer = a.copy(alpha = .18f).compositeOver(r.surface), onSecondaryContainer = r.onSurface, tertiary = a, tertiaryContainer = a.copy(alpha = .12f).compositeOver(r.surface), onTertiaryContainer = r.onSurface, surfaceTint = a) }
         return r
     }
 }
+
+/** The app's rounded corners. Everything uses this and not Compose's own, so a mod can change them all at once. */
+fun Rounded(v: androidx.compose.ui.unit.Dp) = androidx.compose.foundation.shape.RoundedCornerShape(v * PhoneMods.roundness)
+fun Rounded(percent: Int) = androidx.compose.foundation.shape.RoundedCornerShape(if (PhoneMods.corners == "sharp") percent / 6 else percent)
+fun Rounded(topStart: androidx.compose.ui.unit.Dp = 0.dp, topEnd: androidx.compose.ui.unit.Dp = 0.dp, bottomEnd: androidx.compose.ui.unit.Dp = 0.dp, bottomStart: androidx.compose.ui.unit.Dp = 0.dp) =
+    PhoneMods.roundness.let { f -> androidx.compose.foundation.shape.RoundedCornerShape(topStart * f, topEnd * f, bottomEnd * f, bottomStart * f) }
 
 private fun Color.compositeOver(bg: Color): Color { val a = alpha; return Color(red * a + bg.red * (1 - a), green * a + bg.green * (1 - a), blue * a + bg.blue * (1 - a)) }
 
@@ -133,8 +153,8 @@ fun ModsCard(openUpdates: () -> Unit) {
             }
         l.forEach { m ->
             if (selecting) androidx.compose.material3.Checkbox(m.id in picked, { on -> if (on) picked.add(m.id) else picked.remove(m.id) })
-            Row2(m.name + "  v" + m.version, listOf(m.description, if (m.hasPhone) "Changes the phone app" else if (m.onlyComputer) "Works in the computer app only" else "", m.author.takeIf { it.isNotBlank() }?.let { "By $it" }).filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")) {
-                Switch(m.enabled, { on -> scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.modSet(hub, m.id, enabled = on) } }; load() } })
+            Row2(m.name + "  v" + m.version, listOf(m.description, if (m.hasPhone) "Changes the phone app" else "Only changes the computer app", m.author.takeIf { it.isNotBlank() }?.let { "By $it" }).filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")) {
+                Switch(m.enabled, { on -> scope.launch { val r = runCatching { withContext(Dispatchers.IO) { Relay.modSet(hub, m.id, enabled = on) } }; load(); r.onFailure { err = friendlyError(it, hub.name).substringBefore(" Your message") } } })
             }
             ActionRow {
                 TextAction("Edit") { scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.modText(hub, m.id) } }.onSuccess { editing = m to it; editErr = ""; editAsk = "" }.onFailure { err = it.message ?: "Could not open it." } } }

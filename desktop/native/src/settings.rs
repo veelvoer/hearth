@@ -36,9 +36,9 @@ pub const FUN_TOYS: [(&str, &str, &str); 6] = [
 ];
 pub fn fun_icon(id: &str) -> &'static str { match id { "water" => "droplets", "energy" => "zap", "coffee" => "coffee", "words" => "type", "streak" | "ember" => "flame", "favorite" => "star", "busiest" => "calendar_days", "weekend" => "sun", "longest" => "timer", "cache" => "database", "co2" => "cloud", "timesaved" => "hourglass", "bulb" => "bulb", "bottles" => "cup_soda", "pizza" => "pizza", "perprompt" => "receipt", "confetti" => "party", "sounds" => "volume", "pep" => "heart", "hello" => "hand", "verbs" => "wand_sparkles", _ => "sparkle" } }
 /// id, icon, label, group, words the search also looks at
-const NAV: [(&str, &str, &str, &str, &str); 13] = [
+pub const NAV: [(&str, &str, &str, &str, &str); 13] = [
     ("devices", "devices", "Computers and servers", "", "sync your devices computers servers connect phone qr code scan pair projects chats"),
-    ("look", "paint", "Look and feel", "", "appearance mode theme dark light accent color animations startup login"),
+    ("look", "paint", "Look and feel", "", "design appearance style mode theme dark light accent color animations startup login"),
     ("notifications", "bell", "Notifications and alerts", "", "alerts call me notify needs your ok question done test"),
     ("safety", "lock", "Safety", "", "safety backup budget limit plan plain language improve never allow access lost remove limited keys devices"),
     ("routines", "calendar_clock", "Routines", "", "routine schedule remember notes memory what it did"),
@@ -65,7 +65,8 @@ impl App {
     /// Words on the left, a switch on the right. True when it was pressed.
     pub fn sw(&self, ui: &mut Ui, title: &str, sub: &str, on: bool) -> bool {
         let t = self.t; let mut hit = false;
-        ui::row2(ui, 62.0, |ui| { ui.label(RichText::new(title).size(14.0).color(t.on_surface)); if !sub.is_empty() { ui.label(ui::muted(&t, sub, 12.5)); } }, |ui| { hit = ui::toggle(ui, &t, on); });
+        let top = ui.cursor().min; let w = ui.available_width(); ui::row2(ui, 62.0, |ui| { ui.label(RichText::new(title).size(14.0).color(t.on_surface)); if !sub.is_empty() { ui.label(ui::muted(&t, sub, 12.5)); } }, |ui| { hit = ui::toggle(ui, &t, on); });
+        let r = egui::Rect::from_min_max(top, pos2(top.x + w, ui.cursor().top())); crate::finder::spot(ui, &t, r, title);
         ui.add_space(8.0); hit
     }
     /// A switch that is one of the settings of the app.
@@ -126,20 +127,17 @@ impl App {
             let t = self.t; let avail = ui.available_width(); let w = (avail - 24.0).min(760.0);
             if let Ok(v) = self.val("test_scroll").parse::<f32>() { if self.app_t0.elapsed().as_secs() > 5 { self.form.remove("test_scroll"); } else { ui.ctx().data_mut(|d| d.insert_temp(Id::new("test_scroll"), v)); } }
             let mut sa = ScrollArea::vertical().id_salt(("settings", &self.set_page)).auto_shrink([false, false]); if self.form.contains_key("test_scroll") { sa = sa.vertical_scroll_offset(self.val("test_scroll").parse().unwrap_or(0.0)); }
-            let age = if t.motion && self.set_search.trim().is_empty() { ui::age(ui.ctx(), Id::new(("setpage", &self.set_page))) } else { 9.0 };
+            let age = if t.motion { ui::age(ui.ctx(), Id::new(("setpage", &self.set_page))) } else { 9.0 };
             let outer = ui.ctx().data(|d| d.get_temp::<f32>(Id::new("place_age"))).unwrap_or(9.0); let age = if (age - outer).abs() < 0.03 { 9.0 } else { age };   // arriving at Settings fades it all in once, not twice
             ui::enter(ui, age, 8.0, |ui| sa.show(ui, |ui| {
                 ui.horizontal(|ui| { ui.add_space(4.0); ui.vertical(|ui| {
                     ui.set_width(w); ui.add_space(20.0);
                     let q = self.set_search.trim().to_lowercase();
                     let pages = self.nav_items();
-                    let shown: Vec<&(String, &str, &str, &str, &str)> = pages.iter().filter(|p| q.is_empty() || (p.2.to_string() + " " + p.4).to_lowercase().contains(&q)).collect();
-                    let title = if q.is_empty() { pages.iter().find(|p| p.0 == self.set_page).map(|p| p.2).unwrap_or("Computers and servers") } else { "Search results" };
+                    let _ = q; let title = pages.iter().find(|p| p.0 == self.set_page).map(|p| p.2).unwrap_or("Computers and servers");
                     ui.label(RichText::new(title).font(ui::medium(34.0)).color(t.on_surface));
                     ui.add_space(12.0);
-                    if q.is_empty() { let id = self.set_page.clone(); self.draw_page(ui, &id); }
-                    else if shown.is_empty() { ui.label(ui::muted(&t, &format!("Nothing matches “{}”.", self.set_search), 13.0)); }
-                    else { let ids: Vec<String> = shown.iter().map(|p| p.0.clone()).collect(); for id in ids { self.draw_page(ui, &id); } }
+                    let id = self.set_page.clone(); self.draw_page(ui, &id);   // while you search, the page stays: what you press in the list opens
                     ui.add_space(28.0);
                 }); });
             }));
@@ -168,7 +166,24 @@ impl App {
         ScrollArea::vertical().id_source("snav").auto_shrink([false, false]).show(ui, |ui| {
             // the marker lives inside the list (it is cut off and scrolls with it, so it never stands empty below it); its place counts from the top of the list
             let slot = ui.painter().add(Shape::Noop); let top = ui.cursor().top(); let mut sel: Option<egui::Rect> = None;
-            for p in items.iter().filter(|p| q.is_empty() || (p.2.to_string() + " " + p.4).to_lowercase().contains(&q)) {
+            if !q.is_empty() {
+                let hits = crate::finder::find(&q, &items); if hits.is_empty() { ui.label(ui::muted(&t, &format!("Nothing matches “{}”.", self.set_search.trim()), 13.0)); }
+                let enter = ui.memory(|m| m.focused().is_none()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                for (i, (page, part, aim)) in hits.into_iter().enumerate() {
+                    let Some(p) = items.iter().find(|p| p.0 == page) else { continue };
+                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click()); let (h, _, _) = ui::state(ui, &resp, false, &format!("hit{page}{}", part.unwrap_or("")));
+                    ui.painter().rect_filled(r, Rounding::same(20.0), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.07), h)); ui::ripple(ui, &resp, r, t.on_variant.gamma_multiply(0.16), &t);
+                    svg::icon(ui.painter(), p.1, pos2(r.left() + 26.0, r.center().y), 20.0, t.on_variant);
+                    let sub = if part.is_some() { format!("In {}", p.2) } else { "The whole page".to_string() };
+                    ui::fit_text(ui.painter(), pos2(r.left() + 52.0, r.center().y - 9.0), egui::Align2::LEFT_CENTER, part.unwrap_or(p.2), ui::medium(14.5), t.on_surface, r.width() - 62.0);
+                    ui::fit_text(ui.painter(), pos2(r.left() + 52.0, r.center().y + 10.0), egui::Align2::LEFT_CENTER, &sub, egui::FontId::proportional(12.5), t.on_variant, r.width() - 62.0);
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (enter && i == 0) {   // the list stays, so you can try the next one
+                        self.set_page = page.clone(); self.last_fetch = std::time::Instant::now() - std::time::Duration::from_secs(60);
+                        if let Some(x) = aim { crate::finder::aim(ui.ctx(), x); }
+                    }
+                }
+            }
+            for p in items.iter().filter(|_| q.is_empty()) {
                 if q.is_empty() && p.3 != last { last = p.3; ui.add_space(12.0); ui.label(ui::label_m(&t, p.3, 12.5).color(t.on_variant)); ui.add_space(4.0); }
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
                 let on = p.0 == self.set_page && q.is_empty();
@@ -299,10 +314,10 @@ impl App {
         let t = self.t;
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
             ui::card_head(ui, &t, "paint", "Colors", "Auto follows your desktop and switches between light and dark by itself. “My desktop” uses your desktop’s accent color. The app icon follows the color you choose.");
-            ui.label(ui::label_m(&t, "Mode", 13.0).color(t.on_variant)); ui.add_space(4.0);
+            ui::sub(ui, &t, "Mode"); ui.add_space(4.0);
             let cur = self.setting("theme").as_str().unwrap_or("system").to_string();
             ui.horizontal(|ui| { for (k, l) in [("light", "Light"), ("system", "Auto"), ("dark", "Dark")] { if ui::chip(ui, &t, l, cur == k).clicked() { self.set_setting("theme", json!(k)); } } });
-            ui.add_space(12.0); ui.label(ui::label_m(&t, "Accent color", 13.0).color(t.on_variant)); ui.add_space(6.0);
+            ui.add_space(12.0); ui::sub(ui, &t, "Accent color"); ui.add_space(6.0);
             let pal = self.setting("palette").as_str().unwrap_or("claude").to_string(); let acc = self.setting("customAccent").as_str().unwrap_or("").to_lowercase();
             ui.horizontal_wrapped(|ui| {
                 for (hx, name) in [("#C15F3C", "Hearth clay"), ("#3A86E8", "Blue"), ("#2E9A4E", "Green"), ("#8E3FA8", "Purple"), ("#6B8299", "Slate")] {
@@ -329,18 +344,18 @@ impl App {
                     if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) { self.set_setting("customAccent", json!(format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b()))); self.set_setting("palette", json!("custom")); }
                 });
             });
-            ui.add_space(12.0); ui.label(ui::label_m(&t, "Preview", 13.0).color(t.on_variant)); ui.add_space(6.0);
+            ui.add_space(12.0); ui::sub(ui, &t, "Preview"); ui.add_space(6.0);
             egui::Frame::none().fill(t.lowest).rounding(Rounding::same(R_M)).inner_margin(Margin::same(14.0)).show(ui, |ui| { ui.set_width(ui.available_width());
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| { egui::Frame::none().fill(t.bubble).rounding(Rounding { nw: 18.0, ne: 18.0, sw: 18.0, se: 6.0 }).inner_margin(Margin::symmetric(12.0, 8.0)).show(ui, |ui| { ui.label(RichText::new("Can you fix the tests?").color(t.on_bubble)); }); });
                 ui.add_space(6.0); ui.label(RichText::new("Done — all 48 pass.").color(t.on_surface)); ui.add_space(6.0);
                 ui::button(ui, &t, "Primary button", Kind::Filled, true);
             });
             ui.add_space(14.0);
-            ui.label(ui::label_m(&t, "Text size", 13.0).color(t.on_variant)); ui.add_space(4.0);
+            ui::sub(ui, &t, "Text size"); ui.add_space(4.0);
             let size = self.setting("textScale").as_f64().unwrap_or(1.0);
             ui.horizontal(|ui| { for (k, l) in [(0.9, "Small"), (1.0, "Normal"), (1.2, "Large"), (1.4, "Very large")] { if ui::chip(ui, &t, l, (size - k).abs() < 0.01).clicked() { self.set_setting("textScale", json!(k)); } } });
             ui.add_space(14.0);
-            ui.label(ui::label_m(&t, "Width of the chat", 13.0).color(t.on_variant)); ui.add_space(4.0);
+            ui::sub(ui, &t, "Width of the chat"); ui.add_space(4.0);
             let wide = self.setting("chatWide").as_str().unwrap_or("").to_string();
             ui.horizontal(|ui| { for (k, l) in [("", "Normal"), ("wide", "Wide"), ("full", "Whole window")] { if ui::chip(ui, &t, l, wide == k).clicked() { self.set_setting("chatWide", json!(k)); } } });
             ui.add_space(14.0);

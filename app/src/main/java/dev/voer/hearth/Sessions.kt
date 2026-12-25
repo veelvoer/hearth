@@ -59,7 +59,7 @@ import org.json.JSONObject
 fun Field(value: String, onChange: (String) -> Unit, hint: String, mono: Boolean = false, number: Boolean = false, singleLine: Boolean = true, modifier: Modifier = Modifier, bare: Boolean = false, selectAll: Boolean = false) {
     val cs = MaterialTheme.colorScheme
     var focused by remember { mutableStateOf(false) }   // Material 3 outlined field: the line turns primary and thicker while you type
-    val fieldShape = RoundedCornerShape(if (Fx.m3) (if (singleLine) 28.dp else 24.dp) else 16.dp)
+    val fieldShape = Rounded(if (Fx.m3) (if (singleLine) 28.dp else 24.dp) else 16.dp)
     Box(if (bare) modifier.fillMaxWidth().padding(vertical = 10.dp) else if (Fx.m3) modifier.fillMaxWidth().clip(fieldShape).background(cs.surfaceContainerHigh).border(2.dp, if (focused) cs.primary else Color.Transparent, fieldShape).padding(horizontal = 20.dp, vertical = 16.dp)
         else modifier.fillMaxWidth().clip(fieldShape).background(cs.surfaceVariant).border(1.dp, cs.outlineVariant, fieldShape).padding(14.dp)) {
         if (value.isEmpty()) Txt(hint, T.body, muted = true)
@@ -113,7 +113,7 @@ fun MarkdownText(text: String) {
         parts.forEach { (isCode, body, lang) ->
             if (isCode) {
                 val dk = cs.background.luminance() < .5f
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(if (Fx.m3) 20.dp else 12.dp)).background(if (dk) Color(0xFF1A1816) else Color(0xFF2A2623))
+                Box(Modifier.fillMaxWidth().clip(Rounded(if (Fx.m3) 20.dp else 12.dp)).background(if (dk) Color(0xFF1A1816) else Color(0xFF2A2623))
                     .horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)) { Text(remember(body, lang) { Code.paint(body, lang) }, style = T.small.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp, letterSpacing = 0.sp), color = Code.Ink) }
             } else body.split(Regex("\\n\\s*\\n")).filter { it.isNotBlank() }.forEach { para ->
                 val lines = para.lines()
@@ -127,7 +127,7 @@ fun MarkdownText(text: String) {
                             tableAt in 0 until li && li < tableEnd -> {}
                             Regex("^\\s*([-*_])\\s*(\\1\\s*){2,}$").matches(t) -> Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(cs.outlineVariant))
                             t.trimStart().startsWith(">") -> Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
-                                Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(cs.outline))
+                                Box(Modifier.width(3.dp).fillMaxHeight().clip(Rounded(2.dp)).background(cs.outline))
                                 Spacer(Modifier.width(10.dp))
                                 Text(inline(t.trimStart().trimStart('>').trim(), cs.primary, cs.surfaceVariant), style = T.body, color = cs.onSurfaceVariant)
                             }
@@ -153,7 +153,7 @@ private fun cells(l: String) = l.trim().removePrefix("|").removeSuffix("|").spli
 private fun MdTable(rows: List<List<String>>) {
     val cs = MaterialTheme.colorScheme
     val n = rows.maxOf { it.size }.coerceAtLeast(1); val wide = n > 3
-    val box = Modifier.clip(RoundedCornerShape(if (Fx.m3) 20.dp else 12.dp)).then(if (Fx.m3) Modifier.background(cs.surfaceContainerLow) else Modifier.border(1.dp, cs.outlineVariant, RoundedCornerShape(12.dp)))
+    val box = Modifier.clip(Rounded(if (Fx.m3) 20.dp else 12.dp)).then(if (Fx.m3) Modifier.background(cs.surfaceContainerLow) else Modifier.border(1.dp, cs.outlineVariant, Rounded(12.dp)))
     Column(if (wide) Modifier.horizontalScroll(rememberScrollState()).then(box) else Modifier.fillMaxWidth().then(box)) {
         rows.forEachIndexed { i, row ->
             if (i > 0 && !Fx.m3) Box((if (wide) Modifier.width((n * 132).dp) else Modifier.fillMaxWidth()).height(1.dp).background(cs.outlineVariant))
@@ -173,7 +173,7 @@ private fun copyText(c: android.content.Context, text: String) {
 /** A quiet icon under an answer: small and grey, but as easy to hit as any other button. */
 @Composable
 private fun SmallAction(glyph: String, desc: String, onClick: () -> Unit) =
-    Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = desc, onClick = onClick).semantics { contentDescription = desc }, contentAlignment = Alignment.Center) { Glyph(glyph, 18.dp) }
+    Box(Modifier.size(48.dp).clip(Rounded(50)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = desc, onClick = onClick).semantics { contentDescription = desc }, contentAlignment = Alignment.Center) { Glyph(glyph, 18.dp) }
 
 /** Under an answer of Claude: its time and Copy; the newest one can also be read aloud and shared. */
 @Composable
@@ -204,7 +204,7 @@ private fun PersonBubble(shape: RoundedCornerShape, copy: String, content: @Comp
 @Composable
 private fun PlanCard(plan: String, active: Boolean, onApprove: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(cs.surfaceVariant).border(1.dp, cs.outline, RoundedCornerShape(18.dp)).padding(16.dp)) {
+    Column(Modifier.fillMaxWidth().clip(Rounded(18.dp)).background(cs.surfaceVariant).border(1.dp, cs.outline, Rounded(18.dp)).padding(16.dp)) {
         Txt(if (active) "PLAN READY FOR YOUR OK" else "PLAN", T.small.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp), color = cs.primary)
         Spacer(Modifier.height(8.dp))
         MarkdownText(plan)
@@ -223,7 +223,7 @@ private fun PlanCard(plan: String, active: Boolean, onApprove: () -> Unit) {
 @Composable
 private fun ChangeLines(change: String, max: Int) {
     val l = change.lines()
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(if (Fx.m3) 14.dp else 10.dp)).background(Color(0xFF1A1816)).horizontalScroll(rememberScrollState()).padding(vertical = 8.dp).width(IntrinsicSize.Max)) {
+    Column(Modifier.fillMaxWidth().clip(Rounded(if (Fx.m3) 14.dp else 10.dp)).background(Color(0xFF1A1816)).horizontalScroll(rememberScrollState()).padding(vertical = 8.dp).width(IntrinsicSize.Max)) {
         l.take(max).forEach { x ->
             val plus = x.startsWith("+"); val minus = x.startsWith("-")
             Text((if (plus) "+ " else if (minus) "− " else "  ") + x.drop(1).replace("\t", "  "), style = T.small.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp), softWrap = false,
@@ -238,7 +238,7 @@ private fun ToolCard(title: String, name: String, detail: String, result: String
     val c = LocalContext.current
     var open by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(if (Fx.m3) 20.dp else 12.dp)
+    val shape = Rounded(if (Fx.m3) 20.dp else 12.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(cs.surfaceVariant).then(if (Fx.m3) Modifier else Modifier.border(1.dp, cs.outline, shape))
         .clickable(onClickLabel = if (open) "Show less" else "Show everything") { open = !open }.heightIn(min = 48.dp).padding(horizontal = if (Fx.m3) 16.dp else 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.Center) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -386,9 +386,9 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
     Screen {
         Header("Chats") {
             if (machines.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).background(if (Fx.m3) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant).border(1.dp, if (Fx.m3) Color.Transparent else MaterialTheme.colorScheme.outline, RoundedCornerShape(50))
+                Box(Modifier.size(48.dp).clip(Rounded(50)).background(if (Fx.m3) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant).border(1.dp, if (Fx.m3) Color.Transparent else MaterialTheme.colorScheme.outline, Rounded(50))
                     .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Talk") { talk(machines.firstOrNull { it.secure } ?: machines.first()) }, contentAlignment = Alignment.Center) { Glyph("mic", 22.dp) }
-                if (!Fx.m3) Box(Modifier.size(48.dp).tourTarget("new").clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "New chat") { newSession() }.semantics { contentDescription = "New chat" }, contentAlignment = Alignment.Center) {
+                if (!Fx.m3) Box(Modifier.size(48.dp).tourTarget("new").clip(Rounded(50)).background(MaterialTheme.colorScheme.primary).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "New chat") { newSession() }.semantics { contentDescription = "New chat" }, contentAlignment = Alignment.Center) {
                     Glyph("plus", 24.dp, MaterialTheme.colorScheme.onPrimary)
                 }
             }
@@ -497,14 +497,14 @@ private fun Home(machines: List<Machine>, guests: List<Machine>, save: (List<Mac
 }
 
 @Composable
-private fun SessionCard(s: Sess, machine: String?, now: Long, onLong: (() -> Unit)? = null, pinned: Boolean = false, needsYou: Boolean = false, shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(20.dp), onClick: () -> Unit) {
+private fun SessionCard(s: Sess, machine: String?, now: Long, onLong: (() -> Unit)? = null, pinned: Boolean = false, needsYou: Boolean = false, shape: androidx.compose.ui.graphics.Shape = Rounded(20.dp), onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val working = s.running || s.busy
     val dark = cs.background.luminance() < .5f
     Row(Modifier.fillMaxWidth().pressable(onLong, shape = shape, onClick = onClick).panel(shape).padding(14.dp), verticalAlignment = Alignment.CenterVertically) { androidx.compose.foundation.text.selection.DisableSelection {   // a long press here is for deleting, not for selecting text
         val name = if (s.kind == "talk") "Talk" else folder(s.cwd)
         val tint = if (systemColors()) cs.primary else listOf(Color(0xFFB04D2A), Color(0xFF3A86E8), Color(0xFF2E9A4E), Color(0xFF8E3FA8), Color(0xFF5E7A92), Color(0xFFB8821F))[Math.floorMod(name.lowercase().hashCode(), 6)]   // every project has its own color, so the list reads at a glance
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(if (Fx.m3) 22.dp else 14.dp)).background(tint.copy(alpha = if (dark) .26f else .16f)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(44.dp).clip(Rounded(if (Fx.m3) 22.dp else 14.dp)).background(tint.copy(alpha = if (dark) .26f else .16f)), contentAlignment = Alignment.Center) {
             Txt(name.take(1).uppercase(), T.title.copy(fontSize = 20.sp), color = androidx.compose.ui.graphics.lerp(tint, if (dark) Color.White else Color.Black, if (dark) .5f else .25f))
         }
         Spacer(Modifier.width(14.dp))
@@ -517,10 +517,10 @@ private fun SessionCard(s: Sess, machine: String?, now: Long, onLong: (() -> Uni
             val state = if (needsYou) "Needs you" else if (working) "Working" else if (s.interrupted) "Failed" else null
             Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (needsYou) {
-                    Box(Modifier.clip(RoundedCornerShape(50)).background(cs.primary).padding(horizontal = 8.dp, vertical = 2.dp)) { Txt("Needs you", T.small.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold), color = cs.onPrimary, maxLines = 1) }
+                    Box(Modifier.clip(Rounded(50)).background(cs.primary).padding(horizontal = 8.dp, vertical = 2.dp)) { Txt("Needs you", T.small.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold), color = cs.onPrimary, maxLines = 1) }
                     Spacer(Modifier.width(8.dp))
                 } else if (state != null) {
-                    if (working) { Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(cs.primary)); Spacer(Modifier.width(6.dp)) }
+                    if (working) { Box(Modifier.size(6.dp).clip(Rounded(50)).background(cs.primary)); Spacer(Modifier.width(6.dp)) }
                     Txt(state, T.small.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold), color = if (working) cs.primary else cs.error, maxLines = 1)
                     Spacer(Modifier.width(6.dp))
                 }
@@ -1137,7 +1137,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
             Column(Modifier.weight(1f)) {
                 Text(sess.title, style = T.h2.copy(fontSize = 17.sp, lineHeight = 21.sp), color = cs.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (working) { Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(cs.primary)); Spacer(Modifier.width(6.dp)) }
+                    if (working) { Box(Modifier.size(6.dp).clip(Rounded(50)).background(cs.primary)); Spacer(Modifier.width(6.dp)) }
                 Txt(listOf(if (guest) "Shared by ${m.label}" else if (sess.kind == "talk") "Talk" else folder(sess.cwd), if (guest) null else m.name, if (sess.root) "root" else null, if (call != "off") "will call you" else null, if (working) (if (asks.isNotEmpty()) "waiting for your OK" else "working") else if (full >= 50) "$full% full" else null).filterNotNull().joinToString(" · "), T.small.copy(fontSize = 12.sp), muted = true, modifier = Modifier.weight(1f, fill = false), maxLines = 1)
                 }
             }
@@ -1186,7 +1186,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = list, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
             if (msgs.isEmpty() && parts.isEmpty() && sess.id.isEmpty()) item { Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Txt(if (sess.kind == "talk") "What's on your mind?" else "What should Claude do?", T.title)
-                if (sess.kind != "talk" && !guest) Row(Modifier.clip(RoundedCornerShape(50)).background(softFill()).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Pick another project") { Ui.prefill = input; onPlace() }.heightIn(min = 48.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (sess.kind != "talk" && !guest) Row(Modifier.clip(Rounded(50)).background(softFill()).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Pick another project") { Ui.prefill = input; onPlace() }.heightIn(min = 48.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Glyph("folder", 20.dp, cs.primary); Spacer(Modifier.width(10.dp))
                     Txt("in " + folder(sess.cwd) + (if (Ui.newWorktree != null) " · own branch" else ""), T.body.copy(fontWeight = FontWeight.SemiBold)); Spacer(Modifier.width(8.dp)); Glyph("chevd", 18.dp)
                 }
@@ -1199,10 +1199,10 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
             itemsIndexed(msgs) { idx, msg ->
               Column((if (settled.intValue in 0..idx) Modifier.appear() else Modifier).animateItem(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (msg.role) {
-                    "user" -> if (msg.own) Column(Modifier.fillMaxWidth()) { Txt(msg.name, T.small.copy(fontSize = 12.sp), muted = true); PersonBubble(RoundedCornerShape(18.dp), msg.text) { Txt(msg.text, T.body) }; if (msg.ts > 0) Txt(clock(c, msg.ts), T.small.copy(fontSize = 12.sp), muted = true, modifier = Modifier.padding(top = 2.dp, start = 4.dp)) } else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    "user" -> if (msg.own) Column(Modifier.fillMaxWidth()) { Txt(msg.name, T.small.copy(fontSize = 12.sp), muted = true); PersonBubble(Rounded(18.dp), msg.text) { Txt(msg.text, T.body) }; if (msg.ts > 0) Txt(clock(c, msg.ts), T.small.copy(fontSize = 12.sp), muted = true, modifier = Modifier.padding(top = 2.dp, start = 4.dp)) } else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                         Column(horizontalAlignment = Alignment.End) {
                         val (said, att) = splitAttachments(msg.text)
-                        PersonBubble(RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp), said.ifBlank { msg.text }) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { AttachedRow(att); if (said.isNotBlank()) Txt(said, T.body) } }
+                        PersonBubble(Rounded(18.dp, 18.dp, 4.dp, 18.dp), said.ifBlank { msg.text }) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { AttachedRow(att); if (said.isNotBlank()) Txt(said, T.body) } }
                         if (msg.ts > 0) Txt(clock(c, msg.ts), T.small.copy(fontSize = 12.sp), muted = true, modifier = Modifier.padding(top = 2.dp, end = 4.dp))
                         }
                     }
@@ -1218,9 +1218,9 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
                 spots[idx]?.forEach { DecisionLine(it) }
               }
             }
-            itemsIndexed(parts) { _, p -> if (p.tool) { if (!Store.simpleView(c) && !planTool(p.name, p.detail)) ToolCard(p.text.ifBlank { Ask.byTool(p.name, p.detail) }, p.name, p.detail, p.result, p.err, p.at, p.change) } else if (p.mine) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { PersonBubble(RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp), p.text) { Txt(p.text, T.body) } } else Column { MarkdownText(p.text); Txt(clock(c, p.at), T.small.copy(fontSize = 12.sp), muted = true) } }
+            itemsIndexed(parts) { _, p -> if (p.tool) { if (!Store.simpleView(c) && !planTool(p.name, p.detail)) ToolCard(p.text.ifBlank { Ask.byTool(p.name, p.detail) }, p.name, p.detail, p.result, p.err, p.at, p.change) } else if (p.mine) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { PersonBubble(Rounded(18.dp, 18.dp, 4.dp, 18.dp), p.text) { Txt(p.text, T.body) } } else Column { MarkdownText(p.text); Txt(clock(c, p.at), T.small.copy(fontSize = 12.sp), muted = true) } }
             spots[Int.MAX_VALUE]?.let { l -> item("decided") { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { l.forEach { DecisionLine(it) } } } }
-            saying.forEachIndexed { i, q -> item("say$i") { Column(Modifier.fillMaxWidth().then(Modifier.graphicsLayer { alpha = .65f }), horizontalAlignment = Alignment.End) { PersonBubble(RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp), q) { Txt(q, T.body) }; Txt("Claude reads it after this step", T.small, muted = true) } } }
+            saying.forEachIndexed { i, q -> item("say$i") { Column(Modifier.fillMaxWidth().then(Modifier.graphicsLayer { alpha = .65f }), horizontalAlignment = Alignment.End) { PersonBubble(Rounded(18.dp, 18.dp, 4.dp, 18.dp), q) { Txt(q, T.body) }; Txt("Claude reads it after this step", T.small, muted = true) } } }
             queued.forEachIndexed { qi, q -> item("q$qi") { Column {
                 Txt("Queued · " + q.take(80), T.small, muted = true)
                 if (working && sess.id.isNotEmpty() && !guest) TextAction("Ask on the side") {   // answered now, from what the chat knows, without stopping Claude
@@ -1277,8 +1277,8 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
             files.toList().forEach { f ->
                 val th = Thumbs.map[f.second]
                 if (th != null) Box(Modifier.size(64.dp)) {
-                    androidx.compose.foundation.Image(th.asImageBitmap(), f.first, Modifier.matchParentSize().clip(RoundedCornerShape(12.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                    Box(Modifier.align(Alignment.TopEnd).size(24.dp).clip(RoundedCornerShape(50)).background(androidx.compose.ui.graphics.Color(0xB3000000)).pressable { files.remove(f) }, contentAlignment = Alignment.Center) { Glyph("x", 14.dp, androidx.compose.ui.graphics.Color.White) }
+                    androidx.compose.foundation.Image(th.asImageBitmap(), f.first, Modifier.matchParentSize().clip(Rounded(12.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                    Box(Modifier.align(Alignment.TopEnd).size(24.dp).clip(Rounded(50)).background(androidx.compose.ui.graphics.Color(0xB3000000)).pressable { files.remove(f) }, contentAlignment = Alignment.Center) { Glyph("x", 14.dp, androidx.compose.ui.graphics.Color.White) }
                 } else Chip("${f.first.takeLast(24)}  ×", true) { files.remove(f) }
             }
             if (uploading) Txt("Uploading…", T.small, muted = true, modifier = Modifier.padding(vertical = 8.dp))
@@ -1289,7 +1289,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
             var gone by remember(sess.id) { mutableStateOf(false) }
             val idle = sess.mtime > 0 && System.currentTimeMillis() - sess.mtime > 3_600_000L
             androidx.compose.animation.AnimatedVisibility(!gone && !working && idle && !guest && behind.isEmpty() && inMind >= 80_000) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(20.dp)).background(raisedFill()).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(Rounded(20.dp)).background(raisedFill()).padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Txt("This is a long chat that has been quiet for a while. With your next message Claude reads all of it again (${inMind / 1000}k tokens), which uses a lot of your limit at once.", T.small)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (sess.kind != "talk" && !sharedChat) TextAction("Go on in a fresh chat") { Ui.newFrom = sess.id to sess.title; Ui.prefill = input; onClear() }
@@ -1298,7 +1298,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
                 }
             }
             if (behind.isNotEmpty() && !guest) Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {   // a dev server or something else Claude started
-                Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(cs.primary)); Spacer(Modifier.width(10.dp))
+                Box(Modifier.size(8.dp).clip(Rounded(50)).background(cs.primary)); Spacer(Modifier.width(10.dp))
                 Txt("Still running: " + behind.joinToString(), T.small, muted = true, maxLines = 1, modifier = Modifier.weight(1f))
                 TextAction("Stop") { scope.launch { if (withContext(Dispatchers.IO) { runCatching { Relay.stop(m, sess.id) }.isSuccess }) behind = emptyList() } }
             }
@@ -1307,7 +1307,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
             } }
         }
         if (!follow && msgs.isNotEmpty()) Box(Modifier.fillMaxWidth().height(0.dp), contentAlignment = Alignment.BottomCenter) {
-            Row(Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true).padding(bottom = 8.dp).clip(RoundedCornerShape(50)).background(cs.secondaryContainer).clickable(role = androidx.compose.ui.semantics.Role.Button) { follow = true; scope.launch { list.scrollToItem(maxOf(0, list.layoutInfo.totalItemsCount - 1)) } }.heightIn(min = 48.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true).padding(bottom = 8.dp).clip(Rounded(50)).background(cs.secondaryContainer).clickable(role = androidx.compose.ui.semantics.Role.Button) { follow = true; scope.launch { list.scrollToItem(maxOf(0, list.layoutInfo.totalItemsCount - 1)) } }.heightIn(min = 48.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Glyph("chevd", 18.dp, cs.onSecondaryContainer); Spacer(Modifier.width(8.dp)); Txt(if (working) "To what Claude writes" else "To the end", T.small.copy(fontWeight = FontWeight.SemiBold), color = cs.onSecondaryContainer)
             }
         }
@@ -1327,7 +1327,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
             Row(Modifier.fillMaxWidth().background(cs.background).padding(start = 16.dp, end = 14.dp, top = 4.dp)) { ModelChip(if (sess.kind == "talk") "Options" else Models.label(m, model, effort, mode, lastModel)) { options = true } }
         }
         val boxR = if (Fx.m3) 28.dp else 24.dp
-        val boxShape = if (perm != null || reqAsk != null || incoming != null) RoundedCornerShape(0.dp, 0.dp, boxR, boxR) else RoundedCornerShape(boxR)
+        val boxShape = if (perm != null || reqAsk != null || incoming != null) Rounded(0.dp, 0.dp, boxR, boxR) else Rounded(boxR)
         Box(Modifier.fillMaxWidth().background(cs.background).padding(start = 14.dp, end = 14.dp, bottom = 12.dp, top = if (perm != null || reqAsk != null || incoming != null) 0.dp else 8.dp)) {
             Row(Modifier.fillMaxWidth().clip(boxShape).background(if (Fx.m3) cs.surfaceContainerHigh else cs.surfaceVariant).let { if (Fx.m3) it else it.border(1.dp, cs.outline, boxShape) }.padding(start = 4.dp, top = 4.dp, bottom = 4.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1345,8 +1345,8 @@ val canStop = working && sess.id.isNotEmpty()
                         scope.launch { runCatching { withContext(Dispatchers.IO) { Relay.improve(m, orig) } }.onSuccess { input = it; undoText = orig }.onFailure { err = it.message ?: "Couldn't improve it" }; improving = false } }
                 }
                 if (!guest && !working && input.isBlank()) IconAction("mic", "Speak your message", Alignment.Center) { runCatching { dictate.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) }.onFailure { err = "This phone has no speech input." } }
-                if (canStop && !stop) Box(Modifier.size(40.dp).semantics { contentDescription = "Stop"; role = androidx.compose.ui.semantics.Role.Button }.pressable { scope.launch(Dispatchers.IO) { runCatching { Relay.stop(m, sess.id) }.onFailure { err = "Couldn't stop: " + (it.message ?: "no connection") } } }.clip(RoundedCornerShape(50)).background(if (Fx.m3 || systemColors()) cs.surfaceContainerHighest else cs.outline), contentAlignment = Alignment.Center) { MorphGlyph("stop", 20.dp, cs.onSurface) }
-                Box(Modifier.size(40.dp).semantics { contentDescription = if (stop) "Stop" else if (canStop) "Tell Claude now" else if (sending) "Sending" else "Send"; role = androidx.compose.ui.semantics.Role.Button }.pressable { if (stop) scope.launch(Dispatchers.IO) { runCatching { Relay.stop(m, sess.id) }.onFailure { err = "Couldn't stop: " + (it.message ?: "no connection") } } else send() }.clip(RoundedCornerShape(50)).background(cs.primary), contentAlignment = Alignment.Center) {
+                if (canStop && !stop) Box(Modifier.size(40.dp).semantics { contentDescription = "Stop"; role = androidx.compose.ui.semantics.Role.Button }.pressable { scope.launch(Dispatchers.IO) { runCatching { Relay.stop(m, sess.id) }.onFailure { err = "Couldn't stop: " + (it.message ?: "no connection") } } }.clip(Rounded(50)).background(if (Fx.m3 || systemColors()) cs.surfaceContainerHighest else cs.outline), contentAlignment = Alignment.Center) { MorphGlyph("stop", 20.dp, cs.onSurface) }
+                Box(Modifier.size(40.dp).semantics { contentDescription = if (stop) "Stop" else if (canStop) "Tell Claude now" else if (sending) "Sending" else "Send"; role = androidx.compose.ui.semantics.Role.Button }.pressable { if (stop) scope.launch(Dispatchers.IO) { runCatching { Relay.stop(m, sess.id) }.onFailure { err = "Couldn't stop: " + (it.message ?: "no connection") } } else send() }.clip(Rounded(50)).background(cs.primary), contentAlignment = Alignment.Center) {
                     if (sending && !canStop) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), color = cs.onPrimary, strokeWidth = 2.dp) else MorphGlyph(if (stop) "stop" else "send", 22.dp, cs.onPrimary)
                 }
             }
@@ -1379,7 +1379,7 @@ private fun PlanDock(m: Machine, id: String, working: Boolean) {
         val done = items.count { it.second == "completed" }; val all = done == items.size
         val isOpen = open ?: !all
         val now = items.firstOrNull { it.second == "in_progress" }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(20.dp)).background(raisedFill())
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(Rounded(20.dp)).background(raisedFill())
             .animateContentSize(Spr.move())) {
             Row(Modifier.fillMaxWidth().clickable(onClickLabel = if (isOpen) "Fold the plan" else "Show the plan") { open = !isOpen }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Txt("Plan", T.small.copy(fontWeight = FontWeight.Bold), color = cs.primary)
@@ -1446,7 +1446,7 @@ private fun PermDock(m: Machine, a: CallEvent, hideKeyboard: Boolean, done: (Str
         busy = true; err = null
         scope.launch { runCatching { withContext(Dispatchers.IO) { CallApi.decide(m, a.req, b) } }.onSuccess { ok -> done(if (ok) b else null) }.onFailure { busy = false; err = Ask.failed(it, m.name) } }
     }
-    val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+    val shape = Rounded(topStart = 22.dp, topEnd = 22.dp)
     Column(Modifier.fillMaxWidth().background(cs.background).padding(start = 14.dp, end = 14.dp, top = 8.dp)) {
         Column(Modifier.fillMaxWidth().clip(shape).background(cs.surfaceVariant).border(1.dp, cs.primary, shape).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             PermissionBody(a, if (typing) 88.dp else (tall * 0.24f).dp)
@@ -1467,7 +1467,7 @@ private fun AskCard(m: Machine, a: CallEvent, done: () -> Unit) {
     fun give(what: () -> Unit) { scope.launch { runCatching { withContext(Dispatchers.IO) { what() } }.onSuccess { done() }.onFailure { err = Ask.failed(it, m.name) } } }   // an answer that did not arrive stays on the screen
     fun send(answer: String) = give { Relay.answer(m, a.req, answer) }
     fun decide(b: String) = give { CallApi.decide(m, a.req, b) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clip(RoundedCornerShape(14.dp)).background(cs.surfaceVariant).border(1.dp, cs.primary, RoundedCornerShape(14.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clip(Rounded(14.dp)).background(cs.surfaceVariant).border(1.dp, cs.primary, Rounded(14.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (a.kind == "limit") {
             Label("Usage limit reached")
             Txt(a.text, T.small, muted = true)

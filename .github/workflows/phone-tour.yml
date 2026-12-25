@@ -8,7 +8,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 70
     strategy: { fail-fast: false, matrix: { look: [hearth, m3] } }
-    env: { LOOK: '${{ matrix.look }}', ONLY: "${{ contains(github.ref_name, 'lock') && 'first lock' || '' }}" }   # phone-tour/lock-<n>: only the app lock, much quicker
+    env: { LOOK: '${{ matrix.look }}' }
     permissions: { contents: read }
     steps:
       - uses: actions/checkout@v4

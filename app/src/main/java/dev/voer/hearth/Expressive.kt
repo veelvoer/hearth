@@ -123,7 +123,7 @@ fun Modifier.springIn(): Modifier = composed {
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun Modifier.elastic(
-    shape: Shape = RoundedCornerShape(16.dp),
+    shape: Shape = Rounded(16.dp),
     enabled: Boolean = true,
     stretch: Float = 0.06f,
     travel: Dp = 2.dp,
@@ -407,8 +407,8 @@ fun FloatingDock(
                 .align(Alignment.BottomStart)
                 .graphicsLayer { translationX = shift.toPx() }
                 .width(dockW).height(dockH)
-                .let { if (glass) it else it.shadow(if (dark) 10.dp else 14.dp, RoundedCornerShape(50), ambientColor = if (dark) Color.Black else cs.primary.copy(alpha = .3f), spotColor = if (dark) Color.Black else cs.primary.copy(alpha = .35f)) }   // glass shows its edge, not a shadow through itself
-                .clip(RoundedCornerShape(50))
+                .let { if (glass) it else it.shadow(if (dark) 10.dp else 14.dp, Rounded(50), ambientColor = if (dark) Color.Black else cs.primary.copy(alpha = .3f), spotColor = if (dark) Color.Black else cs.primary.copy(alpha = .35f)) }   // glass shows its edge, not a shadow through itself
+                .clip(Rounded(50))
                 .let { if (glass) it else it.background(if (dark) cs.surfaceContainerHigh else cs.surfaceContainerLow) }
                 .pointerInput(items.size, itemW) {
                     val w = with(density) { itemW.toPx() }; val pad = with(density) { 4.dp.toPx() }
@@ -423,7 +423,7 @@ fun FloatingDock(
                         drag = nx
                     }
                 }) {
-                if (glass) GlassBack(RoundedCornerShape(50), if (dark) cs.surfaceContainerHighest else cs.surfaceContainerLow, Modifier.matchParentSize(), motion = { shift.value }, settling = settling)
+                if (glass) GlassBack(Rounded(50), if (dark) cs.surfaceContainerHighest else cs.surfaceContainerLow, Modifier.matchParentSize(), motion = { shift.value }, settling = settling)
                 BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
                     val marker = minOf(56.dp, itemW - 4.dp); val markerH = 32.dp   // the pill behind the icon; the name stands under it
                     val held = drag?.let { with(density) { (it.toDp() - 4.dp - marker / 2).coerceIn(0.dp, itemW * (items.size - 1) + (itemW - marker)) } }
@@ -444,11 +444,11 @@ fun FloatingDock(
                 .align(Alignment.TopEnd)
                 .size(dockH)
                 .graphicsLayer { alpha = addAlpha; scaleX = addScale; scaleY = addScale; if (!glass) rotationZ = addTurn }   // glass does not turn: the page behind it must stay upright
-                .let { if (glass) it else it.shadow(if (showAdd) 12.dp else 0.dp, RoundedCornerShape(22.dp), ambientColor = cs.primary.copy(alpha = .4f), spotColor = cs.primary.copy(alpha = .5f)) }
-                .elastic(RoundedCornerShape(22.dp), enabled = showAdd, stretch = 0.08f, travel = 2.dp, label = addLabel, onClick = onAdd)
+                .let { if (glass) it else it.shadow(if (showAdd) 12.dp else 0.dp, Rounded(22.dp), ambientColor = cs.primary.copy(alpha = .4f), spotColor = cs.primary.copy(alpha = .5f)) }
+                .elastic(Rounded(22.dp), enabled = showAdd, stretch = 0.08f, travel = 2.dp, label = addLabel, onClick = onAdd)
                 .let { if (glass) it else it.background(cs.primaryContainer) },
                 contentAlignment = Alignment.Center) {
-                if (glass) GlassBack(RoundedCornerShape(22.dp), cs.primaryContainer, Modifier.matchParentSize(), motion = { addScale }, settling = settling)
+                if (glass) GlassBack(Rounded(22.dp), cs.primaryContainer, Modifier.matchParentSize(), motion = { addScale }, settling = settling)
                 Glyph("plus", 28.dp, cs.onPrimaryContainer)
             }
     }

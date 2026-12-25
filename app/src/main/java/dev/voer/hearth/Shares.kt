@@ -196,7 +196,7 @@ fun ShareDialog(m: Machine, sid: String, title: String, onClose: () -> Unit) {
                 Label("People")
                 if (i.members.isEmpty()) Txt("Nobody yet. Make an invite link and send it.", T.small, muted = true)
                 i.members.forEach { p ->
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp)).padding(12.dp)) {
+                    Column(Modifier.fillMaxWidth().clip(Rounded(14.dp)).border(1.dp, MaterialTheme.colorScheme.outline, Rounded(14.dp)).padding(12.dp)) {
                         Txt(p.name, T.body.copy(fontWeight = FontWeight.SemiBold))
                         Row(verticalAlignment = Alignment.CenterVertically) { Txt("Full permission: runs without asking", T.small, modifier = Modifier.weight(1f)); Switch(p.auto, { on -> act { Shares.setGrant(m, i.id, p.id, on, p.mode) } }) }
                         ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { SHARE_MODES.forEach { (k, l) -> Chip(l, p.mode == k) { act { Shares.setGrant(m, i.id, p.id, p.auto, k) } } } }
@@ -233,7 +233,7 @@ fun RequestDock(m: Machine, a: CallEvent, done: () -> Unit) {
     var always by remember(a.req) { mutableStateOf(false) }
     var err by remember(a.req) { mutableStateOf<String?>(null) }
     fun decide(allow: Boolean) { scope.launch { runCatching { withContext(Dispatchers.IO) { Shares.decide(m, a.req, allow, text, mode, always) } }.onSuccess { done() }.onFailure { err = it.message } } }
-    val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+    val shape = Rounded(topStart = 22.dp, topEnd = 22.dp)
     Column(Modifier.fillMaxWidth().background(cs.background).padding(start = 14.dp, end = 14.dp, top = 8.dp)) {
         Column(Modifier.fillMaxWidth().clip(shape).background(cs.surfaceVariant).border(1.dp, cs.primary, shape).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Label("$from wants to use your Claude")
@@ -286,7 +286,7 @@ fun IncomingDock(info: GuestInfo, q: GuestReq, onDeny: () -> Unit, onRun: (Strin
     var text by remember(q.id) { mutableStateOf(q.text) }
     var mode by remember(q.id) { mutableStateOf("plan") }
     var always by remember(q.id) { mutableStateOf(false) }
-    val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+    val shape = Rounded(topStart = 22.dp, topEnd = 22.dp)
     Column(Modifier.fillMaxWidth().background(cs.background).padding(start = 14.dp, end = 14.dp, top = 8.dp)) {
         Column(Modifier.fillMaxWidth().clip(shape).background(cs.surfaceVariant).border(1.dp, cs.primary, shape).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Label("${q.fromName} wants to use your Claude")

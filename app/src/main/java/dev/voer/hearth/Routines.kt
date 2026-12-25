@@ -114,7 +114,7 @@ fun RoutinesPage() {
         runs.forEach { r ->
             Card(Modifier.pressable { if (r.session.isNotEmpty() && hub != null) { Ui.pendingOpen = PendingOpen(hub.host, r.session, r.name, "", false); Ui.tab = 0 } }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(10.dp).clip(RoundedCornerShape(50)).background(when (r.status) { "done" -> Color(0xFF4CAF7D); "failed" -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.outlineVariant }))
+                    Box(Modifier.size(10.dp).clip(Rounded(50)).background(when (r.status) { "done" -> Color(0xFF4CAF7D); "failed" -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.outlineVariant }))
                     Spacer(Modifier.width(10.dp))
                     Txt(r.name, T.body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
                     Txt(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(r.at)), T.small, muted = true)

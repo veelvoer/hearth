@@ -30,7 +30,7 @@ fun Welcome(finish: (Boolean) -> Unit) {
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(20.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
             repeat(last + 1) { i ->
-                Box(Modifier.height(6.dp).width(if (i == step) 22.dp else 6.dp).clip(RoundedCornerShape(50))
+                Box(Modifier.height(6.dp).width(if (i == step) 22.dp else 6.dp).clip(Rounded(50))
                     .background(if (i <= step) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline))
             }
         }
@@ -141,7 +141,7 @@ fun Welcome(finish: (Boolean) -> Unit) {
 /** One of two answers to the question of the setup: a card with a clear border when it is chosen. */
 @Composable
 private fun Choice(title: String, about: String, on: Boolean, pick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme; val shape = RoundedCornerShape(16.dp)
+    val cs = MaterialTheme.colorScheme; val shape = Rounded(16.dp)
     Row(Modifier.fillMaxWidth().clip(shape).background(cs.surfaceVariant).border(if (on) 2.dp else 1.dp, if (on) cs.primary else cs.outlineVariant, shape)
         .selectable(selected = on, role = androidx.compose.ui.semantics.Role.RadioButton, onClick = pick).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Txt(title, T.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)); Spacer(Modifier.height(4.dp)); Txt(about, T.small, muted = true) }
