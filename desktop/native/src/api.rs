@@ -537,6 +537,14 @@ impl Api {
         });
     }
 
+    /// You are typing: Claude gets ready for this message (once for each chat, folder and choice of model).
+    pub fn ready(self: &Arc<Self>, id: &str, cwd: &str, talk: bool, mode: &str, model: &str, effort: &str, on_srv: bool) {
+        static ASKED: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+        let key = format!("{id}|{cwd}|{talk}|{model}|{effort}|{on_srv}");
+        { let mut g = ASKED.lock().unwrap_or_else(|e| e.into_inner()); if g.as_ref().map(|(k, t)| *k == key && t.elapsed().as_secs() < 240).unwrap_or(false) { return; } *g = Some((key, Instant::now())); }
+        let (me, id, b) = (self.clone(), id.to_string(), json!({"cwd": cwd, "kind": if talk { "talk" } else { "code" }, "mode": mode, "model": model, "effort": effort, "run": if on_srv { "vps" } else { "" }}));
+        std::thread::spawn(move || { let p = format!("/sessions/{}/ready", if id.is_empty() { "new" } else { &id }); let _ = if id.is_empty() { if on_srv { me.hcall("POST", &p, Some(b)) } else { me.call("POST", &p, Some(b)) } } else { me.scall(&id, "POST", &p, Some(b)) }; });
+    }
     /// Says something to Claude while it works. When that cannot be, the message waits for the end (the app picks it up from "steer_back").
     pub fn steer(self: &Arc<Self>, id: String, text: String) {
         let me = self.clone(); { let (i, x) = (id.clone(), text.clone()); self.set(move |st| if let Some(r) = st.run.as_mut().filter(|r| r.sid == i) { r.waiting.push(x); }); }

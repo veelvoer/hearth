@@ -101,6 +101,16 @@ impl App {
                 { let (r, _) = ui.allocate_exact_size(vec2(160.0, 26.0), Sense::hover()); ui.painter().rect_filled(r, Rounding::same(13.0), t.high); ui.painter().circle_filled(pos2(r.left() + 14.0, r.center().y), 4.0, Color32::from_rgb(217, 164, 65)); ui.painter().text(pos2(r.left() + 26.0, r.center().y), egui::Align2::LEFT_CENTER, "Server unreachable", egui::FontId::proportional(12.5), t.on_surface); }
             }); }
             ui.add_space(10.0);
+            // the first time there is nothing to count: say what comes here instead of a page of zeros
+            if stats.is_object() && n(&stats["totals"], "messages") == 0.0 && n(&stats["totals"], "prompts") == 0.0 && sessions.is_empty() && usage["session"].is_null() {
+                ui.add_space(20.0);
+                ui::card(ui, &t, t.container, R_L, 28.0, |ui| { ui.set_width(ui.available_width());
+                    ui.label(RichText::new("Here you see how much of your plan you use").font(ui::medium(22.0)).color(t.on_surface)); ui.add_space(6.0);
+                    ui.add(egui::Label::new(ui::muted(&t, "How full this session and this week are, when they start again, and what you did with Claude. It fills up by itself after your first chat.", 14.0)).wrap()); ui.add_space(14.0);
+                    ui.horizontal(|ui| { if ui::button(ui, &t, "Start your first chat", Kind::Filled, true).clicked() { self.start_new_chat(); } if ui::button(ui, &t, "Connect your phone", Kind::Outlined, true).clicked() { self.tab = crate::app::Tab::Settings; self.goto_setting("devices"); } });
+                });
+                return;
+            }
             ui.horizontal_wrapped(|ui| { ui.label(ui::muted(&t, "Show", 12.5)); for (v, l) in RANGES { if ui::chip(ui, &t, l, hr == v).clicked() { self.set_setting("homeRange", json!(v)); self.api.range.store(v, Ordering::Relaxed); let a = self.api.clone(); std::thread::spawn(move || a.load_home()); } } });
             ui.add_space(14.0);
             ui::lap("greeting+chips");
@@ -298,7 +308,7 @@ impl App {
             let first = n(tt, "first"); let since = chrono::DateTime::from_timestamp_millis(first as i64).map(|d| d.format("since %-d %b %Y").to_string()).unwrap_or_default();
             let tiles: Vec<(&str, String, String)> = vec![
                 ("Would cost via API", money(n(tt, "cost")), "included in your plan".into()), ("Tokens used", fm(n(tt, "tokens")), format!("{} written · {} read fresh", fm(n(tt, "out")), fm(n(tt, "in") + n(tt, "cw")))),
-                ("Cached reads", fm(n(tt, "cr")), format!("saved about {}", money(n(tt, "cacheSaved")))), ("Sessions", format!("{}", n(tt, "sessions") as i64), format!("{} active days", n(tt, "activeDays") as i64)),
+                ("Cached reads", fm(n(tt, "cr")), if n(tt, "cacheSaved") > 0.0 { format!("saved about {}", money(n(tt, "cacheSaved"))) } else { "read again for less".into() }), ("Sessions", format!("{}", n(tt, "sessions") as i64), format!("{} active days", n(tt, "activeDays") as i64)),
                 ("Messages", fm(n(tt, "messages")), format!("{} prompts from you", n(tt, "prompts") as i64)), ("Longest streak", format!("{} {}", n(tt, "longestStreak") as i64, if n(tt, "longestStreak") == 1.0 { "day" } else { "days" }), if n(tt, "currentStreak") > 0.0 { format!("now {}", n(tt, "currentStreak") as i64) } else { "not today".into() }),
                 ("Favorite model", if s(r, "favorite").is_empty() { "–".into() } else { s(r, "favorite") }, arr(&r["models"]).first().map(|m| format!("{}% of the cost", (n(m, "cost") / n(tt, "cost").max(0.0001) * 100.0).round() as i64)).unwrap_or_default()),
                 ("Longest session", dur_ms(n(tt, "longestSessionMs")), since)];

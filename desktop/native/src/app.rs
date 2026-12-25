@@ -18,6 +18,8 @@ pub struct App {
     pub tab: Tab, pub t: Tok, pub sys: SharedSys, pub sys_ver: Arc<std::sync::atomic::AtomicU64>, pub seen_ver: u64, pub sys_dark: bool,
     pub sel: Option<String>, pub newc: bool, pub new_cwd: String, pub new_talk: bool, pub panel: bool,
     pub search: String, pub composer: String, pub mode: String, pub model: String, pub effort: String, pub project: String,
+    /// What you typed and attached in the chats you left: it is there again when you come back.
+    pub drafts: HashMap<String, (String, Vec<(String, String)>)>, pub drafts_at: std::time::Instant, pub drafts_sig: u64,
     pub queue: HashMap<String, Vec<String>>, pub open_tools: HashSet<String>,
     pub hist_filter: usize, pub hist_search: String, pub set_page: String, pub set_search: String,
     pub pair_addr: String, pub pair_code: String, pub pairing: bool,
@@ -42,8 +44,9 @@ impl App {
         let st = api.st.clone();
         if std::env::var("HEARTH_CRASHED").is_ok() { api.toast("Hearth closed unexpectedly last time. The details are in ~/.cache/hearth-native/crash.log"); }
         { let a = api.clone(); std::thread::spawn(move || { loop { a.check_update(); std::thread::sleep(std::time::Duration::from_secs(1800)); } }); }
+        let first_drafts = read_drafts(&dir);
         App { api, st, dir, mods_rt: vec![], mods_check: std::time::Instant::now(), mods_tick_at: std::time::Instant::now(), mods_errors: HashMap::new(), mods_failed: HashMap::new(), mods_over: HashMap::new(), mod_page: None, mods_static: Value::Null, mods_static_at: std::time::Instant::now(), mods_prev_tab: String::new(), tab: Tab::Chats, t, sys, sys_ver: ver, seen_ver: 1, sys_dark, sel: None, newc: false, new_cwd: String::new(), new_talk: false, panel: false, search: String::new(), composer: String::new(),
-            mode: "auto".into(), model: String::new(), effort: String::new(), project: String::new(), queue: HashMap::new(), open_tools: HashSet::new(), hist_filter: 0, hist_search: String::new(), set_page: "devices".into(), set_search: String::new(),
+            mode: "auto".into(), model: String::new(), effort: String::new(), project: String::new(), drafts: first_drafts, drafts_at: std::time::Instant::now(), drafts_sig: 0, queue: HashMap::new(), open_tools: HashSet::new(), hist_filter: 0, hist_search: String::new(), set_page: "devices".into(), set_search: String::new(),
             pair_addr: String::new(), pair_code: String::new(), pairing: false, nat_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), Value::Null)), mach_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), vec![])), list_w_saved: None, chat_w_saved: None, panics: 0, following: false, files: vec![], composer_h: 150.0, rename_id: None, chat_filter: String::new(), prefs_for: HashSet::new(), mods_sig: String::new(), last_mods: std::time::Instant::now() - std::time::Duration::from_secs(60), app_t0: std::time::Instant::now(), wp_hold: None, wp_ptr: 0, wp_drag: None, wp_sel: None, form: HashMap::new(), prev_tab: 0, last_fetch: std::time::Instant::now() - std::time::Duration::from_secs(60), last_pct: HashMap::new(), seen_asks: HashSet::new(), notified: HashMap::new(), busy_before: HashSet::new(), first_poll_done: false }
     }
     /// What the enabled mods ask of the native app (the === native === sections, later mods win).
@@ -83,7 +86,24 @@ impl App {
             "secondary-container" => t.secondary_container = c, "on-secondary-container" => t.on_secondary_container = c, "error" => t.error = c, "ok" => t.ok = c, _ => {} } } } }
         t
     }
-    pub fn open(&mut self, id: &str) { self.mods_chat_opened(id); self.api.seed_from_cache(id); self.prefs_for.clear(); self.api.put(&format!("prefs_{id}"), Value::Null); self.form.remove(&format!("prefs_{id}")); self.sel = Some(id.to_string()); self.newc = false; *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = id.to_string(); let a = self.api.clone(); let id = id.to_string(); std::thread::spawn(move || a.load_msgs(&id)); }
+    /// Where the text in the box belongs.
+    fn draft_key(&self) -> String { if self.newc { "new".into() } else { self.sel.clone().unwrap_or_else(|| "new".into()) } }
+    /// You go to another chat: the box keeps its text there, and shows what you had typed here.
+    pub fn move_draft(&mut self, to: &str) {
+        let from = self.draft_key(); if from == to { return; }
+        let now = (std::mem::take(&mut self.composer), std::mem::take(&mut self.files));
+        if now.0.trim().is_empty() && now.1.is_empty() { self.drafts.remove(&from); } else { self.drafts.insert(from, now); }
+        if let Some((t, f)) = self.drafts.remove(to) { self.composer = t; self.files = f; }
+    }
+    /// Writes the drafts down now and then, so a crash or a restart does not take them.
+    fn keep_drafts(&mut self) {
+        if self.drafts_at.elapsed().as_millis() < 1500 { return; } self.drafts_at = std::time::Instant::now();
+        let mut m: Vec<(String, String)> = self.drafts.iter().filter(|(_, v)| !v.0.trim().is_empty()).map(|(k, v)| (k.clone(), v.0.clone())).collect(); if !self.composer.trim().is_empty() { m.push((self.draft_key(), self.composer.clone())); } m.sort();
+        use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); m.hash(&mut h); let sig = h.finish(); if sig == self.drafts_sig { return; } self.drafts_sig = sig;
+        let v: serde_json::Map<String, Value> = m.into_iter().map(|(k, v)| (k, json!(v.chars().take(200_000).collect::<String>()))).collect(); let p = self.dir.join("drafts.json");
+        std::thread::spawn(move || { let _ = hearth_relay::util::write_atomic_private(&p, Value::Object(v).to_string().as_bytes()); });
+    }
+    pub fn open(&mut self, id: &str) { self.move_draft(id); self.form.remove("find"); self.mods_chat_opened(id); self.api.seed_from_cache(id); self.prefs_for.clear(); self.api.put(&format!("prefs_{id}"), Value::Null); self.form.remove(&format!("prefs_{id}")); self.sel = Some(id.to_string()); self.newc = false; *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = id.to_string(); let a = self.api.clone(); let id = id.to_string(); std::thread::spawn(move || a.load_msgs(&id)); }
     pub fn is_busy(&self, id: &str) -> bool { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); st.sessions.iter().any(|s| s.id == id && s.busy) || st.run.as_ref().map(|r| (r.sid == id || (r.sid.is_empty() && id.is_empty())) && !r.done).unwrap_or(false) }
     pub fn setting(&self, k: &str) -> Value { self.sys.lock().unwrap_or_else(|e| e.into_inner()).settings.get(k).cloned().unwrap_or(Value::Null) }
     /// Writes one setting into the settings file the web-based app uses too.
@@ -161,7 +181,8 @@ impl App {
         // files from the chooser or dropped on the window are attached to the message
         let picked = self.d("picked"); if let Some(l) = picked.as_array() { let l: Vec<String> = l.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(); self.api.put("picked", Value::Null); for f in l { self.add_file(&f); } }
         let dropped: Vec<String> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.as_ref().map(|p| p.to_string_lossy().to_string())).collect()); if !dropped.is_empty() { self.tab = Tab::Chats; for f in dropped { self.add_file(&f); } }
-        self.notify_changes();
+        if self.app_t0.elapsed().as_secs() < 5 && self.composer.is_empty() && self.sel.is_none() { if let Some((t, _)) = self.drafts.remove("new") { self.composer = t; } }   // what you were writing when Hearth closed
+        self.notify_changes(); self.keep_drafts();
         self.mods_sync(ctx); self.mods_frame(ctx);
         // test hook: HEARTH_UI=home|home:plan|history|settings|chat|new|new:branch|new:project|model|model:all|open:title|open:title:menu|open:title:panel|open:title:steps|needs|send:text
         // tour:home,1500,history,1500,chat walks through the views, with pauses in ms (to film the moves)
@@ -185,7 +206,7 @@ impl App {
         if std::env::var("HEARTH_UI").is_err() { if let Some(m) = self.form.remove("tour_next") { std::env::set_var("HEARTH_UI", format!("tour:{m}")); ctx.request_repaint(); } }
         // a new chat that got its id: follow it
         let follow = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); if (self.newc || self.sel.is_none()) && self.following { st.run.as_ref().filter(|r| !r.sid.is_empty()).map(|r| r.sid.clone()) } else { None } };
-        if let Some(sid) = follow { self.following = false; self.open(&sid); }
+        if let Some(sid) = follow { self.following = false; let mine = (std::mem::take(&mut self.composer), std::mem::take(&mut self.files)); self.open(&sid); (self.composer, self.files) = mine; }   // what you typed meanwhile is for this chat
         else if self.following && self.st.lock().unwrap_or_else(|e| e.into_inner()).run.is_none() { self.following = false; }
         // the next queued message goes out when Claude is free
         if let Some(id) = self.sel.clone() { if !self.is_busy(&id) { if let Some(next) = self.queue.get_mut(&id).and_then(|q| if q.is_empty() { None } else { Some(q.remove(0)) }) { self.api.send(id.clone(), next, String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), "code", false, None, String::new(), String::new()); } } }
@@ -221,7 +242,7 @@ impl App {
 
 // ───────────────────────── the places, always at the left ─────────────────────────
 impl App {
-    pub fn start_new_chat(&mut self) { self.tab = Tab::Chats; self.mod_page = None; self.newc = true; self.following = false; self.sel = None; self.form.remove("fresh_from"); self.composer.clear(); self.files.clear(); self.api.ctx.memory_mut(|m| m.request_focus(Id::new("composer_in"))); *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = String::new(); }
+    pub fn start_new_chat(&mut self) { self.tab = Tab::Chats; self.mod_page = None; self.move_draft("new"); self.newc = true; self.following = false; self.sel = None; self.form.remove("fresh_from"); self.form.remove("find"); self.api.ctx.memory_mut(|m| m.request_focus(Id::new("composer_in"))); *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = String::new(); }
 
     /// A narrow window shows the list or the chat, not both squeezed together. "Chats" (or the arrow in the chat) goes back to the list.
     pub fn one_pane(&self, ctx: &egui::Context) -> bool { ctx.screen_rect().width() < 740.0 }
@@ -314,6 +335,8 @@ impl App {
         }
     }
 }
+
+fn read_drafts(dir: &std::path::Path) -> HashMap<String, (String, Vec<(String, String)>)> { std::fs::read_to_string(dir.join("drafts.json")).ok().and_then(|t| serde_json::from_str::<HashMap<String, String>>(&t).ok()).unwrap_or_default().into_iter().map(|(k, v)| (k, (v, vec![]))).collect() }
 
 /// A desktop notification, in its own process so it can never freeze the window.
 pub fn notify(title: &str, body: &str) {

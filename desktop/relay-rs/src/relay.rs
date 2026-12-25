@@ -529,7 +529,8 @@ impl Relay {
         let mut out = Vec::new();
         // the addresses of this computer on its networks (the desktop app shows them for pairing)
         if let Ok(o) = crate::util::cmd("hostname").arg("-I").output() { for a in String::from_utf8_lossy(&o.stdout).split_whitespace() { if a.contains('.') && !a.starts_with("127.") { out.push(a.to_string()); } } }
-        if out.is_empty() { if let Ok(s) = std::net::UdpSocket::bind("0.0.0.0:0") { if s.connect("8.8.8.8:80").is_ok() { if let Ok(a) = s.local_addr() { out.push(a.ip().to_string()); } } } }
+        // the one that leads out of here goes first (the others can be of Docker or a virtual machine, where no phone gets)
+        if let Ok(s) = std::net::UdpSocket::bind("0.0.0.0:0") { if s.connect("8.8.8.8:80").is_ok() { if let Ok(a) = s.local_addr() { let a = a.ip().to_string(); if !a.starts_with("127.") && a != "0.0.0.0" { out.retain(|x| *x != a); out.insert(0, a); } } } }
         out
     }
 }
@@ -549,7 +550,7 @@ pub fn limited_now() -> bool { LIMITED.try_with(|l| *l).unwrap_or(false) }
 pub fn limited_denied(method: &str, parts: &[String]) -> bool {
     let p0 = parts.first().map(|s| s.as_str()).unwrap_or(""); let p2 = parts.get(2).map(|s| s.as_str()).unwrap_or("");
     let write = method != "GET";
-    matches!(p0, "admin" | "mods" | "mcp" | "pair" | "sync" | "rooms-sync" | "agent" | "keys" | "inbox" | "support")
+    matches!(p0, "claude" | "admin" | "mods" | "mcp" | "pair" | "sync" | "rooms-sync" | "agent" | "keys" | "inbox" | "support")
         || (write && matches!(p0, "mcp-servers" | "tools" | "fs" | "shares" | "computers" | "projects" | "routines" | "memory" | "templates"))
         || (p0 == "sessions" && (matches!(p2, "import" | "share") || (write && matches!(p2, "auto" | "root" | "workflow" | "delete" | "restore"))))
 }

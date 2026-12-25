@@ -37,7 +37,7 @@ pub const FUN_TOYS: [(&str, &str, &str); 6] = [
 pub fn fun_icon(id: &str) -> &'static str { match id { "water" => "droplets", "energy" => "zap", "coffee" => "coffee", "words" => "type", "streak" | "ember" => "flame", "favorite" => "star", "busiest" => "calendar_days", "weekend" => "sun", "longest" => "timer", "cache" => "database", "co2" => "cloud", "timesaved" => "hourglass", "bulb" => "bulb", "bottles" => "cup_soda", "pizza" => "pizza", "perprompt" => "receipt", "confetti" => "party", "sounds" => "volume", "pep" => "heart", "hello" => "hand", "verbs" => "wand_sparkles", _ => "sparkle" } }
 /// id, icon, label, group, words the search also looks at
 const NAV: [(&str, &str, &str, &str, &str); 13] = [
-    ("devices", "devices", "Computers and servers", "", "sync your devices computers servers phone pair projects chats"),
+    ("devices", "devices", "Computers and servers", "", "sync your devices computers servers connect phone qr code scan pair projects chats"),
     ("look", "paint", "Look and feel", "", "appearance mode theme dark light accent color animations startup login"),
     ("notifications", "bell", "Notifications and alerts", "", "alerts call me notify needs your ok question done test"),
     ("safety", "lock", "Safety", "", "safety backup budget limit plan plain language improve never allow access lost remove limited keys devices"),
@@ -206,6 +206,7 @@ impl App {
     // ───────── Devices ─────────
     fn p_devices(&mut self, ui: &mut Ui) {
         let t = self.t;
+        self.phone_card(ui); self.gap(ui);
         let (sync, hub, comps, linked) = (self.d("sync"), self.d("hubstatus"), self.d("computers"), self.st.lock().unwrap_or_else(|e| e.into_inner()).linked.clone());
         ui::card(ui, &t, t.container, R_L, 20.0, |ui| { ui.set_width(ui.available_width());
             ui::card_head(ui, &t, "refresh_cw", "Sync", "Your project files and chats are kept the same on this computer, your server and your phone. “Sync now” checks right away.");

@@ -113,6 +113,8 @@ def during():
     tab('Chats'); swipe(); tap('Make the export button', False, 2); check('a long chat that was left alone warns first', see('Go on in a fresh chat', 12)); shot('29-long-chat')
     tap('Go on in a fresh chat', False, 2); check('the fresh chat says where it comes from', see('Goes on from', 8)); shot('29b-fresh')
     if field(): typ('add a search box'); tap('Send'); check('and it works', see('I added the search box', 25)); back(); shot('29c-fresh-answer')
+    tab('Chats'); tap('Why is the export so slow', False, 2); time.sleep(1)
+    if field(): typ('slow and in steps'); tap('Send'); time.sleep(1); back(); swipe(False); swipe(False); time.sleep(1); there = find('Let me measure it first', False); check('reading back while Claude works', bool(there)); see('I will look at the list', 1); time.sleep(24); shot('29d-reading-back'); check('and it does not jump away', bool(find('Let me measure it first', False))); tap('To what Claude writes', must=False) or tap('To the end'); time.sleep(1.5); check('one tap goes to the end', not find('Let me measure it first', False)); shot('29e-to-the-end')
 def approve():
     tab('Chats'); tap('Write tests for the note parser', False, 2); time.sleep(1)
     if field():
@@ -152,8 +154,19 @@ def light():
     tab('Chats'); tap('Why is the export so slow', False, 2); time.sleep(2); shot('86-light-chat'); sh('shell', 'cmd', 'uimode', 'night', 'yes'); time.sleep(2)
 def offline():
     sh('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable'); time.sleep(12); tab('Chats'); shot('90-offline-chats'); check('chats stay in the list without internet', bool(find('Fix login form', False))); tap('Why is the export so slow', False, 2, must=False); time.sleep(3); shot('92-offline-chat'); check('a chat opened before can be read without internet', see('progress bar', 5)); tab('Home'); shot('91-offline-home'); sh('shell', 'cmd', 'connectivity', 'airplane-mode', 'disable'); time.sleep(10)
+def code():
+    import json, urllib.request
+    t = json.load(open(os.environ['RUNNER_TEMP'] + '/lan/data/relay.json'))['token']
+    i = json.load(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:47601/pair/info', headers={'Authorization': 'Bearer ' + t})))
+    link('hearth://pair?url=http%3A%2F%2F10.0.2.2%3A47601&code=' + i['code'] + '&name=Desk%20computer'); check('the code of a computer asks first too', see('Add this computer?')); any_tap('Add this computer', 'Add computer', 'Add', 'Add it'); time.sleep(4); shot('95-code-added')
+    tab('Settings'); tap('Computers and servers', scroll=3); check('the computer of the code is there', see('Desk computer', 12)); shot('95b-computers'); home()
+def login():
+    os.remove(os.environ['RUNNER_TEMP'] + '/demo/home/.claude.json')
+    tab('Chats'); tap('Why is the export so slow', False, 2); check('a server where Claude is logged out offers to log in', see('Log in to Claude', 12)); shot('96-logged-out')
+    tap('Log in to Claude'); time.sleep(5); shot('96b-page'); sh('shell', 'am', 'start', '-n', PKG + '/.MainActivity'); time.sleep(2); check('it waits for the code', see('Code from the page', 8)); shot('96c-code')
+    tap('Code from the page'); typ('demo#code1'); back(); any_tap('Log in'); time.sleep(3); check('and is gone when that worked', not find('Claude is not logged in', False)); shot('96d-done')
 sh('shell', 'cmd', 'uimode', 'night', 'yes'); sh('shell', 'pm', 'grant', PKG, 'android.permission.POST_NOTIFICATIONS'); sh('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1'); sh('logcat', '-c')   # the emulator's own home screen sometimes hangs and would cover the app; crashes of Hearth are still found in the log
-for f in (first, chats, chat, during, approve, new, homes, settings, big, light, offline): print('==', f.__name__, flush=True); section(f.__name__, f)
+for f in (first, chats, chat, during, approve, new, homes, settings, big, light, offline, code, login): print('==', f.__name__, flush=True); section(f.__name__, f)
 log = sh('logcat', '-d', '-b', 'crash').decode('utf8', 'replace'); mine = PKG in log
 if mine: open(f'{OUT}/crash.txt', 'w').write(log); fail('the app crashed, see crash.txt')
 print(f'{oks} passed, {len(fails)} failed'); sys.exit(1 if fails else 0)

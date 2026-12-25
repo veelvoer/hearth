@@ -300,6 +300,7 @@ impl Relay {
             ("mods", "chats") if n == 2 => { let me = self.clone(); return j(200, tokio::task::spawn_blocking(move || me.mod_chats()).await.unwrap_or_default()); }
             ("mods", id) if n == 2 => { return match crate::mods::read_text(&self.dir, id) { Some(t) => j(200, json!({"id": id, "text": t})), None => j(404, json!({"error": "no such mod"})) }; }
             ("status", _) => return j(200, json!({"away": self.away(), "build": self.build, "version": crate::VERSION, "canSelfUpdate": self.o.self_update, "steer": true, "listeners": self.clients(), "root": self.root, "allowBypass": self.o.allow_bypass, "moveRoot": self.move_root, "laptop": crate::agent::laptop_online(self), "queued": self.hub.lock().unwrap().work.len()})),
+            ("claude", "login") => { let me = self.clone(); return j(200, tokio::task::spawn_blocking(move || crate::signin::state(&me)).await.unwrap_or_default()); }
             ("voice", "status") => return self.proxy_voice(q).await,
             ("usage-report", _) => { let d = qn("days"); let days = if d == Some(0.0) { 0 } else { d.unwrap_or(30.0).clamp(1.0, 365.0) as i64 }; let extra = self.usage_report_extra(); let r = tokio::task::spawn_blocking(move || crate::core::report(days, &extra)).await.unwrap_or_default(); return j(200, merge(&r, &json!({"scope": if self.hub_sync.is_some() { "account" } else { "device" }}))); }
             ("stats", _) => { let d = qn("days").filter(|x| *x != 0.0).unwrap_or(30.0).clamp(1.0, 3650.0) as i64; return j(200, tokio::task::spawn_blocking(move || crate::core::stats(d)).await.unwrap_or_default()); }
@@ -379,6 +380,7 @@ impl Relay {
                     Err(e) => j(502, json!({"error": format!("Could not look on GitHub: {e}")})),
                 };
             }
+            ("pair", "info") => { let code = self.pair.lock().unwrap().code.clone(); return j(200, json!({"code": if self.o.public_mode { String::new() } else { code }, "port": self.o.port, "name": self.name(), "addresses": Relay::addresses()})); }
             ("pair", "requests") => return j(200, Value::Array(self.pair_pending())),
             ("computers", _) => return j(200, Value::Array(crate::agent::computers_list(self))),
             ("sync", "status") => return j(200, crate::agent::sync_overview(self).await),

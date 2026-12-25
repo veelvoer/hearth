@@ -2,7 +2,7 @@
 import json,uuid,datetime,os,shutil,sys,time
 home=os.path.abspath(sys.argv[1])
 if os.path.exists(home+'/.claude') and not os.path.exists(home+'/.hearth-demo'): sys.exit('That is a real home folder.')
-os.makedirs(home,exist_ok=True); open(home+'/.hearth-demo','w').close()
+os.makedirs(home,exist_ok=True); open(home+'/.hearth-demo','w').close(); open(home+'/.claude.json','w').write('{"oauthAccount":{"note":"a pretend login for the demo"}}')
 shutil.rmtree(home+'/.claude/projects',ignore_errors=True); shutil.rmtree(home+'/.cache',ignore_errors=True)
 files={'notes-app':{'README.md':'# Notes app\n\nA small notes app.\n','src/notes.js':'export function addNote(list, text) {\n  return [...list, { text, done: false }];\n}\n','src/login.js':'export function onSubmit(e) {\n  password.value = "";\n}\n','src/styles.css':':root { --bg: #fff; --text: #222; }\nbody { background: var(--bg); color: var(--text); }\n','src/export.js':'export function toCsv(notes) {\n  return notes.map(n => n.text).join("\\n");\n}\n'},
  'trip-planner':{'README.md':'# Trip planner\n\nPlans weekend trips.\n','src/plan.js':'export const days = ["Sat", "Sun"];\n'}}

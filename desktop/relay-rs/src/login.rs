@@ -21,6 +21,11 @@ fn approved(k: &str) -> bool { let c: Vec<char> = k.chars().collect(); let end: 
 /// Claude through a company gateway, Bedrock or Vertex: the key belongs to that, leave it alone.
 fn gateway() -> bool { ["ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"].iter().any(|k| std::env::var(k).map(|v| !v.is_empty() && v != "0").unwrap_or(false)) }
 
+/// Is there any way in: a login, a key, or a company gateway?
+pub fn any() -> bool { logged_in() || env_key().is_some() || gateway() || claude_json().g("primaryApiKey").is_string() }
+/// A new login: begin with the rule again.
+pub fn fresh() { CHOICE.store(0, Ordering::Relaxed); }
+
 /// Should a key from outside Hearth be left out?
 pub fn skip_key() -> bool { match CHOICE.load(Ordering::Relaxed) { 1 => true, 2 => false, _ => !gateway() && env_key().map(|k| !approved(&k)).unwrap_or(false) && logged_in() } }
 /// Claude refused how it was logged in: is there another way to try? Remembers it for the next runs.

@@ -19,7 +19,7 @@ pub struct How { pub mode: String, pub model: String, pub effort: String,
 /// After an answer Claude stays ready for this long: your next message then starts seconds sooner. At most two at a time, and only with memory to spare.
 const WARM_S: u64 = 300;
 const WARM_MAX: usize = 2;
-fn room() -> bool {
+pub fn room() -> bool {
     if std::env::var_os("HEARTH_NO_WARM").is_some() { return false; }
     let Ok(t) = std::fs::read_to_string("/proc/meminfo") else { return cfg!(any(windows, target_os = "macos")) };
     t.lines().find_map(|l| l.strip_prefix("MemAvailable:")).and_then(|v| v.trim().split(' ').next().and_then(|n| n.parse::<u64>().ok())).map(|kb| kb > 2_000_000).unwrap_or(false)
@@ -36,6 +36,7 @@ pub struct Live {
     wakes: AtomicBool,                            // it asked to be woken up later
     turns: AtomicU32,
     how: Mutex<How>,
+    text: Mutex<String>,                          // your last message, for a second try
     size: Mutex<Option<u64>>,                     // the chat file as it left it: another size means someone else went on with the chat
 }
 
@@ -69,7 +70,7 @@ fn control(r: Value) -> String { line(json!({"type": "control_request", "request
 
 impl Live {
     pub fn new(job: &Arc<Job>, how: How) -> Arc<Live> {
-        Arc::new(Live { key: job.key.clone(), root: job.root_launch, cur: Mutex::new(job.clone()), input: Mutex::new(None), unread: Default::default(), tasks: Default::default(), wakes: AtomicBool::new(false), turns: AtomicU32::new(0), how: Mutex::new(how), size: Mutex::new(None) })
+        Arc::new(Live { key: job.key.clone(), root: job.root_launch, cur: Mutex::new(job.clone()), input: Mutex::new(None), unread: Default::default(), tasks: Default::default(), wakes: AtomicBool::new(false), turns: AtomicU32::new(0), how: Mutex::new(how), text: Default::default(), size: Mutex::new(None) })
     }
     /// The run this Claude works on now (or did last).
     pub fn cur(&self) -> Arc<Job> { self.cur.lock().unwrap().clone() }
@@ -84,6 +85,27 @@ impl Live {
         self.unread.lock().unwrap().clear(); self.tasks.lock().unwrap().clear(); self.wakes.store(false, SeqCst); self.turns.store(1, SeqCst);
         self.say(&tx, text, false); *self.input.lock().unwrap() = Some(tx);
         tokio::spawn(async move { while let Some(l) = rx.recv().await { if stdin.write_all(l.as_bytes()).await.is_err() || stdin.flush().await.is_err() { break; } } let _ = stdin.shutdown().await; });
+    }
+    /// Claude has been started ahead of your message: it waits, for as long as one that has just answered.
+    pub fn wait_ready(self: &Arc<Self>, r: &Arc<Relay>, mut stdin: tokio::process::ChildStdin, spot: &str, sid: &str) {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>(); *self.input.lock().unwrap() = Some(tx);
+        tokio::spawn(async move { while let Some(l) = rx.recv().await { if stdin.write_all(l.as_bytes()).await.is_err() || stdin.flush().await.is_err() { break; } } let _ = stdin.shutdown().await; });
+        let name = if sid.is_empty() { spot } else { sid }; if !sid.is_empty() { *self.size.lock().unwrap() = Some(size_of(sid)); }
+        if let Some(old) = lives(|m| m.insert(name.to_string(), self.clone())) { if old.cur().is_done() && !old.busy_behind() { old.close(); } }
+        self.make_place(); self.expire(); r.log("Claude is getting ready");
+    }
+    pub fn words_said(&self) -> u32 { self.turns.load(SeqCst) }
+    /// Your last message (when it is started a second time), or this one.
+    pub fn last(&self, first: &str) -> String { let t = self.text.lock().unwrap(); if t.is_empty() { first.to_string() } else { t.clone() } }
+    /// Not more than a few that only wait: the oldest goes.
+    fn make_place(self: &Arc<Self>) {
+        let mut l = lives(|m| m.values().filter(|l| !Arc::ptr_eq(l, self) && l.cur().is_done() && !l.busy_behind()).cloned().collect::<Vec<_>>());
+        l.sort_by(|a, b| a.cur().started.total_cmp(&b.cur().started));
+        for l in l.iter().take((l.len() + 1).saturating_sub(WARM_MAX)) { l.close(); }
+    }
+    fn expire(self: &Arc<Self>) {
+        let (me, n) = (self.clone(), self.turns.load(SeqCst));
+        tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_secs(WARM_S)).await; if me.turns.load(SeqCst) == n && !me.busy_behind() { me.close(); } });
     }
     /// No more messages: Claude ends when it has nothing left to do.
     fn close(&self) { self.input.lock().unwrap().take(); }
@@ -115,15 +137,12 @@ impl Live {
         let again = { let g = j.st.lock().unwrap(); g.retry_in.is_some() || g.cut || g.stopped || g.auth_fail || g.limit_hit };
         if again { self.close(); return; }
         if !self.busy_behind() {
-            let sid = j.sid(); let others = lives(|m| { let mut l: Vec<Arc<Live>> = m.values().filter(|l| !Arc::ptr_eq(l, self) && l.cur().is_done() && !l.busy_behind()).cloned().collect(); l.sort_by(|a, b| a.cur().started.total_cmp(&b.cur().started)); l });
+            let sid = j.sid();
             if sid.is_empty() || !room() || !j.st.lock().unwrap().by.is_empty() || !j.st.lock().unwrap().routine.is_empty() { self.close(); return; }
-            for l in others.iter().take((others.len() + 1).saturating_sub(WARM_MAX)) { l.close(); }
-            *self.size.lock().unwrap() = None; r.finish_job(&j, None, std::path::Path::new(""));
+            self.make_place(); *self.size.lock().unwrap() = None; r.finish_job(&j, None, std::path::Path::new(""));
             let (me, n) = (self.clone(), self.turns.load(SeqCst));
-            tokio::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(1500)).await; if me.turns.load(SeqCst) == n { *me.size.lock().unwrap() = Some(size_of(&sid)); }
-                tokio::time::sleep(std::time::Duration::from_secs(WARM_S)).await; if me.turns.load(SeqCst) == n && !me.busy_behind() { me.close(); }
-            });
+            tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(1500)).await; if me.turns.load(SeqCst) == n { *me.size.lock().unwrap() = Some(size_of(&sid)); } });
+            self.expire();
             return;
         }
         r.log(&format!("answered; still running in the background: {}", clip(&self.words().join(", "), 160)));
@@ -146,16 +165,22 @@ impl Live {
         if was.mode != how.mode { let _ = tx.send(control(json!({"subtype": "set_permission_mode", "mode": how.mode}))); }
         if was.model != how.model { let _ = tx.send(control(json!({"subtype": "set_model", "model": if how.model.is_empty() { "default" } else { &how.model }}))); }
         if was.effort != how.effort { let _ = tx.send(control(json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": if how.effort.is_empty() { Value::Null } else { json!(how.effort) }}}))); }
-        *was = how; *self.size.lock().unwrap() = None; self.say(tx, text, false)
+        *was = how; *self.size.lock().unwrap() = None; *self.text.lock().unwrap() = text.to_string(); lives(|m| m.retain(|k, v| !(k.starts_with(SPOT) && Arc::ptr_eq(v, self)))); self.say(tx, text, false)
     }
 }
 
+/// The name of a Claude that is ready for a new chat in a folder.
+const SPOT: &str = "ready:";
+pub fn spot(cwd: &str, kind: &str) -> String { format!("{SPOT}{kind}:{cwd}") }
+/// Is there a Claude here already that can take the next message as it is?
+pub fn there(name: &str, how: &How) -> bool { find(name).map(|l| !l.cur().is_done() || (l.input.lock().unwrap().is_some() && l.how.lock().unwrap().sig == how.sig)).unwrap_or(false) }
 /// The Claude of this chat that rests next to something in the background.
 pub fn resting(sid: &str) -> Option<Arc<Live>> { find(sid).filter(|l| l.cur().is_done() && l.input.lock().unwrap().is_some()) }
 impl Live {
     /// May this Claude take the next message? Not when the chat went on elsewhere or something else about it changed. Then it ends, unless it holds something you started: that stays.
-    pub fn fits(&self, sid: &str, how: &How, limited: bool) -> bool {
+    pub fn fits(&self, how: &How, limited: bool) -> bool {
         if self.busy_behind() { return true; }
+        let sid = self.cur().sid(); let sid = sid.as_str();
         let same = self.size.lock().unwrap().map(|n| n == size_of(sid)).unwrap_or(true) && self.how.lock().unwrap().sig == how.sig && !limited;
         if !same { self.close(); kill_tree(*self.cur().pid.lock().unwrap(), self.root); std::thread::sleep(std::time::Duration::from_millis(300)); }
         same

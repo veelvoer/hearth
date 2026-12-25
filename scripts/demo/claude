@@ -4,6 +4,12 @@ const fs = require('fs'), cp = require('child_process'), path = require('path'),
 const a = process.argv.slice(2), arg = (n) => { const i = a.indexOf(n); return i < 0 ? '' : a[i + 1]; };
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n'), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 if (a.includes('--version')) { console.log('2.1.340 (Claude Code)'); process.exit(0); }
+if (a[0] === 'auth') {   // a pretend login: the code is demo#code1
+  if (a[1] !== 'login') process.exit(0);
+  console.log("If the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?demo=1\nPaste code here if prompted > ");
+  process.stdin.once('data', (d) => { if (String(d).trim() !== 'demo#code1') { console.error("Couldn't log in: That code wasn't accepted."); process.exit(1); } fs.writeFileSync(path.join(process.env.HOME, '.claude.json'), JSON.stringify({ oauthAccount: { note: 'a pretend login for the demo' } })); process.exit(0); });
+  return;
+}
 if (a[0] === 'mcp') { console.log('No MCP servers configured.'); process.exit(0); }
 if (!a.includes('-p')) process.exit(0);
 const newId = crypto.randomUUID();

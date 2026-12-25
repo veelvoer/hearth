@@ -218,14 +218,17 @@ impl Relay {
         if live_on { args.extend(["--input-format".into(), "stream-json".into(), "--replay-user-messages".into()]); }
         let how = { let of = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1).cloned()).unwrap_or_default(); crate::live::How { mode: of("--permission-mode"), model: of("--model"), effort: of("--effort"), sig: sha256_hex(format!("{}|{}|{}|{}|{}", of("--append-system-prompt"), of("--allowedTools"), json!(own), self.api_key().is_some(), crate::login::skip_key()).as_bytes()) } };
         if let Some(b) = self.budget_block(sid_param) { return Err(b); }
-        if self.snapshots_on() && !cwd.is_empty() && self.ok_dir(&cwd) {
+        // "get ready": Claude is started while you type, without a message, so it has connected its tools by the time you send
+        let ready = body.t("ready"); let spot = crate::live::spot(&cwd, kind);
+        if ready && (!live_on || limited || as_root || !crate::live::room() || crate::live::there(if sid_param == "new" { &spot } else { sid_param }, &how)) { return Err((204, String::new())); }
+        if !ready && self.snapshots_on() && !cwd.is_empty() && self.ok_dir(&cwd) {
             let sn = crate::safety::take_snapshot(&self.dir, &cwd, "before a run", if sid_param == "new" { "" } else { sid_param }, &body.s("text"), 4000);
             if sn.t("skipped") { self.log(&format!("no snapshot: {}", sn.s("skipped"))); } else { self.log(&format!("snapshot {}", sn.s("id"))); }
         }
         let was_len = if sid_param == "new" { None } else { crate::core::find_session(sid_param).and_then(|f| std::fs::metadata(&f.file).ok().map(|m| (f.file.clone(), m.len()))) };   // a try that failed at once leaves no trace in the chat
         // the Claude of this chat is still there, next to something it started (a dev server): it gets the message, and what it started keeps running
-        let mut rests = if sid_param == "new" { None } else { crate::live::resting(sid_param) };
-        if let Some(l) = &rests { if !l.fits(sid_param, &how, limited) { rests = None; } }
+        let mut rests = if ready || body.g("worktree").is_object() { None } else { crate::live::resting(if sid_param == "new" { &spot } else { sid_param }) };
+        if let Some(l) = &rests { if !l.fits(&how, limited) { rests = None; } }
         if rests.is_some() && limited { return Err((409, "Something in this chat still runs in the background. Only the owner can go on with it.".into())); }
         if let Some(l) = &rests { if l.root != root_launch { crate::live::stop(sid_param); std::thread::sleep(std::time::Duration::from_millis(400)); rests = None; } }
         let mk = |pid: Option<u32>| Arc::new(Job { key: key.clone(), cwd: cwd.clone(), started: now_ms(), root_launch, bugs: bugs_on, resume_body: json!({"mode": body.g("mode"), "model": body.g("model"), "fresh": body.t("fresh"), "limited": limited, "noRoot": body.t("noRoot"), "cont": body.n("cont")}), pid: Mutex::new(pid), st: Mutex::new(JobState {
@@ -238,8 +241,8 @@ impl Relay {
             let c = match cmd.spawn() { Ok(c) => c, Err(e) => return Err((500, format!("Could not start Claude: {e}"))) };
             job = mk(c.id()); child = Some(c);
         }
-        self.jobs.lock().unwrap().insert(key.clone(), job.clone());
-        if sid_param != "new" { self.note_active(&job, true); }
+        if ready { job.st.lock().unwrap().done = true; } else { self.jobs.lock().unwrap().insert(key.clone(), job.clone()); }
+        if sid_param != "new" && !ready { self.note_active(&job, true); }
         crate::agent::kick(self, "job-start");
         // "call me when it's done" typed into the chat sets the call preference for this chat
         let text = if plan_cmd { raw_text.trim_start().trim_start_matches("/plan").trim_start().to_string() } else { raw_text };
@@ -260,8 +263,9 @@ impl Relay {
         let stderr = child.stderr.take();
         let err_tail = tail_of(stderr);
         let me = self.clone(); let j = job.clone(); let text2 = text.clone(); let mcp2 = mcp_file.clone(); let (claude2, args2, cwd2) = (claude.clone(), args.clone(), cwd.clone());
+        let (spot2, sid2) = (if sid_param == "new" { spot.clone() } else { String::new() }, if sid_param == "new" { String::new() } else { sid_param.to_string() });
         tokio::spawn(async move { let (mut child, mut stdin, mut stdout, mut err_tail) = (child, stdin, stdout, err_tail); loop {
-            if let (Some(l), true) = (&live, stdin.is_some()) { if let Some(si) = stdin.take() { l.begin(si, &text2); } }
+            if let (Some(l), true) = (&live, stdin.is_some()) { if let Some(si) = stdin.take() { if ready && l.words_said() == 0 { l.wait_ready(&me, si, &spot2, &sid2); } else { l.begin(si, &l.last(&text2)); } } }
             if let Some(mut si) = stdin.take() { let _ = si.write_all(text2.as_bytes()).await; let _ = si.shutdown().await; drop(si); }   // the prompt goes in on stdin, never on the command line
             if let Some(so) = stdout.take() {
                 let mut rd = tokio::io::BufReader::new(so);
@@ -359,8 +363,8 @@ impl Relay {
                     if passing_re().is_match(&said) && g.tries < 3 { g.retry_in = Some([5_000, 20_000, 60_000][g.tries as usize]); g.tries += 1; g.error = false; g.result_text.clear(); return; }
                 }
                 if g.error && auth_re().is_match(&g.result_text) {
-                    g.auth_fail = true;
-                    g.result_text = format!("Claude is logged out on {}: its login expired and could not be renewed. Open a terminal on that computer and run \"claude login\", then send your message again.", self.name());
+                    g.auth_fail = true; crate::signin::note(false);
+                    g.result_text = format!("Claude is logged out on {}: its login expired and could not be renewed. Log in again, then send your message again.", self.name());
                     let me = self.clone(); tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_secs(2)).await; me.keep_login(true).await; });
                 }
                 if g.error && limit_re().is_match(&g.result_text) {
@@ -375,6 +379,7 @@ impl Relay {
             if let Some(m) = o.g("modelUsage").as_object() { for (k, v) in m { crate::core::note_window(k, v.n("contextWindow")); } }
             let us = o.g("usage");
             let mut d = json!({"t": "done", "error": err, "ms": o.g("duration_ms"), "cost": o.g("total_cost_usd"), "usage": {"in": num(us.n("input_tokens")), "out": num(us.n("output_tokens")), "cr": num(us.n("cache_read_input_tokens")), "cw": num(us.n("cache_creation_input_tokens"))}});
+            if !err { crate::signin::note(true); } else if job.st.lock().unwrap().auth_fail { set(&mut d, "login", json!(true)); }
             if err { set(&mut d, "text", json!(clip(&txt, 400))); }
             else if cut { set(&mut d, "cut", json!(true)); }
             else if txt.trim().is_empty() && { let g = job.st.lock().unwrap(); g.text.trim().is_empty() && !g.compacted } {

@@ -55,7 +55,7 @@ object Relay {
             if (post) { requestMethod = "POST"; doOutput = true; setRequestProperty("Content-Type", "application/json") }
         }
 
-    private fun getJson(m: Machine, path: String): String {
+    internal fun getJson(m: Machine, path: String): String {
         val c = open(m, path)
         try {
             if (c.responseCode == 401) throw ApiException(401, "Wrong token for ${m.name}")
@@ -514,6 +514,11 @@ object Relay {
         }
     }
 
+    /** You are typing: Claude gets ready for your message, so the answer starts sooner. Nothing is said and nothing is used. */
+    fun ready(m: Machine, id: String, cwd: String, kind: String, mode: String, model: String?, effort: String?, run: String?) = runCatching {
+        val b = JSONObject().put("mode", mode); if (id.isEmpty()) b.put("cwd", cwd).put("kind", kind); if (model != null) b.put("model", model); if (effort != null) b.put("effort", effort); if (run != null) b.put("run", run)
+        val c = open(m, "/sessions/${id.ifEmpty { "new" }}/ready", post = true); try { c.outputStream.use { it.write(b.toString().toByteArray()) }; c.responseCode } finally { c.disconnect() }
+    }
     /** Says something to Claude while it works. Throws when that cannot be (an older server, or it is just finishing): then it waits its turn. */
     fun steer(m: Machine, id: String, text: String) {
         val c = open(m, "/sessions/$id/steer", post = true)

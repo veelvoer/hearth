@@ -350,6 +350,13 @@ impl Relay {
         }
         if p0 == "support" && p1 == "incoming" { let (c, d) = self.support_incoming(&b); return j(c, d); }
         if p0 == "decision" { let r = self.resolve_pending(&b.s("req"), b.g("behavior").clone()); if let Some(ev) = &r { self.publish(json!({"kind": "resolved", "req": b.s("req"), "session": ev.g("session")})); } return j(200, json!({"ok": r.is_some()})); }
+        if p0 == "claude" && n >= 2 {   // logging in, or putting Claude Code here
+            if limited_now() { return j(403, json!({"error": "This key is limited: use the owner's device for that."})); }
+            let r = match p1.as_str() { "login" if b.t("code") => crate::signin::code(&b.s("code")), "login" if b.t("cancel") => { crate::signin::cancel(); Ok(()) } "login" => crate::signin::login(self, b.t("here")), "install" => crate::signin::install(self), _ => return j(404, json!({"error": "not found"})) };
+            if let Err(e) = r { return j(409, json!({"error": e})); }
+            for _ in 0..100 { let s = crate::signin::state(self).s("state"); if s != "starting" && s != "checking" { break; } tokio::time::sleep(std::time::Duration::from_millis(250)).await; }   // the page or the answer is there in a moment
+            return j(200, crate::signin::state(self));
+        }
         if p0 == "stop" {
             let sid = b.s("session");
             if self.stop_job(&sid) { return j(200, json!({"ok": true})); }
@@ -503,6 +510,13 @@ impl Relay {
                 "steer" => {   // a word to Claude while it works
                     if limited_now() { return j(403, json!({"error": "This key is limited: wait until Claude is done."})); }
                     return match crate::live::steer(self, &sid, &b.s("text")) { Ok(()) => j(200, json!({"ok": true})), Err(e) => j(409, json!({"error": e})) };
+                }
+                "ready" => {   // you are typing: Claude gets ready for your message (nothing is said, nothing is used)
+                    if limited_now() { return j(200, json!({"ok": false})); }
+                    let run = b.s("run"); if self.o.public_mode && sid != "new" && crate::agent::laptop_online(self).is_some() { return j(200, json!({"ok": false})); }   // it may run on another computer
+                    if self.o.public_mode && sid == "new" && !run.is_empty() && run != "vps" { return j(200, json!({"ok": false})); }
+                    let mut b = b; if sid != "new" { self.sync_run_prefs(&sid, &mut b); } set(&mut b, "ready", json!(true)); set(&mut b, "text", json!("")); set(&mut b, "worktree", Value::Null);
+                    return j(200, json!({"ok": crate::util::blocking(|| self.start_job(&b, &sid)).is_ok()}));
                 }
                 "send" => return self.send(&sid, b, gz).await,
                 _ => {}

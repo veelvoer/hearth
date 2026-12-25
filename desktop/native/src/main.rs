@@ -19,6 +19,8 @@ mod script;
 mod modui;
 mod connect;
 mod md;
+mod phone;
+mod signin;
 mod svg;
 mod theme;
 mod ui;

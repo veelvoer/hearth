@@ -132,7 +132,7 @@ jobs:
       - name: The same reliability test on the Rust server
         run: RELAY=rs HEARTH_RS=desktop/relay-rs/target/release/hearth-relay node desktop/test/reliable.test.js
       - name: A Claude that stays (a word during the work, a dev server in the background, a quick next message)
-        run: HEARTH_RS=$PWD/desktop/relay-rs/target/release/hearth-relay node desktop/test/live.test.js
+        run: HEARTH_RS=$PWD/desktop/relay-rs/target/release/hearth-relay node desktop/test/live.test.js && HEARTH_RS=$PWD/desktop/relay-rs/target/release/hearth-relay node desktop/test/signin.test.js
       - name: Rust unit tests
         run: cargo test --lib --manifest-path desktop/relay-rs/Cargo.toml
       - name: The native desktop app compiles

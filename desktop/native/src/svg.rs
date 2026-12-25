@@ -12,6 +12,7 @@ static SRC: OnceLock<Value> = OnceLock::new();
 fn source() -> &'static Value { SRC.get_or_init(|| { let mut v: Value = serde_json::from_str(include_str!("../assets/icons.json")).unwrap_or(Value::Null);
     if let Some(o) = v.as_object_mut() {
         o.insert("house".into(), Value::from(r#"<path d="M15 21v-8a1 1 0 0 0 -1 -1h-4a1 1 0 0 0 -1 1v8"/><path d="M3 10a2 2 0 0 1 .709 -1.528l7 -5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2z"/>"#));
+        o.insert("chevu".into(), Value::from(r#"<path d="m18 15 -6 -6 -6 6"/>"#));
         o.insert("minus".into(), Value::from(r#"<path d="M5 12h14"/>"#));
         o.insert("git_branch".into(), Value::from(r#"<line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1 -9 9"/>"#));
     } v }) }

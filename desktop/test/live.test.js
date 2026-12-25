@@ -42,6 +42,12 @@ const procs = () => { try { return require('child_process').execSync(`ps -eo arg
   const raw = fs.readFileSync(require('child_process').execSync(`ls ${HOME}/.claude/projects/*/${nid}.jsonl`).toString().trim(), 'utf8'); ok('14 Claude gets the account of the old chat', /First request:\\ncount to ten/.test(raw) && /The dev server has stopped/.test(raw) && /The whole chat is in/.test(raw));
   ok('15 its name is your words', (await row(nid)).title === 'go on with the search box', (await row(nid)).title);
   ok('16 a chat that is not there', (await say('new', 'x', { from: 'nope' })).code === 404);
-  relay.kill('SIGTERM'); await sleep(1200); ok('17 nothing stays behind when Hearth stops', procs() === '0', procs());
+  // Claude gets ready while you type
+  for (const l of ['x', 'y', 'z']) await say('new', l); await req('POST', '/stop', { session: nid }); const n0 = ((await req('GET', '/sessions')).j || []).length;
+  const g = await req('POST', '/sessions/new/ready', { cwd: app, mode: 'acceptEdits' }), g2 = await req('POST', '/sessions/new/ready', { cwd: app, mode: 'acceptEdits' }); await sleep(700); const before = procs();
+  ok('18 Claude gets ready while you type: one, and no chat appears', g.j.ok === true && g2.j.ok === false && ((await req('GET', '/sessions')).j || []).length === n0, JSON.stringify([g.j, g2.j]));
+  let rid = ''; r = await say('new', 'the message', { model: 'sonnet' }, (s) => { rid = s; }); ok('19 your message goes to that one', /search box/.test(words(r)) && procs() === before && (await chat(rid))[0] === 'user:the message', JSON.stringify([before, procs(), words(r)]));
+  ok('20 a limited key cannot start one', (await req('POST', '/sessions/new/ready', { cwd: app }, lk)).j.ok === false); ok('21 nor one in a folder that is not there', (await req('POST', '/sessions/new/ready', { cwd: app + '/nope' })).j.ok === false);
+  relay.kill('SIGTERM'); await sleep(1200); ok('22 nothing stays behind when Hearth stops', procs() === '0', procs());
   fs.rmSync(T, { recursive: true, force: true }); console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })();

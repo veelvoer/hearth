@@ -592,10 +592,12 @@ fun ComputersCard() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Head("server", "Computers and servers", "The computers and servers this phone talks to. Chats run on whichever you pick. Add one by tapping Connect next to a computer on your Wi-Fi, or with a server address and 6-digit code.", Modifier.weight(1f))
         }
+        val how = remember { mutableStateMapOf<String, String>() }   // is it there, and can Claude work on it
+        LaunchedEffect(machines) { machines.forEach { mm -> launch { how[mm.host + mm.port] = withContext(Dispatchers.IO) { runCatching { when (org.json.JSONObject(Relay.getJson(mm, "/claude/login")).optString("need")) { "login" -> "Online, but Claude is not logged in there"; "install" -> "Online, but Claude Code is not installed there"; else -> "Online" } }.getOrElse { e -> if (e is ApiException && e.code in listOf(403, 404)) "Online" else "Not reachable now" } } } } }
         machines.forEach { mm ->
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Txt(mm.name, T.body); Txt(if (mm.secure) "Server · ${mm.host}" else "Computer · ${mm.host}", T.small, muted = true) }
+                Column(Modifier.weight(1f)) { Txt(mm.name, T.body); Txt(if (mm.secure) "Server · ${mm.host}" else "Computer · ${mm.host}", T.small, muted = true); how[mm.host + mm.port]?.let { h -> Txt(h, T.small, color = if (h == "Online") Color.Unspecified else MaterialTheme.colorScheme.error) } }
                 androidx.compose.runtime.CompositionLocalProvider(LocalIconAlign provides Alignment.CenterEnd) { TextAction("Remove", danger = true) { dropPc = mm } }
             }
         }
@@ -989,14 +991,17 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
         reload()
     }
     val total = msgs.size + parts.size
-    LaunchedEffect(total, parts.lastOrNull()?.text?.length) { if (total > 0) list.scrollToItem(total) }
+    // the end stays in view while Claude writes, but not when you scrolled up to read something
+    var follow by remember { mutableStateOf(true) }
+    LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { moving -> if (!moving) follow = !list.canScrollForward } }
+    LaunchedEffect(total, parts.lastOrNull()?.text?.length) { if (total > 0 && follow && !list.isScrollInProgress) list.scrollToItem(maxOf(total, list.layoutInfo.totalItemsCount - 1)) }
 
     val side = remember { mutableStateListOf<Triple<String, String, Boolean>>() }   // side questions (like /btw): question, answer, failed. They answer while Claude keeps working and are not part of the chat
     val saying = remember { mutableStateListOf<String>() }   // said while Claude works, not read by Claude yet
     var status by remember { mutableStateOf("") }   // why it takes long, in the words of the server
     val queued = remember { mutableStateListOf<String>() }   // messages written while Claude is busy: they go out one by one when it is free
     fun doSend(text: String) {
-        sending = true; parts.clear(); err = null
+        sending = true; parts.clear(); err = null; follow = true
         if (!guest) { msgs.add(Msg("user", text)); unsent.add(text to System.currentTimeMillis()) }   // a friend's prompt only shows once the host runs it
         val isNew = sess.id.isEmpty(); val sentAt = System.currentTimeMillis()
         scope.launch {
@@ -1092,6 +1097,8 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
         if (guest) gi.incoming.filter { it.status == "pending" && it.id !in handledInc }.forEach { q -> Shares.autoMode(c, gi.shareId, q.from)?.let { md -> handledInc.add(q.id); runCatching { withContext(Dispatchers.IO) { Shares.postJson(m, "/sessions/${sess.id}/requests/${q.id}", JSONObject().put("decision", "approve").put("text", q.text).put("mode", md)) } }.onSuccess { runOwnShared(q.text, q.fromName, q.id, md) } } }
     }
     LaunchedEffect(serverBusy, sending, msgs.size) { if (saying.isNotEmpty()) { if (!serverBusy && !sending) saying.clear() else if (!sending) saying.removeAll { t -> msgs.takeLast(30).any { it.role == "user" && it.text.trim() == t } } } }
+    // while you type, Claude gets ready (again after four minutes, or when you pick another model)
+    LaunchedEffect(input.isNotBlank(), sess.id, model, effort) { if (input.isNotBlank() && !sending && !serverBusy && !guest && !sharedChat && !sess.root && Ui.newWorktree == null) while (true) { withContext(Dispatchers.IO) { Relay.ready(m, sess.id, sess.cwd, sess.kind, mode, model, effort, if (sess.id.isEmpty() && m.secure) Ui.newRun else null) }; delay(240_000) } }
     LaunchedEffect(serverBusy, sending, queued.size) { if (!serverBusy && !sending && queued.isNotEmpty()) doSend(queued.removeAt(0)) }
     fun setCall(v: String) { val nv = if (call == v) "off" else v; call = nv; if (sess.id.isNotEmpty()) scope.launch(Dispatchers.IO) { runCatching { Relay.setPrefs(m, sess.id, nv) } } }
 
@@ -1290,6 +1297,12 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
                 Txt("Goes on from “${f.second.take(40)}”. Claude gets a short account of it.", T.small, muted = true, modifier = Modifier.weight(1f)); TextAction("Without it") { Ui.newFrom = null }
             } }
         }
+        if (!follow && msgs.isNotEmpty()) Box(Modifier.fillMaxWidth().height(0.dp), contentAlignment = Alignment.BottomCenter) {
+            Row(Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true).padding(bottom = 8.dp).clip(RoundedCornerShape(50)).background(cs.secondaryContainer).clickable(role = androidx.compose.ui.semantics.Role.Button) { follow = true; scope.launch { list.scrollToItem(maxOf(0, list.layoutInfo.totalItemsCount - 1)) } }.heightIn(min = 48.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Glyph("chevd", 18.dp, cs.onSecondaryContainer); Spacer(Modifier.width(8.dp)); Txt(if (working) "To what Claude writes" else "To the end", T.small.copy(fontWeight = FontWeight.SemiBold), color = cs.onSecondaryContainer)
+            }
+        }
+        if (!guest) ClaudeCard(m, err)
         val perm = asks.firstOrNull { it.kind == "permission" }
         val reqAsk = asks.firstOrNull { it.kind == "request" && it.forMember.isEmpty() }
         val incoming = if (guest) gInfo?.incoming?.firstOrNull { it.status == "pending" && it.id !in handledInc } else null

@@ -112,7 +112,7 @@ impl App {
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { if let Some(i) = h["id"].as_str() { self.open(i); } } } }
             if !any { ui.add_space(24.0); let linked = self.api.hub().0 != self.api.base;
                 ui.vertical_centered(|ui| { ui.label(ui::muted(&t, if needs_only { "Nothing waits for you." } else if !q.is_empty() { "No chat matches." } else { "No chats yet. Start one with “New chat”." }, 13.0));
-                    if !linked && !needs_only && q.is_empty() { ui.add_space(10.0); ui.label(ui::muted(&t, "Chats stay on the computer they ran on. To see the chats of your other computers or your server here, connect this computer to your server.", 12.0)); ui.add_space(8.0); if ui::button(ui, &t, "Connect to a server", Kind::Tonal, true).clicked() { self.tab = crate::app::Tab::Settings; } } }); }
+                    if !linked && !needs_only && q.is_empty() { ui.add_space(10.0); ui.label(ui::muted(&t, "Chats stay on the computer they ran on. To see the chats of your other computers or your server here, connect this computer to your server.", 12.0)); ui.add_space(8.0); if ui::button(ui, &t, "Connect to a server", Kind::Tonal, true).clicked() { self.tab = crate::app::Tab::Settings; self.goto_setting("devices"); } ui.add_space(6.0); if ui::button(ui, &t, "Connect your phone", Kind::Text, true).clicked() { self.tab = crate::app::Tab::Settings; self.goto_setting("devices"); } } }); }
         });
     }
 
@@ -275,6 +275,7 @@ impl App {
         })); }
         ui.painter().line_segment([pos2(hr.left(), hr.bottom()), pos2(hr.right(), hr.bottom())], egui::Stroke::new(1.0, t.outline_variant));
         { let miss = hr.bottom() + 2.0 - ui.cursor().top(); if miss > 0.0 { ui.add_space(miss); } }   // the buttons end above the line: the messages start under it, not behind it
+        if self.form.contains_key("find") && !fresh { self.find_bar(ui); }
         let bottom = self.composer_h.clamp(100.0, 420.0) + 14.0;
         let total_h = ui.available_height();
         let ah = ui.ctx().data(|d| d.get_temp::<f32>(Id::new(("asks_h", id)))).unwrap_or(0.0);   // a question takes its room from the messages, so the message box stays in view
@@ -289,6 +290,22 @@ impl App {
             ui.allocate_ui_at_rect(left, |ui| { self.messages(ui, id, h); self.asks_dock(ui, id); self.composer(ui, id, busy); });
             ui.allocate_ui_at_rect(right.shrink2(vec2(8.0, 8.0)), |ui| self.side_panel(ui, id, &sess));
         } else { self.messages(ui, id, h); self.asks_dock(ui, id); self.composer(ui, id, busy); }
+    }
+
+    /// Ctrl+F: finds words in this chat.
+    fn find_bar(&mut self, ui: &mut Ui) {
+        let t = self.t; let n = self.val("find_n").parse::<usize>().unwrap_or(0); let at = self.val("find_at").parse::<usize>().unwrap_or(0); let mut step = 0i64; let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        ui.add_space(6.0); ui.horizontal(|ui| { ui.add_space(16.0);
+            let id = Id::new("find_in"); let mut v = self.val("find"); let st = ui::focus_ring(ui, &t, id, ui.memory(|m| m.has_focus(id)));
+            let te = egui::Frame::none().fill(t.high).rounding(Rounding::same(20.0)).stroke(st).inner_margin(Margin::symmetric(16.0, 10.0)).show(ui, |ui| { ui.set_width((ui.available_width() - 330.0).clamp(120.0, 360.0)); ui.add(egui::TextEdit::singleline(&mut v).id(id).hint_text("Find in this chat").frame(false).desired_width(f32::INFINITY)) }).inner;
+            if te.changed() { self.form.insert("find_at".into(), "0".into()); self.form.insert("find_go".into(), "1".into()); self.form.insert("find".into(), v.clone()); }
+            if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { step = if ui.input(|i| i.modifiers.shift) { -1 } else { 1 }; te.request_focus(); }
+            if !v.trim().is_empty() { let (r, _) = ui.allocate_exact_size(vec2(76.0, 36.0), Sense::hover()); ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, if n == 0 { "Not here".to_string() } else { format!("{} of {n}", at % n + 1) }, egui::FontId::proportional(13.0), t.on_variant); }
+            if ui::icon_text(ui, &t, "chevu", "Previous", false).clicked() { step = -1; } if ui::icon_text(ui, &t, "chevd", "Next", false).clicked() { step = 1; }
+            if ui::icon_button(ui, &t, "x", "Close (Esc)", Kind::Text, true).clicked() { close = true; }
+        });
+        if step != 0 && n > 0 { self.form.insert("find_at".into(), ((at as i64 % n as i64 + step + n as i64) % n as i64).to_string()); self.form.insert("find_go".into(), "1".into()); }
+        if close { self.form.remove("find"); }
     }
 
     /// The plan of the chat and what it costs.
@@ -433,9 +450,14 @@ impl App {
         let sent_at = run.as_ref().map(|r| r.at).unwrap_or(0.0); let msgs = match &run { Some(r) => with_run(msgs, r), None => msgs };
         let avail = ui.available_width(); let cw = self.chat_col_w(); let w = (avail - 32.0).min(cw); let pad = (avail - w) / 2.0;
         let (col_left, col_top) = (ui.max_rect().left() + pad, ui.cursor().top());
-        let out = ScrollArea::vertical().id_source(("msgs", id)).max_height(h.max(120.0)).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+        // on the way to a found word or another message of yours it must not hold on to the end
+        let now = ui.input(|i| i.time); if self.form.contains_key("find_go") || ui.input(|i| i.modifiers.alt && (i.key_pressed(egui::Key::ArrowUp) || i.key_pressed(egui::Key::ArrowDown))) { ui.ctx().data_mut(|d| d.insert_temp(Id::new("loose"), now + 0.7)); }
+        let loose = ui.ctx().data(|d| d.get_temp::<f64>(Id::new("loose"))).unwrap_or(0.0) > now;
+        let out = ScrollArea::vertical().id_source(("msgs", id)).max_height(h.max(120.0)).auto_shrink([false, false]).stick_to_bottom(!loose).show(ui, |ui| {
             ui.add_space(12.0);
             let jump = ui.input(|i| if i.modifiers.alt && i.key_pressed(egui::Key::ArrowUp) { -1 } else if i.modifiers.alt && i.key_pressed(egui::Key::ArrowDown) { 1 } else { 0 }); let mut mine: Vec<egui::Rect> = vec![];
+            let find = self.val("find").trim().to_lowercase(); let hits: Vec<usize> = if find.is_empty() { vec![] } else { msgs.iter().enumerate().filter(|(_, m)| (m.role == "user" || m.role == "assistant") && m.text.to_lowercase().contains(&find)).map(|(i, _)| i).collect() };
+            let at = if hits.is_empty() { None } else { Some(hits[self.val("find_at").parse::<usize>().unwrap_or(0) % hits.len()]) }; let go = self.form.remove("find_go").is_some(); self.form.insert("find_n".into(), hits.len().to_string());
             let mut group: Vec<&Msg> = vec![]; let mut first = 0usize;   // the steps between two answers are one group, named after its first step
             for (i, m) in msgs.iter().enumerate() {
                 // the simple view: the commands are not shown, but a sentence says what Claude did before it answered
@@ -450,8 +472,9 @@ impl App {
                 let last_words = msgs[i + 1..].iter().find(|x| x.role != "tool" && !x.during).map(|x| x.role == "user" || footer_secs(&x.text).is_some()).unwrap_or(run.is_none());   // one time per answer, under its end
                 // only what you just sent comes in with a move; Claude's words simply appear where they stay
                 let age = if t.motion && m.role == "user" && sent_at > 0.0 && m.ts >= sent_at { ((chrono::Utc::now().timestamp_millis() as f64 - sent_at) / 1000.0) as f32 } else { 9.0 };
-                let top = ui.cursor().top();
+                let top = ui.cursor().top(); let back = ui.painter().add(egui::Shape::Noop);
                 ui::enter(ui, age, 12.0, |ui| { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.message(ui, id, i, m, last_words); }); }); });
+                if at == Some(i) { let r = egui::Rect::from_min_max(pos2(ui.min_rect().left() + pad - 10.0, top - 6.0), pos2(ui.min_rect().left() + pad + w + 10.0, ui.cursor().top() + 2.0)); ui.painter().set(back, egui::Shape::rect_filled(r, Rounding::same(16.0), t.primary.gamma_multiply(0.10))); if go { ui.scroll_to_rect(r.expand(20.0), Some(Align::Center)); } }
                 if m.role == "user" { mine.push(egui::Rect::from_min_max(pos2(ui.min_rect().left(), top - 12.0), pos2(ui.min_rect().right(), ui.cursor().top()))); }
                 ui.add_space(8.0);
             }
@@ -482,7 +505,7 @@ impl App {
         });
         // new words, or less room: the end stays at the end in the same frame, not one frame later
         { let (c, h) = (out.content_size.y, out.inner_rect.height()); let end = (c - h).max(0.0); let key = Id::new(("msgs_end", id)); let was = ui.ctx().data(|d| d.get_temp::<f32>(key)).unwrap_or(-1.0);
-          let stuck = was < 0.0 || out.state.offset.y >= was.min(end) - 1.0; ui.ctx().data_mut(|d| d.insert_temp(key, end)); if stuck && (end - was).abs() > 0.5 { ui.ctx().request_discard("the chat grew"); ui.ctx().request_repaint(); } }
+          let stuck = !loose && was < 0.0 || !loose && out.state.offset.y >= was.min(end) - 1.0; ui.ctx().data_mut(|d| d.insert_temp(key, end)); if stuck && (end - was).abs() > 0.5 { ui.ctx().request_discard("the chat grew"); ui.ctx().request_repaint(); } }
         // a mod can make the chat column draggable: a handle on both edges, the width is remembered
         if self.nm_b("chat-width-resizable") == Some(true) { let t = self.t;
             for side in [-1.0f32, 1.0] { let x = if side < 0.0 { col_left } else { col_left + w }; let hr = egui::Rect::from_min_size(pos2(x - 7.0, col_top), vec2(14.0, h.max(120.0)));
@@ -639,6 +662,7 @@ impl App {
                 let mut enter = false;
                 egui::ScrollArea::vertical().id_source("compscroll").max_height(190.0).auto_shrink([false, true]).show(ui, |ui| {
                     let te = ui.add(egui::TextEdit::multiline(&mut self.composer).id(cid).hint_text(if busy { "Claude is working. What you send goes in right away." } else { "Message Claude" }).frame(false).desired_rows(2).desired_width(f32::INFINITY));
+                    if te.changed() && !busy && !self.composer.trim().is_empty() && self.val("new_pc").is_empty() && self.val("wt_on") != "1" { let cwd = if id.is_empty() { self.new_cwd.clone() } else { String::new() }; if !id.is_empty() || self.new_talk || !cwd.is_empty() { self.api.ready(id, &cwd, id.is_empty() && self.new_talk, &self.mode, &self.model, &self.effort, id.is_empty() && self.val("new_srv") == "1"); } }
                     let ctrl = self.flag("sendCtrl", false); enter = te.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && if ctrl { i.modifiers.command } else { !i.modifiers.shift });
                     // Ctrl+V with a picture on the clipboard attaches it (text pastes as usual)
                     if te.has_focus() && ui.input(|i| i.key_pressed(egui::Key::V) && i.modifiers.command) { let a = self.api.clone(); std::thread::spawn(move || { if let Some(p) = crate::attach::clipboard_image() { a.put("pasted", serde_json::json!({"path": p.to_string_lossy()})); } }); }
@@ -686,6 +710,7 @@ impl App {
             return ui.cursor().top() - top;
         }
         let Some(s) = self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().find(|s| s.id == id).cloned() else { return 0.0 };
+        if !busy && self.st.lock().unwrap_or_else(|e| e.into_inner()).failed.contains(id) { self.claude_card(ui, s.hub); }
         if !s.bg.is_empty() {
             ui.horizontal(|ui| { ui::dot(ui, t.ok, 7.0); ui.scope(|ui| { ui.set_max_width((ui.available_width() - 90.0).max(80.0)); ui.add(egui::Label::new(ui::muted(&t, &format!("Still running: {}", s.bg.join(", ")), 13.0)).truncate()); });
                 if ui::icon_text(ui, &t, "stop", "Stop", false).on_hover_text("End what Claude started in the background").clicked() { self.api.stop(id.to_string()); let a = self.api.clone(); std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(1200)); a.load_sessions(); }); } });
@@ -798,9 +823,10 @@ impl App {
         let projects = if srv { let d = self.d("srv_projects"); crate::api::arr(&d["projects"]).iter().map(|p| crate::api::Proj { name: s_str(p, "name"), path: s_str(p, "path") }).filter(|p| !p.path.contains(WT_DIR)).collect() } else { self.st.lock().unwrap_or_else(|e| e.into_inner()).projects.clone() };
         let projects: Vec<crate::api::Proj> = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); let p: Vec<_> = projects; p.into_iter().filter(|p| !st.sessions.iter().any(|s| s.talk && s.cwd == p.path) && !p.path.ends_with("/Talks")).collect() };   // the folder of the talks is not a project
         if let Some(pth) = self.d("newproj_made")["path"].as_str() { self.new_cwd = pth.to_string(); self.new_talk = false; self.form.remove("newproj_open"); self.api.put("newproj_made", serde_json::Value::Null); self.api.toast("Project made. Tell Claude what to build."); }
-        if self.new_cwd.is_empty() { if let Some(p) = projects.first() { self.new_cwd = p.path.clone(); } }   // the project you worked on last: always one is visibly chosen
+        if self.new_cwd.is_empty() { if let Some(p) = projects.first() { self.new_cwd = p.path.clone(); } else if !srv && !self.new_talk && self.st.lock().unwrap_or_else(|e| e.into_inner()).loaded && self.val("newproj_open").is_empty() && self.val("fs_open").is_empty() && !self.form.contains_key("talk_first") { self.form.insert("talk_first".into(), "1".into()); self.new_talk = true; } }   // the project you worked on last: always one is visibly chosen
         let full = ui.available_width(); let w = (full - 32.0).min(NEW_W);
         ScrollArea::vertical().id_salt("newchat").auto_shrink([false, false]).show(ui, |ui| {
+        ui.horizontal(|ui| { ui.add_space((full - w) / 2.0); ui.vertical(|ui| { ui.set_width(w); if !self.val("claude_gap").is_empty() { ui.add_space(16.0); } let there = self.claude_card(ui, srv && pc.is_empty()); if there { self.form.insert("claude_gap".into(), "1".into()); } else { self.form.remove("claude_gap"); } }); });
         ui.add_space((ui.available_height() * 0.16).clamp(20.0, 150.0));   // a fixed place: choosing something below never moves what is above
         ui.horizontal(|ui| { ui.add_space((full - w) / 2.0); ui.vertical(|ui| { ui.set_width(w);
             ui::centered_text(ui, RichText::new("What should Claude do?").font(ui::medium(36.0)).color(t.on_surface)); ui.add_space(18.0);

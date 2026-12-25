@@ -56,7 +56,7 @@ impl App {
                 ui.painter().text(pos2(r.right() - 14.0, r.top() + 39.0), egui::Align2::RIGHT_CENTER, format!("{} tokens", ui::short(s.tokens)), egui::FontId::proportional(12.5), t.on_variant);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { open = Some(s.id.clone()); }
             }
-            if !any { ui.add_space(30.0); ui.vertical_centered(|ui| ui.label(ui::muted(&t, "Nothing here yet.", 13.0))); }
+            if !any { ui.add_space(30.0); ui.vertical_centered(|ui| { let none = q.is_empty() && self.hist_filter == 0; ui.label(ui::muted(&t, if none { "Every chat you have with Claude is kept here." } else { "No chat matches." }, 14.0)); if none { ui.add_space(12.0); if ui::button(ui, &t, "Start a chat", Kind::Tonal, true).clicked() { self.start_new_chat(); } } }); }
             if let Some(id) = open { self.tab = crate::app::Tab::Chats; self.open(&id); }
         });
     }

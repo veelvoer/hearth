@@ -15,7 +15,7 @@ impl App {
         let (k, n1, n2, n3, n4) = ctx.input(|i| (i.modifiers.command && i.key_pressed(egui::Key::K), i.modifiers.command && i.key_pressed(egui::Key::Num1), i.modifiers.command && i.key_pressed(egui::Key::Num2), i.modifiers.command && i.key_pressed(egui::Key::Num3), i.modifiers.command && i.key_pressed(egui::Key::Num4)));
         if n1 { self.tab = Tab::Chats; } if n2 { self.tab = Tab::Home; } if n3 { self.tab = Tab::History; } if n4 { self.tab = Tab::Settings; }
         if k { let on = self.val("pal_open").is_empty(); if on { self.form.insert("pal_open".into(), "1".into()); self.form.remove("pal_q"); } else { self.form.remove("pal_open"); } }
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) { self.tab = Tab::Chats; ctx.memory_mut(|m| m.request_focus(Id::new("chatsearch"))); }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) { let here = self.tab == Tab::Chats && self.sel.is_some() && !self.newc; if here && !self.form.contains_key("find") { self.form.insert("find".into(), String::new()); ctx.memory_mut(|m| m.request_focus(Id::new("find_in"))); } else { self.form.remove("find"); self.tab = Tab::Chats; ctx.memory_mut(|m| m.request_focus(Id::new("chatsearch"))); } }
         if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::N)) { let c = self.new_cwd.clone(); self.fresh_chat(&c); }
         self.palette(ctx);
     }
@@ -106,7 +106,7 @@ impl App {
         if let Some(c) = chosen { if c == "clear" { self.composer.clear(); self.fresh_chat(cwd); } else { self.composer = format!("/{c} "); } ctx.memory_mut(|m| m.request_focus(Id::new("composer_in"))); }
     }
     /// /clear: a new chat in the same project (the old chat stays in the list).
-    pub fn fresh_chat(&mut self, cwd: &str) { self.form.remove("new_where"); self.tab = Tab::Chats; self.newc = true; self.following = false; self.sel = None; self.new_cwd = cwd.to_string(); self.new_talk = false; *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = String::new(); }
+    pub fn fresh_chat(&mut self, cwd: &str) { self.form.remove("new_where"); self.form.remove("find"); self.tab = Tab::Chats; self.move_draft("new"); self.newc = true; self.following = false; self.sel = None; self.new_cwd = cwd.to_string(); self.new_talk = false; *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = String::new(); }
 
     // ───────── search inside chats ─────────
     /// The chats whose words match (not only their titles), as rows under the list. Looks a moment after you stop typing.

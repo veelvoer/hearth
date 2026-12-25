@@ -20,6 +20,7 @@ pub mod relay;
 pub mod routes;
 pub mod safety;
 pub mod selfupdate;
+pub mod signin;
 pub mod service;
 pub mod shares;
 pub mod tools;
