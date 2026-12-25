@@ -1,6 +1,6 @@
 #!/bin/bash
 # The desktop app on Wayland (Sway without a screen). wayland-tour.sh <hearth-native> <folder for pictures>. Needs sway, grim, jq, wtype, python3, node.
-here=$(cd "$(dirname "$0")" && pwd); B=$(realpath "$1"); O=$(realpath -m "$2"); mkdir -p "$O"; T=$(mktemp -d); bad=0
+here=$(cd "$(dirname "$0")" && pwd); B=$(realpath "$1"); O=$(realpath -m "$2"); mkdir -p "$O"; T=$(mktemp -d "$HOME/hearth-tour-XXXX"); bad=0
 export XDG_RUNTIME_DIR=$T/run; mkdir -m 700 "$XDG_RUNTIME_DIR"; mkdir "$T/data"
 python3 "$here/seed.py" "$T/home"; git -C "$T/home/projects/notes-app" init -q
 echo '{"settings":{"seenVersion":"9.9.9","onboarded":true,"setupDone":true,"tourDone":true},"machines":[]}' > "$T/data/state.json"
@@ -13,7 +13,7 @@ check() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; bad=$((bad+
 until_() { for _ in $(seq "$1"); do eval "$2" && return 0; sleep 1; done; return 1; }
 start() { env -i HOME="$T/home" PATH="$here:$(dirname "$(command -v node)"):/usr/bin:/bin" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" WAYLAND_DISPLAY="$WAYLAND_DISPLAY" HEARTH_DATA_DIR="$T/data" CM_PORT=48900 LIBGL_ALWAYS_SOFTWARE=1 "$@" "$B" >> "$O/log.txt" 2>&1 & P=$!; }
 start HEARTH_UI="open:write tests"; until_ 30 '[ "$(wins)" = 1 ]'; check "the window comes" $?; until_ 20 health; check "its server answers" $?; sleep 5; grim "$O/1-chat.png"
-swaymsg '[app_id="dev.voer.hearth"] focus' > /dev/null; swaymsg 'seat - cursor set 900 820' >/dev/null; swaymsg 'seat - cursor press button1' >/dev/null; sleep .1; swaymsg 'seat - cursor release button1' >/dev/null; sleep .5
+swaymsg '[app_id="dev.voer.hearth"] focus' > /dev/null; swaymsg 'seat - cursor set 900 780' >/dev/null; swaymsg 'seat - cursor press button1' >/dev/null; sleep .1; swaymsg 'seat - cursor release button1' >/dev/null; sleep .5
 wtype "slow please"; sleep .3; wtype -k Return; sleep 4; grim "$O/2-working.png"
 swaymsg '[app_id="dev.voer.hearth"] kill' > /dev/null; sleep 3; grim "$O/3-closed.png"
 [ "$(wins)" = 0 ]; check "the window is gone" $?; kill -0 $P 2>/dev/null && health; check "Hearth goes on while Claude works" $?
