@@ -574,11 +574,15 @@ impl Api {
     pub fn start_pollers(self: &Arc<Self>) {
         let me = self.clone();
         std::thread::spawn(move || {
-            let mut t: u64 = 0;
+            let mut t: u64 = 0; let mut was_front = true;
             me.load_sessions(); me.check_hub(); me.load_usage(); me.load_asks(); me.load_projects(); me.load_safety(); me.load_home();
             loop {
                 std::thread::sleep(Duration::from_millis(1000)); t += 1;
-                if !me.focus.load(Ordering::Relaxed) && t % 15 != 0 { continue; }   // in the background: once in 15 s, enough for the title and the badge
+                let front = me.focus.load(Ordering::Relaxed);
+                let look = || { me.load_sessions(); let w = me.watch.lock().unwrap_or_else(|e| e.into_inner()).clone(); if !w.is_empty() { me.load_msgs(&w); } };
+                if front && !was_front { was_front = true; if t > 3 { look(); me.load_asks(); } }   // you come back to the window: it shows how things are now, not how they were
+                was_front = front;
+                if !front && t % 15 != 0 { if t % 6 == 0 && crate::window::many() { look(); } continue; }   // in the background: once in 15 s, enough for the title and the badge
                 let running = me.st.lock().unwrap_or_else(|e| e.into_inner()).run.is_some();
                 let watch = me.watch.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if t % 3 == 0 || running { let m = me.clone(); static ASKING: AtomicBool = AtomicBool::new(false); if !ASKING.swap(true, Ordering::SeqCst) { std::thread::spawn(move || { m.load_asks(); ASKING.store(false, Ordering::SeqCst); }); } }   // apart: a slow server must not hold up the rest

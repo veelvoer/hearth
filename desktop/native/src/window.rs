@@ -48,6 +48,9 @@ fn running(id: &str) -> bool {
     m.retain(|_, c| matches!(c.try_wait(), Ok(None))); m.contains_key(id)
 }
 
+/// Do several windows stand side by side? Then one in the background is looked at too.
+pub fn many() -> bool { only().is_some() || { let mut k = KIDS.lock().unwrap_or_else(|e| e.into_inner()); k.as_mut().map(|m| { m.retain(|_, c| matches!(c.try_wait(), Ok(None))); !m.is_empty() }).unwrap_or(false) } }
+
 impl App {
     /// Opens this chat in a window of its own; what you were typing goes along.
     pub fn open_window(&mut self, id: &str) {
