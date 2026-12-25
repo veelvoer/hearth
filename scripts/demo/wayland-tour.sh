@@ -14,7 +14,7 @@ until_() { for _ in $(seq "$1"); do eval "$2" && return 0; sleep 1; done; return
 start() { env -i HOME="$T/home" PATH="$here:$(dirname "$(command -v node)"):/usr/bin:/bin" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" WAYLAND_DISPLAY="$WAYLAND_DISPLAY" HEARTH_DATA_DIR="$T/data" CM_PORT=48900 LIBGL_ALWAYS_SOFTWARE=1 "$@" "$B" >> "$O/log.txt" 2>&1 & P=$!; }
 start HEARTH_UI="open:write tests"; until_ 30 '[ "$(wins)" = 1 ]'; check "the window comes" $?; until_ 20 health; check "its server answers" $?; sleep 5; grim "$O/1-chat.png"
 swaymsg '[app_id="dev.voer.hearth"] focus' > /dev/null; swaymsg 'seat - cursor set 900 780' >/dev/null; swaymsg 'seat - cursor press button1' >/dev/null; sleep .1; swaymsg 'seat - cursor release button1' >/dev/null; sleep .5
-wtype "slow please"; sleep .3; wtype -k Return; sleep 4; grim "$O/2-working.png"
+wtype -s 2000 "slow please" -s 500 -k Return -s 500; sleep 4; grim "$O/2-working.png"
 swaymsg '[app_id="dev.voer.hearth"] kill' > /dev/null; sleep 3; grim "$O/3-closed.png"
 [ "$(wins)" = 0 ]; check "the window is gone" $?; kill -0 $P 2>/dev/null && health; check "Hearth goes on while Claude works" $?
 until_ 50 "! kill -0 $P 2>/dev/null"; check "and leaves when Claude is done" $?
