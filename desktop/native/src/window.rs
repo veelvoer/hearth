@@ -1,0 +1,102 @@
+//! A chat in its own window. It is this same program, started again with HEARTH_WINDOW=<chat>: it uses the relay of the first window, shows no list
+//! and leaves the things that must happen once (notifications, updates, mods) to the first window. When the first window closes, its relay goes with it;
+//! a window that is left then starts one itself (it starts again in place), so its chat keeps working.
+use crate::app::App;
+use eframe::egui;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
+
+static KIDS: Mutex<Option<HashMap<String, Child>>> = Mutex::new(None);
+static LOST: Mutex<(bool, Option<Instant>)> = Mutex::new((false, None));   // was it online once, and since when it is not
+static TAKEOVER: OnceLock<bool> = OnceLock::new();
+
+/// The chat of this window, when it is a window of one chat.
+pub fn only() -> Option<&'static str> {
+    static O: OnceLock<Option<String>> = OnceLock::new();
+    O.get_or_init(|| std::env::var("HEARTH_WINDOW").ok().filter(|s| good_id(s))).as_deref()
+}
+fn good_id(s: &str) -> bool { !s.is_empty() && s.len() < 100 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') }
+fn alive(pid: &str) -> bool {
+    let Ok(p) = pid.trim().parse::<i32>() else { return false }; if p <= 0 { return false; }
+    #[cfg(unix)] { unsafe { libc::kill(p, 0) == 0 } }
+    #[cfg(not(unix))] { true }
+}
+/// Is the first window still there? (It keeps its number in this file, and removes it when it closes.)
+pub fn main_is_open(state: &Path) -> bool {
+    static C: Mutex<Option<(Instant, bool)>> = Mutex::new(None); let mut c = C.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((t, v)) = *c { if t.elapsed().as_secs() < 3 { return v; } }
+    let v = std::fs::read_to_string(state.join("running")).map(|p| alive(&p)).unwrap_or(false); *c = Some((Instant::now(), v)); v
+}
+/// Remembers whose relay this window uses. Its own: noted for the others. One of another Hearth window: this one may take over when it is gone.
+/// A relay that runs as a service comes back by itself, so nobody takes its place.
+pub fn relay_from(dir: &Path, mine: bool) {
+    let f = dir.join("relay-window");
+    if mine { let _ = std::fs::write(&f, std::process::id().to_string()); }
+    let _ = TAKEOVER.set(!mine && std::fs::read_to_string(&f).map(|p| alive(&p)).unwrap_or(false));
+}
+fn exe() -> Option<PathBuf> {
+    let p = std::env::current_exe().ok()?; let s = p.to_string_lossy().to_string();
+    Some(s.strip_suffix(" (deleted)").map(PathBuf::from).unwrap_or(p))   // Linux says so after an update: the new one stands in the same place
+}
+pub fn drafts_file(dir: &Path) -> PathBuf { match only() { Some(id) => file_of(dir, id), None => dir.join("drafts.json") } }
+fn file_of(dir: &Path, id: &str) -> PathBuf { dir.join(format!("drafts-{id}.json")) }
+fn running(id: &str) -> bool {
+    let mut k = KIDS.lock().unwrap_or_else(|e| e.into_inner()); let Some(m) = k.as_mut() else { return false };
+    m.retain(|_, c| matches!(c.try_wait(), Ok(None))); m.contains_key(id)
+}
+
+impl App {
+    /// Opens this chat in a window of its own; what you were typing goes along.
+    pub fn open_window(&mut self, id: &str) {
+        if !good_id(id) { return; }
+        if running(id) { self.api.toast("This chat has its own window already."); return; }
+        let text = if self.sel.as_deref() == Some(id) && !self.newc { std::mem::take(&mut self.composer) } else { self.drafts.remove(id).map(|d| d.0).unwrap_or_default() };
+        if !text.trim().is_empty() { let _ = hearth_relay::util::write_atomic_private(&file_of(&self.dir, id), serde_json::json!({ id: text }).to_string().as_bytes()); }
+        let port = self.api.base.rsplit(':').next().unwrap_or("47601").to_string();
+        let r = exe().ok_or_else(|| "the program was not found".to_string()).and_then(|e| {
+            let mut c = Command::new(e); c.env("HEARTH_WINDOW", id).env("CM_PORT", port).env("HEARTH_DATA_DIR", &self.dir).env_remove("HEARTH_UI").env_remove("HEARTH_CRASHED").stdin(std::process::Stdio::null());
+            c.spawn().map_err(|e| e.to_string())
+        });
+        match r {
+            Ok(c) => { KIDS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(id.to_string(), c); }
+            Err(e) => { self.composer = text; self.api.toast(format!("The window did not open: {e}")); }
+        }
+    }
+    /// What you had typed in a window of this chat that is closed now.
+    pub fn window_draft(&mut self, id: &str) {
+        if only().is_some() || !good_id(id) || running(id) || !self.composer.trim().is_empty() { return; }
+        let f = file_of(&self.dir, id); let Ok(t) = std::fs::read_to_string(&f) else { return }; let _ = std::fs::remove_file(&f);
+        if let Some(x) = serde_json::from_str::<serde_json::Value>(&t).ok().and_then(|v| v[id].as_str().map(|s| s.to_string())) { self.composer = x; }
+    }
+    /// Every frame: the title says which chat this is, and a relay that went away with its window is replaced.
+    pub fn window_frame(&mut self, ctx: &egui::Context) {
+        if only().is_some() {
+            let title = self.sel.as_ref().and_then(|id| self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().find(|s| &s.id == id).map(|s| s.title.clone())).filter(|t| !t.is_empty()).unwrap_or_else(|| "Hearth".into());
+            if self.form.get("win_title") != Some(&title) { ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone())); self.form.insert("win_title".into(), title); }
+        }
+        if TAKEOVER.get() != Some(&true) { return; }
+        let on = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); st.online && st.fails == 0 }; let mut l = LOST.lock().unwrap_or_else(|e| e.into_inner());
+        if on { *l = (true, None); return; }
+        if !l.0 { return; }
+        let since = *l.1.get_or_insert_with(Instant::now); ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        if since.elapsed().as_millis() < 2500 { return; }   // time to write down what you were typing, and for another window to take its place
+        let port = self.api.base.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(47601);
+        if std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), std::time::Duration::from_millis(300)).is_ok() { *l = (true, None); return; }
+        *l = (false, None); drop(l);
+        let Some(e) = exe() else { return }; let mut c = Command::new(e); c.env_remove("HEARTH_UI").env_remove("HEARTH_CRASHED");
+        crate::read::stop();
+        if only().is_none() { let _ = std::fs::remove_file(crate::state_dir().join("running")); }
+        #[cfg(unix)] { use std::os::unix::process::CommandExt; let _ = c.exec(); }
+        #[cfg(not(unix))] { if c.spawn().is_ok() { std::process::exit(0); } }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn only_a_chat_id_becomes_a_file_name() { assert!(good_id("1f3a-22_b")); assert!(!good_id("../x")); assert!(!good_id("")); assert!(!good_id("a b")); }
+    #[cfg(unix)] #[test] fn knows_who_is_there() { assert!(alive(&std::process::id().to_string())); assert!(!alive("0")); assert!(!alive("x")); assert!(!alive("999999999")); }
+}

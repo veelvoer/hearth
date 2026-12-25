@@ -43,8 +43,8 @@ impl App {
         theme::apply(&cc.egui_ctx, &t);
         let st = api.st.clone();
         if std::env::var("HEARTH_CRASHED").is_ok() { api.toast("Hearth closed unexpectedly last time. The details are in ~/.cache/hearth-native/crash.log"); }
-        { let a = api.clone(); std::thread::spawn(move || { loop { a.check_update(); std::thread::sleep(std::time::Duration::from_secs(1800)); } }); }
-        let first_drafts = read_drafts(&dir);
+        if crate::window::only().is_none() { let a = api.clone(); std::thread::spawn(move || { loop { a.check_update(); std::thread::sleep(std::time::Duration::from_secs(1800)); } }); }
+        let first_drafts = read_drafts(&crate::window::drafts_file(&dir));
         App { api, st, dir, mods_rt: vec![], mods_check: std::time::Instant::now(), mods_tick_at: std::time::Instant::now(), mods_errors: HashMap::new(), mods_failed: HashMap::new(), mods_over: HashMap::new(), mod_page: None, mods_static: Value::Null, mods_static_at: std::time::Instant::now(), mods_prev_tab: String::new(), tab: Tab::Chats, t, sys, sys_ver: ver, seen_ver: 1, sys_dark, sel: None, newc: false, new_cwd: String::new(), new_talk: false, panel: false, search: String::new(), composer: String::new(),
             mode: "auto".into(), model: String::new(), effort: String::new(), project: String::new(), drafts: first_drafts, drafts_at: std::time::Instant::now(), drafts_sig: 0, queue: HashMap::new(), open_tools: HashSet::new(), hist_filter: 0, hist_search: String::new(), set_page: "devices".into(), set_search: String::new(),
             pair_addr: String::new(), pair_code: String::new(), pairing: false, nat_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), Value::Null)), mach_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), vec![])), list_w_saved: None, chat_w_saved: None, panics: 0, following: false, files: vec![], composer_h: 150.0, rename_id: None, chat_filter: String::new(), prefs_for: HashSet::new(), mods_sig: String::new(), last_mods: std::time::Instant::now() - std::time::Duration::from_secs(60), app_t0: std::time::Instant::now(), wp_hold: None, wp_ptr: 0, wp_drag: None, wp_sel: None, form: HashMap::new(), prev_tab: 0, last_fetch: std::time::Instant::now() - std::time::Duration::from_secs(60), last_pct: HashMap::new(), seen_asks: HashSet::new(), notified: HashMap::new(), busy_before: HashSet::new(), first_poll_done: false }
@@ -100,10 +100,10 @@ impl App {
         if self.drafts_at.elapsed().as_millis() < 1500 { return; } self.drafts_at = std::time::Instant::now();
         let mut m: Vec<(String, String)> = self.drafts.iter().filter(|(_, v)| !v.0.trim().is_empty()).map(|(k, v)| (k.clone(), v.0.clone())).collect(); if !self.composer.trim().is_empty() { m.push((self.draft_key(), self.composer.clone())); } m.sort();
         use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); m.hash(&mut h); let sig = h.finish(); if sig == self.drafts_sig { return; } self.drafts_sig = sig;
-        let v: serde_json::Map<String, Value> = m.into_iter().map(|(k, v)| (k, json!(v.chars().take(200_000).collect::<String>()))).collect(); let p = self.dir.join("drafts.json");
+        let v: serde_json::Map<String, Value> = m.into_iter().map(|(k, v)| (k, json!(v.chars().take(200_000).collect::<String>()))).collect(); let p = crate::window::drafts_file(&self.dir);
         std::thread::spawn(move || { let _ = hearth_relay::util::write_atomic_private(&p, Value::Object(v).to_string().as_bytes()); });
     }
-    pub fn open(&mut self, id: &str) { self.move_draft(id); self.form.remove("find"); self.mods_chat_opened(id); self.api.seed_from_cache(id); self.prefs_for.clear(); self.api.put(&format!("prefs_{id}"), Value::Null); self.form.remove(&format!("prefs_{id}")); self.sel = Some(id.to_string()); self.newc = false; *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = id.to_string(); let a = self.api.clone(); let id = id.to_string(); std::thread::spawn(move || a.load_msgs(&id)); }
+    pub fn open(&mut self, id: &str) { self.move_draft(id); self.window_draft(id); self.form.remove("find"); self.mods_chat_opened(id); self.api.seed_from_cache(id); self.prefs_for.clear(); self.api.put(&format!("prefs_{id}"), Value::Null); self.form.remove(&format!("prefs_{id}")); self.sel = Some(id.to_string()); self.newc = false; *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = id.to_string(); let a = self.api.clone(); let id = id.to_string(); std::thread::spawn(move || a.load_msgs(&id)); }
     pub fn is_busy(&self, id: &str) -> bool { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); st.sessions.iter().any(|s| s.id == id && s.busy) || st.run.as_ref().map(|r| (r.sid == id || (r.sid.is_empty() && id.is_empty())) && !r.done).unwrap_or(false) }
     pub fn setting(&self, k: &str) -> Value { self.sys.lock().unwrap_or_else(|e| e.into_inner()).settings.get(k).cloned().unwrap_or(Value::Null) }
     /// Writes one setting into the settings file the web-based app uses too.
@@ -165,7 +165,7 @@ impl App {
         let t_start = std::time::Instant::now();
         if self.list_w_saved.is_none() { self.list_w_saved = self.setting("chatListW").as_f64().map(|x| x as f32); }
         if self.chat_w_saved.is_none() { self.chat_w_saved = self.setting("chatW").as_f64().map(|x| x as f32); }
-        if self.app_t0.elapsed().as_millis() < 900 && self.form.get("start_done").is_none() && !self.d("mods").is_null() { self.form.insert("start_done".into(), "1".into()); match self.nm_s("start-page").as_deref() { Some("home") => self.tab = Tab::Home, Some("history") => self.tab = Tab::History, Some("settings") => self.tab = Tab::Settings, _ => {} } }
+        if crate::window::only().is_none() && self.app_t0.elapsed().as_millis() < 900 && self.form.get("start_done").is_none() && !self.d("mods").is_null() { self.form.insert("start_done".into(), "1".into()); match self.nm_s("start-page").as_deref() { Some("home") => self.tab = Tab::Home, Some("history") => self.tab = Tab::History, Some("settings") => self.tab = Tab::Settings, _ => {} } }
         self.api.focus.store(ctx.input(|i| i.focused), Ordering::Relaxed);
         let ti = match self.tab { Tab::Chats => 0, Tab::Home => 1, Tab::History => 2, Tab::Settings => 3 };
         if ti != self.prev_tab { self.mod_page = None; self.prev_tab = ti; }
@@ -186,8 +186,11 @@ impl App {
         let picked = self.d("picked"); if let Some(l) = picked.as_array() { let l: Vec<String> = l.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(); self.api.put("picked", Value::Null); for f in l { self.add_file(&f); } }
         let dropped: Vec<String> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.as_ref().map(|p| p.to_string_lossy().to_string())).collect()); if !dropped.is_empty() { self.tab = Tab::Chats; for f in dropped { self.add_file(&f); } }
         if self.app_t0.elapsed().as_secs() < 5 && self.composer.is_empty() && self.sel.is_none() { if let Some((t, _)) = self.drafts.remove("new") { self.composer = t; } }   // what you were writing when Hearth closed
-        self.notify_changes(); self.keep_drafts();
-        self.mods_sync(ctx); self.mods_frame(ctx);
+        let one = crate::window::only();
+        if let Some(id) = one { if !self.form.contains_key("win_open") { self.form.insert("win_open".into(), "1".into()); self.tab = Tab::Chats; self.open(id); if let Some((t, _)) = self.drafts.remove(id) { self.composer = t; } } }
+        self.window_frame(ctx);
+        if one.is_none() || !crate::window::main_is_open(&crate::state_dir()) { self.notify_changes(); } self.keep_drafts();
+        if one.is_none() { self.mods_sync(ctx); self.mods_frame(ctx); }
         // test hook: HEARTH_UI=home|home:plan|history|settings|chat|new|new:branch|new:project|model|model:all|open:title|open:title:menu|open:title:panel|open:title:steps|needs|send:text
         // tour:home,1500,history,1500,chat walks through the views, with pauses in ms (to film the moves)
         if let Some(rest) = std::env::var("HEARTH_UI").ok().and_then(|v| v.strip_prefix("tour:").map(|x| x.to_string())) { let (v, more) = rest.split_once(',').unwrap_or((&rest, "")); let more = more.to_string(); let v = v.to_string();
@@ -216,7 +219,7 @@ impl App {
         if let Some(id) = self.sel.clone() { if !self.is_busy(&id) { if let Some(next) = self.queue.get_mut(&id).and_then(|q| if q.is_empty() { None } else { Some(q.remove(0)) }) { self.api.send(id.clone(), next, String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), "code", false, None, String::new(), String::new()); } } }
         { let b = self.d("steer_back"); if let (Some(i), Some(x)) = (b["id"].as_str(), b["text"].as_str()) { self.queue.entry(i.to_string()).or_default().push(x.to_string()); self.api.put("steer_back", Value::Null); } }   // it could not be told during the work: it waits its turn
 
-        self.rail(ctx);
+        if one.is_none() || self.tab != Tab::Chats { self.rail(ctx); }   // a window of one chat has no list and no places
         self.mod_panels(ctx);
         egui::CentralPanel::default().frame(egui::Frame::none().fill(t.surface)).show(ctx, |ui| {
             // another place: it fades in as one piece, once
@@ -233,10 +236,8 @@ impl App {
                 ui.painter().rect_filled(r, Rounding::ZERO, t.primary.gamma_multiply(0.18 * a)); let c = r.shrink(18.0); ui.painter().rect_stroke(c, Rounding::same(28.0), egui::Stroke::new(2.0, t.primary.gamma_multiply(a)));
                 svg::icon(ui.painter(), "paperclip", c.center() - vec2(0.0, 20.0), 36.0, t.on_surface.gamma_multiply(a)); ui.painter().text(c.center() + vec2(0.0, 22.0), Align2::CENTER_CENTER, "Drop to attach", ui::medium(18.0), t.on_surface.gamma_multiply(a)); });
         }
-        self.update_popup(ctx);
         self.shortcuts(ctx);
-        self.corner_cards(ctx);
-        self.patch_notes(ctx);
+        if one.is_none() { self.update_popup(ctx); self.corner_cards(ctx); self.patch_notes(ctx); }
         self.rename_dialog(ctx);
         self.folder_browser(ctx);
         self.toast(ctx);
@@ -343,7 +344,7 @@ impl App {
     }
 }
 
-fn read_drafts(dir: &std::path::Path) -> HashMap<String, (String, Vec<(String, String)>)> { std::fs::read_to_string(dir.join("drafts.json")).ok().and_then(|t| serde_json::from_str::<HashMap<String, String>>(&t).ok()).unwrap_or_default().into_iter().map(|(k, v)| (k, (v, vec![]))).collect() }
+fn read_drafts(f: &std::path::Path) -> HashMap<String, (String, Vec<(String, String)>)> { std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str::<HashMap<String, String>>(&t).ok()).unwrap_or_default().into_iter().map(|(k, v)| (k, (v, vec![]))).collect() }
 
 /// A desktop notification, in its own process so it can never freeze the window.
 pub fn notify(title: &str, body: &str) {

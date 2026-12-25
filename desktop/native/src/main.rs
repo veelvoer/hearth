@@ -23,7 +23,7 @@ mod phone; mod read;
 mod signin;
 mod svg;
 mod theme;
-mod ui;
+mod ui; mod window;
 
 use std::path::PathBuf;
 use std::sync::{atomic::AtomicBool, Arc, Mutex};
@@ -35,7 +35,7 @@ fn data_dir() -> PathBuf {
 }
 
 /// Where crashes are written (and the marker that says the app is running).
-fn state_dir() -> PathBuf { let d = hearth_relay::util::home().join(".cache/hearth-native"); let _ = std::fs::create_dir_all(&d); d }
+pub fn state_dir() -> PathBuf { let d = hearth_relay::util::home().join(".cache/hearth-native"); let _ = std::fs::create_dir_all(&d); d }
 static BEAT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn now_s() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
 /// Called once per frame: the watchdog below notices when frames stop.
@@ -64,7 +64,7 @@ fn watchdog() {
     });
 }
 /// Leaves the marker behind only for real crashes: restarts and signals are not crashes.
-pub fn clean_exit() -> ! { let _ = std::fs::remove_file(state_dir().join("running")); std::process::exit(0) }
+pub fn clean_exit() -> ! { if window::only().is_none() { let _ = std::fs::remove_file(state_dir().join("running")); } std::process::exit(0) }
 #[cfg(unix)]
 extern "C" fn on_term(sig: libc::c_int, info: *mut libc::siginfo_t, _: *mut libc::c_void) {
     // async-signal-safe: note which signal came and from which process (so a silent exit can be traced), then leave without the crash marker
@@ -99,14 +99,14 @@ extern "C" fn on_fatal(sig: libc::c_int) {
 fn install_crash_log() {
     #[cfg(unix)] unsafe {
         let c = |f: &str| std::ffi::CString::new(hearth_relay::util::home().join(".cache/hearth-native").join(f).as_os_str().as_encoded_bytes()).unwrap_or_default();
-        let _ = EXITS.set((c("running"), c("exits.log")));
+        let _ = EXITS.set((if window::only().is_some() { Default::default() } else { c("running") }, c("exits.log")));   // the marker belongs to the first window
         for s in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] { let mut a: libc::sigaction = std::mem::zeroed(); a.sa_sigaction = on_term as usize; a.sa_flags = libc::SA_SIGINFO; libc::sigaction(s, &a, std::ptr::null_mut()); }
         let _ = FATAL.set((std::ffi::CString::new(state_dir().join("crash.log").as_os_str().as_encoded_bytes()).unwrap_or_default(), format!("--- fatal signal · Hearth {}\n", env!("CARGO_PKG_VERSION"))));
         for s in [libc::SIGSEGV, libc::SIGBUS, libc::SIGABRT, libc::SIGILL] { let mut a: libc::sigaction = std::mem::zeroed(); a.sa_sigaction = on_fatal as usize; a.sa_flags = libc::SA_ONSTACK; libc::sigaction(s, &a, std::ptr::null_mut()); }
     }
     let run = state_dir().join("running");
-    if let Ok(t) = std::fs::read_to_string(&run) { let pid = t.trim().to_string(); if !pid.is_empty() && !std::path::Path::new(&format!("/proc/{pid}")).exists() && cfg!(target_os = "linux") { std::env::set_var("HEARTH_CRASHED", "1"); } else if !pid.is_empty() && !cfg!(target_os = "linux") { std::env::set_var("HEARTH_CRASHED", "1"); } }
-    let _ = std::fs::write(&run, std::process::id().to_string());
+    if window::only().is_none() { if let Ok(t) = std::fs::read_to_string(&run) { let pid = t.trim().to_string(); if !pid.is_empty() && !std::path::Path::new(&format!("/proc/{pid}")).exists() && cfg!(target_os = "linux") { std::env::set_var("HEARTH_CRASHED", "1"); } else if !pid.is_empty() && !cfg!(target_os = "linux") { std::env::set_var("HEARTH_CRASHED", "1"); } }
+    let _ = std::fs::write(&run, std::process::id().to_string()); }
     std::panic::set_hook(Box::new(|info| {
         let bt = std::backtrace::Backtrace::force_capture();
         let line = format!("--- {} · Hearth {}\n{}\n{}\n\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), env!("CARGO_PKG_VERSION"), info, bt);
@@ -147,22 +147,26 @@ fn main() -> eframe::Result {
     let mut first = rt.block_on(hearth_relay::boot::embedded(o.clone()));
     let mut alive = false; let t0 = std::time::Instant::now();   // at most a few seconds in all: a program that hangs on the port must not keep the window away
     while t0.elapsed().as_millis() < 3000 { if !matches!(first, Err((true, _))) { break; } alive = health(port); if alive { break; } std::thread::sleep(std::time::Duration::from_millis(250)); first = rt.block_on(hearth_relay::boot::embedded(o.clone())); }
+    let mut mine = false;
     let token = match first {
-        Ok(r) => r.token.clone(),
+        Ok(r) => { mine = true; r.token.clone() }
         Err((_, why)) => {
             let find = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|j| j.get("token").and_then(|x| x.as_str()).map(|s| s.to_string()));
-            match find(hearth_relay::util::home().join(".config/hearth-node/relay.json")).or_else(|| find(dir.join("relay.json"))).or_else(|| std::env::var("HEARTH_TOKEN").ok()).filter(|t| alive && answers(port, "/status", t)) {
+            // every key this computer has is tried: the first one may be of another Hearth
+            match [find(hearth_relay::util::home().join(".config/hearth-node/relay.json")), find(dir.join("relay.json")), std::env::var("HEARTH_TOKEN").ok()].into_iter().flatten().find(|t| alive && answers(port, "/status", t)) {
                 Some(t) => t,
                 None => {
                     // the port is used by another program (for example the web-based Hearth): start this computer's relay on the next free port
                     let mut got = None;
                     for p in 47611u16..47631 { let mut o2 = o.clone(); o2.port = p; if let Ok(r) = rt.block_on(hearth_relay::boot::embedded(o2)) { got = Some((p, r.token.clone())); break; } }
-                    match got { Some((p, t)) => { port = p; t } None => { eprintln!("Hearth: the relay could not start ({why})"); let _ = std::fs::remove_file(state_dir().join("running")); std::process::exit(1); } }
+                    match got { Some((p, t)) => { port = p; mine = true; t } None => { eprintln!("Hearth: the relay could not start ({why})"); let _ = std::fs::remove_file(state_dir().join("running")); std::process::exit(1); } }
                 }
             }
         }
     };
-    let opts = eframe::NativeOptions { viewport: eframe::egui::ViewportBuilder::default().with_title("Hearth").with_inner_size([1180.0, 780.0]).with_min_inner_size([600.0, 480.0]).with_app_id("dev.voer.hearth").with_icon(window_icon()), ..Default::default() };
+    window::relay_from(&dir, mine);
+    let one = window::only().is_some();
+    let opts = eframe::NativeOptions { viewport: eframe::egui::ViewportBuilder::default().with_title("Hearth").with_inner_size(if one { [820.0, 780.0] } else { [1180.0, 780.0] }).with_min_inner_size([if one { 420.0 } else { 600.0 }, 480.0]).with_app_id("dev.voer.hearth").with_icon(window_icon()), ..Default::default() };
     let base = format!("http://127.0.0.1:{port}");
     let r = eframe::run_native("Hearth", opts, Box::new(move |cc| {
         let st: api::Shared = Default::default();
@@ -171,6 +175,6 @@ fn main() -> eframe::Result {
         Ok(Box::new(app::App::new(cc, api, dir)))
     }));
     std::mem::forget(rt);
-    let _ = std::fs::remove_file(state_dir().join("running"));   // a clean exit
+    if window::only().is_none() { let _ = std::fs::remove_file(state_dir().join("running")); }   // a clean exit
     r
 }

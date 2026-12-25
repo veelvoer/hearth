@@ -24,7 +24,7 @@ fn is_plan_tool(name: &str) -> bool { matches!(name, "TaskCreate" | "TaskUpdate"
 impl App {
     pub fn chats_page(&mut self, ui: &mut Ui) {
         let full = ui.max_rect();
-        let one = self.one_pane(ui.ctx()); let in_chat = self.newc || self.sel.is_some() || self.starting();
+        let alone = crate::window::only().is_some(); let one = alone || self.one_pane(ui.ctx()); let in_chat = alone || self.newc || self.sel.is_some() || self.starting();
         if one && !in_chat { ui.allocate_ui_at_rect(egui::Rect::from_min_max(full.min + vec2(0.0, 12.0), full.max - vec2(12.0, 0.0)), |ui| self.chat_list(ui)); return; }
         let list_w = if one { -12.0 } else { self.list_w(full.width()) };
         let left = egui::Rect::from_min_max(full.min + vec2(12.0, 12.0), pos2(full.min.x + list_w, full.max.y));
@@ -234,12 +234,12 @@ impl App {
         // right-click: pin, rename, copy
         let mut act: Option<usize> = None;
         resp.context_menu(|ui| {
-            let items = vec![(if s.pinned { "pin_off|Unpin this chat".to_string() } else { "pin|Pin this chat".to_string() }, false), ("pencil|Rename or label…".to_string(), false), ("copy|Copy the conversation".to_string(), false), ("trash|Delete".to_string(), false)];
+            let items = vec![(if s.pinned { "pin_off|Unpin this chat".to_string() } else { "pin|Pin this chat".to_string() }, false), ("pencil|Rename or label…".to_string(), false), ("copy|Copy the conversation".to_string(), false), ("external_link|Open in its own window".to_string(), false), ("trash|Delete".to_string(), false)];
             ui.set_max_width(230.0); act = ui::menu_rows(ui, &t, &items, 220.0); if act.is_some() { ui.close_menu(); }
         });
         match act { Some(0) => self.api.pin(s.id.clone(), !s.pinned), Some(1) => { self.rename_id = Some(s.id.clone()); self.form.insert("rename".into(), s.title.clone()); }
             Some(2) => { let a = self.api.clone(); let id = s.id.clone(); let ctx = ui.ctx().clone(); std::thread::spawn(move || { a.load_msgs(&id); let txt: String = a.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.get(&id).map(|m| m.iter().filter(|x| x.role == "user" || x.role == "assistant").map(|x| format!("{}: {}", if x.role == "user" { "You" } else { "Claude" }, x.text)).collect::<Vec<_>>().join("\n\n")).unwrap_or_default(); ctx.copy_text(txt); a.toast("Conversation copied."); }); }
-            Some(3) => self.delete_chat(&s.id),
+            Some(3) => self.open_window(&s.id), Some(4) => self.delete_chat(&s.id),
             _ => {} }
     }
 
@@ -258,7 +258,7 @@ impl App {
         let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 68.0), Sense::hover());
         let sub = { let mut parts: Vec<String> = vec![]; parts.push(if sess.talk { "Talks".to_string() } else { folder_name(&sess.cwd) }); if !sess.model.is_empty() { parts.push(pretty_model(&sess.model)); }
             parts.push(if sess.machine.is_empty() { crate::settings::hostname() } else { sess.machine.clone() }); if waiting { parts.push("waiting for your OK".into()); } else if busy { let known = self.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.get(id).cloned(); let e = known.and_then(|m| self.eta(id, &m));   /* the lock is let go before eta takes it again */ parts.push(match e { Some((_, Some(l))) => format!("working now · {l}"), Some((el, None)) => format!("working for {el}"), None => "working now".into() }); } parts.retain(|x| !x.is_empty()); parts.join(" · ") };
-        let tx = if self.one_pane(ui.ctx()) { let br = egui::Rect::from_min_size(pos2(hr.left() + 8.0, hr.top() + 14.0), vec2(40.0, 40.0)); ui.allocate_ui_at_rect(br, |ui| if ui::icon_button(ui, &t, "back", "All chats", Kind::Text, true).clicked() { self.sel = None; self.newc = false; }); 54.0 } else { 22.0 };
+        let tx = if self.one_pane(ui.ctx()) && crate::window::only().is_none() { let br = egui::Rect::from_min_size(pos2(hr.left() + 8.0, hr.top() + 14.0), vec2(40.0, 40.0)); ui.allocate_ui_at_rect(br, |ui| if ui::icon_button(ui, &t, "back", "All chats", Kind::Text, true).clicked() { self.sel = None; self.newc = false; }); 54.0 } else { 22.0 };
         ui::fit_text(ui.painter(), pos2(hr.left() + tx, hr.top() + 26.0), egui::Align2::LEFT_CENTER, &if title.is_empty() { "Chat".to_string() } else { title.clone() }, ui::medium(18.0), t.on_surface, hr.width() - 208.0 - tx);
         ui::fit_text(ui.painter(), pos2(hr.left() + tx, hr.top() + 50.0), egui::Align2::LEFT_CENTER, &sub, egui::FontId::proportional(13.0), t.on_variant, hr.width() - 208.0 - tx);
         let ir = egui::Rect::from_min_size(pos2(hr.right() - 212.0, hr.top() + 14.0), vec2(204.0, 40.0));
@@ -266,13 +266,14 @@ impl App {
             if ui::icon_text(ui, &t, "panel_right", "Details", self.panel).on_hover_text("The plan, what changed, tools and cost").clicked() { self.panel = !self.panel; }
             let more = ui::icon_text(ui, &t, "more", "More", false);
             if self.form.remove("chatmenu_open").is_some() { ui.memory_mut(|m| m.open_popup(Id::new("chatmenu"))); }
-            let mut it = vec![(if pinned { "pin_off|Unpin this chat".to_string() } else { "pin|Pin this chat".to_string() }, false), ("pencil|Rename or label…".to_string(), false), ("copy|Copy the conversation".to_string(), false), ("file|Save as Markdown".to_string(), false), ("trash|Delete".to_string(), false)]; if busy { it.push(("stop|Stop Claude".to_string(), false)); }
-            if let Some(i) = ui::popup_menu(ui, &t, Id::new("chatmenu"), &more, &it) { match i {
+            let mut it = vec![(if pinned { "pin_off|Unpin this chat".to_string() } else { "pin|Pin this chat".to_string() }, false), ("pencil|Rename or label…".to_string(), false), ("copy|Copy the conversation".to_string(), false), ("file|Save as Markdown".to_string(), false)]; let alone = crate::window::only().is_some(); if !alone { it.push(("external_link|Open in its own window".to_string(), false)); } it.push(("trash|Delete".to_string(), false)); if busy { it.push(("stop|Stop Claude".to_string(), false)); }
+            if let Some(i) = ui::popup_menu(ui, &t, Id::new("chatmenu"), &more, &it) { match if alone && i >= 4 { i + 1 } else { i } {
                 0 => self.api.pin(id.to_string(), !pinned),
                 1 => { self.rename_id = Some(id.to_string()); self.form.insert("rename".into(), title.clone()); }
                 2 => { let txt: String = self.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.get(id).map(|m| m.iter().filter(|x| x.role == "user" || x.role == "assistant").map(|x| format!("{}: {}", if x.role == "user" { "You" } else { "Claude" }, x.text)).collect::<Vec<_>>().join("\n\n")).unwrap_or_default(); ui.ctx().copy_text(txt); self.api.toast("Conversation copied."); }
                 3 => self.export_chat_md(id, ui.ctx()),
-                4 => self.delete_chat(id),
+                4 => self.open_window(id),
+                5 => self.delete_chat(id),
                 _ => self.api.stop(id.to_string()) } }
         })); }
         ui.painter().line_segment([pos2(hr.left(), hr.bottom()), pos2(hr.right(), hr.bottom())], egui::Stroke::new(1.0, t.outline_variant));
