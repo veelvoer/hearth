@@ -217,6 +217,17 @@ def glass():   # the glass bar: it works like before, and is filmed moving
         t('Home'); film(f'g-{mode}-scroll', lambda: (swipe(), swipe(), swipe(False)), 9); shot(f'g3-{mode}-scrolled')
         t('History'); shot(f'g4-{mode}-history'); t('Settings'); shot(f'g5-{mode}-settings'); check(f'a tap opens a place ({mode})', bool(find('Look and feel')))
         x, y = P['Chats']; sh('shell', 'input', 'swipe', str(x), str(y), str(x), str(y - int(H * .4)), '500'); time.sleep(1); check(f'a finger that leaves the bar chooses nothing ({mode})', bool(find('Look and feel')))
+    SIGN = {'Chats': 'Fix login form', 'Home': 'This week', 'History': 'Costliest', 'Settings': 'Look and feel'}   # words that only that page has
+    def at(n): return see(SIGN[n], 6, False)
+    missed = []
+    for i, n in enumerate(('Home', 'Chats', 'Settings', 'Home', 'History', 'Chats', 'History', 'Home', 'Settings', 'Chats', 'Settings', 'History')):
+        x, y = place(n); sh('shell', 'input', 'tap', str(x), str(y))
+        if not at(n): missed.append((i, n))
+    print('missed taps:', missed); check('no tap is missed', not missed)
+    x, y = place('Chats'); sh('shell', 'input', 'swipe', str(x), str(y), str(x), str(y - int(H * .4)), '400'); x, y = place('Home'); sh('shell', 'input', 'tap', str(x), str(y)); check('a tap right after a slide that was given up works', at('Home'))
+    x, y = place('Settings'); sh('shell', 'input', 'swipe', str(x), str(y), str(x + 6), str(y), '900'); check('pressing long on a place opens it', at('Settings'))
+    for m in ('yes', 'no'): sh('shell', 'cmd', 'uimode', 'night', m); time.sleep(8); n = 'Chats' if m == 'yes' else 'History'; x, y = place(n); sh('shell', 'input', 'tap', str(x), str(y)); check(f'a tap after changing dark and light works ({n})', at(n))
+    x, y = place('Home'); subprocess.run(['adb', 'shell', f'input tap {x} {y}; input tap {place("Settings")[0]} {y}; input tap {x} {y}']); check('three quick taps end at the last one', at('Home'))
     def drawn(): return int(re.search(r'Total frames rendered: (\d+)', sh('shell', 'dumpsys', 'gfxinfo', PKG).decode('utf8', 'replace')).group(1))
     t('Home'); time.sleep(4); a = drawn(); time.sleep(5); b = drawn(); print('drawn while nothing happens:', b - a); check('the glass rests when nothing moves', b - a <= 5)
     check('a screen reader finds the four places', all(any(n in (x['desc'], x['text']) for x in dump()) for n in P))
