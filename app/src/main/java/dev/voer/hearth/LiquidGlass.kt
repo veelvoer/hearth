@@ -252,7 +252,7 @@ fun LiquidBar(items: List<Pair<String, String>>, selected: Int, onSelect: (Int) 
             ink.renderEffect = inkBend.effect(span, lr, zoom, 12.dp.toPx(), 2.4f.dp.toPx() * lift.coerceAtMost(1f))
             fall(box, lr, dark, .55f * lift.coerceAtMost(1f))
             translate(box.left, box.top) { if (canBend) { drawLayer(drop); drawLayer(ink) } else clipPath(pill(Rect(Offset.Zero, box.size), lr)) { drawLayer(drop); drawLayer(ink) } }
-            rim(box, lr, dark, lift.coerceIn(0f, 1f))   // lifted it is a drop of glass, at rest a quiet mark without a line
+            rim(box, lr, dark, max(lift.coerceIn(0f, 1f), if (dark && !Fx.m3) .8f else 0f))   // lifted it is a drop of glass; at rest a quiet mark without a line (dark Hearth look: the hairline of a card, or it cannot be seen)
         }) {
         places(false, Modifier)
         places(true, Modifier.clearAndSetSemantics {}.drawWithContent { chosen.record { this@drawWithContent.drawContent() } })
