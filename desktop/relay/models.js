@@ -24,6 +24,7 @@ const EFFORTS = [
   { id: 'high', name: 'High' },
   { id: 'xhigh', name: 'Extra high', note: 'Best for most coding' },
   { id: 'max', name: 'Max', note: 'Hardest problems, most usage' },
+  { id: 'ultracode', name: 'Ultracode', note: 'Extra high, and several Claudes work together on big tasks. Uses much more' },
 ];
 /** What the "fable" alias means: the CLI does not know it yet. */
 const FABLE_LATEST = 'claude-fable-5-2';

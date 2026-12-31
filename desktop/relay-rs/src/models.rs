@@ -11,7 +11,7 @@ pub const FAMILIES: [(&str, &str, &str, &[(&str, &str, &str)]); 4] = [
     ("sonnet", "Sonnet", "Fast, good for everyday coding", &[("claude-sonnet-5-6", "Sonnet 5.6", ""), ("claude-sonnet-5-5", "Sonnet 5.5", ""), ("claude-sonnet-5", "Sonnet 5", ""), ("claude-sonnet-4-6", "Sonnet 4.6", "")]),
     ("haiku", "Haiku", "Fastest and lightest", &[("claude-haiku-5-5", "Haiku 5.5", ""), ("claude-haiku-4-5", "Haiku 4.5", "")]),
 ];
-pub const EFFORTS: [(&str, &str, &str); 6] = [("", "Default", ""), ("low", "Low", "Quick answers, least usage"), ("medium", "Medium", ""), ("high", "High", ""), ("xhigh", "Extra high", "Best for most coding"), ("max", "Max", "Hardest problems, most usage")];
+pub const EFFORTS: [(&str, &str, &str); 7] = [("", "Default", ""), ("low", "Low", "Quick answers, least usage"), ("medium", "Medium", ""), ("high", "High", ""), ("xhigh", "Extra high", "Best for most coding"), ("max", "Max", "Hardest problems, most usage"), ("ultracode", "Ultracode", "Extra high, and several Claudes work together on big tasks. Uses much more")];
 /// What the "fable" alias means: the CLI does not know it yet.
 pub const FABLE_LATEST: &str = "claude-fable-5-2";
 

@@ -162,7 +162,8 @@ object Store {
     fun chatModel(c: Context, sid: String): String = chatGet(c, "cmodel", sid)
     fun setChatModel(c: Context, sid: String, v: String) = chatPut(c, "cmodel", sid, v)
     fun chatEffort(c: Context, sid: String): String = chatGet(c, "ceffort", sid)
-    fun setChatEffort(c: Context, sid: String, v: String) = chatPut(c, "ceffort", sid, v)
+    /** Ultracode uses a lot more, so it stays with the chat you chose it for: the next new chat starts on Extra high. */
+    fun setChatEffort(c: Context, sid: String, v: String) { chatPut(c, "ceffort", sid, v); if (v == "ultracode" && sid.isNotEmpty()) sp(c).edit().putString("ceffort", "xhigh").apply() }
     fun hasChatPrefs(c: Context, sid: String) = sp(c).contains(chatKey("cmode", sid))
     fun saveChatPrefs(c: Context, sid: String, mode: String, model: String, effort: String) { setChatMode(c, sid, mode); setChatModel(c, sid, model); setChatEffort(c, sid, effort) }
     fun themeSystem(c: Context) = sp(c).getBoolean("themesys", false)

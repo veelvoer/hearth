@@ -167,6 +167,17 @@ private fun EffortRow(efforts: List<ModelOpt>, value: String, onPick: (String) -
     }
 }
 
+/** Ultracode, a button of its own under the levels (seven do not fit next to each other). Off goes back to Extra high, the level it works at. */
+@Composable
+private fun UltraRow(on: Boolean, onPick: (Boolean) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Box(Modifier.padding(top = 6.dp).fillMaxWidth().height(48.dp).clip(Rounded(24.dp)).background(if (on) cs.primary else if (Fx.m3) cs.surfaceContainerHigh else cs.surfaceVariant)
+        .semantics { contentDescription = "Effort Ultracode"; selected = on }
+        .clickable(role = androidx.compose.ui.semantics.Role.Switch) { onPick(!on) }, contentAlignment = Alignment.Center) {
+        Text("Ultracode", style = T.label, color = if (on) cs.onPrimary else cs.onSurfaceVariant, maxLines = 1)
+    }
+}
+
 /** One sheet for the permission mode ([top]), model, effort and the chat's other options ([more]); the same in a chat and in a new chat. [showModel] is false for talk chats (they have no model choice). [last]: the model of the last answer. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -208,7 +219,8 @@ fun ModelSheet(m: Machine, model: String, effort: String, showModel: Boolean, la
                     }
                 }
                 Txt("Effort", T.h2, color = cs.onSurface, modifier = Modifier.padding(start = 4.dp, top = 24.dp, bottom = 10.dp))
-                EffortRow(cat.efforts, effort, onEffort)
+                EffortRow(cat.efforts.filter { it.id != "ultracode" }, effort, onEffort)
+                if (cat.efforts.any { it.id == "ultracode" }) UltraRow(effort == "ultracode") { onEffort(if (it) "ultracode" else "xhigh") }   // only when the computer knows it
                 val e = cat.efforts.firstOrNull { it.id == effort }
                 Txt(if (e == null) effort else if (e.note.isNotBlank()) e.name + ": " + e.note else e.name, T.small, muted = true, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
                 Spacer(Modifier.height(20.dp))

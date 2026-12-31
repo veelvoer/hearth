@@ -37,11 +37,13 @@ const start = async (tok, extra) => { try { fs.unlinkSync(LOG); } catch { /* non
   ok('2 the aliases start with the default', c.aliases && c.aliases.map((a) => a.id).join() === ',opus,sonnet,haiku,fable' && c.aliases[0].name === 'Default');
   const fam = (f) => (c.families || []).find((x) => x.family === f) || { models: [] };
   ok('3 every family lists exact models, older ones too', ['fable', 'opus', 'sonnet', 'haiku'].every((f) => fam(f).models.length > 0 && fam(f).name && fam(f).note) && fam('opus').models.some((m) => m.id === 'claude-opus-4-5' && m.note) && fam('fable').models[0].id === 'claude-fable-5-2');
-  ok('4 the efforts go from default to max', c.efforts && c.efforts.map((e) => e.id).join() === ',low,medium,high,xhigh,max' && c.efforts.find((e) => e.id === 'xhigh').name === 'Extra high');
+  ok('4 the efforts go from default to ultracode', c.efforts && c.efforts.map((e) => e.id).join() === ',low,medium,high,xhigh,max,ultracode' && c.efforts.find((e) => e.id === 'xhigh').name === 'Extra high');
   ok('5 a model an old chat used is offered under extra', (c.extra || []).some((x) => x.id === 'claude-sonnet-3-9' && x.name === 'Sonnet 3.9'), JSON.stringify(c.extra));
   ok('6 a guest key cannot read it', (await req('GET', '/models', 'share.abcd.abcdefghijklmnop')).code === 401);
   let a = await start(tok, { model: 'claude-opus-4-7', effort: 'xhigh' });
   ok('7 a new chat starts on an exact older model', / --model claude-opus-4-7( |$)/.test(a) && / --effort xhigh( |$)/.test(a), a.slice(0, 200));
+  a = await start(tok, { model: 'opus', effort: 'ultracode' });
+  ok('7b ultracode reaches Claude Code', / --effort ultracode( |$)/.test(a), a.slice(0, 200));
   a = await start(tok, { model: 'fable' });
   ok('8 the fable alias means the newest Fable', / --model claude-fable-5-2( |$)/.test(a), a.slice(0, 200));
   a = await start(tok, { model: 'x; rm -rf /', effort: 'huge' });

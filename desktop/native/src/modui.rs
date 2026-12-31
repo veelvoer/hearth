@@ -126,7 +126,7 @@ impl App {
             Action::Toast(t) => api.toast(t),
             Action::Tab(n) => if let Some(t) = tab_of(&n) { self.tab = t; },
             Action::Chat(c) => { self.tab = Tab::Chats; self.mod_page = None; self.open(&c); }
-            Action::NewChat(cwd) => { self.tab = Tab::Chats; self.mod_page = None; self.newc = true; self.sel = None; if !cwd.is_empty() { self.new_cwd = cwd; } }
+            Action::NewChat(cwd) => { self.calm_effort(); self.tab = Tab::Chats; self.mod_page = None; self.newc = true; self.sel = None; if !cwd.is_empty() { self.new_cwd = cwd; } }
             Action::Page(p) => self.mod_page = if p.is_empty() { None } else { Some((id.to_string(), p)) },
             Action::Composer(t) => { self.composer = t; self.tab = Tab::Chats; }
             Action::Send(t) => { self.tab = Tab::Chats; self.composer = t; let cid = self.sel.clone().unwrap_or_default(); let busy = !cid.is_empty() && self.is_busy(&cid); self.submit(&cid, busy); }

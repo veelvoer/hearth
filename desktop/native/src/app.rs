@@ -247,7 +247,9 @@ impl App {
 
 // ───────────────────────── the places, always at the left ─────────────────────────
 impl App {
-    pub fn start_new_chat(&mut self) { self.tab = Tab::Chats; self.mod_page = None; self.move_draft("new"); self.newc = true; self.following = false; self.sel = None; self.form.remove("fresh_from"); self.form.remove("find"); self.api.ctx.memory_mut(|m| m.request_focus(Id::new("composer_in"))); *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = String::new(); }
+    /// Ultracode uses a lot more, so it stays with the chat you chose it for: a new chat starts on Extra high.
+    pub fn calm_effort(&mut self) { if self.effort == "ultracode" { self.effort = "xhigh".into(); } }
+    pub fn start_new_chat(&mut self) { self.calm_effort(); self.tab = Tab::Chats; self.mod_page = None; self.move_draft("new"); self.newc = true; self.following = false; self.sel = None; self.form.remove("fresh_from"); self.form.remove("find"); self.api.ctx.memory_mut(|m| m.request_focus(Id::new("composer_in"))); *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = String::new(); }
 
     /// A narrow window shows the list or the chat, not both squeezed together. "Chats" (or the arrow in the chat) goes back to the list.
     pub fn one_pane(&self, ctx: &egui::Context) -> bool { ctx.screen_rect().width() < 740.0 }
