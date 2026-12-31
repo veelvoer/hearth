@@ -121,16 +121,15 @@ fun Modifier.panel(shape: androidx.compose.ui.graphics.Shape): Modifier {
     } else this.clip(shape).background(cs.surfaceVariant).border(BorderStroke(1.dp, cs.outline), shape)
 }
 
-/** The soft colored glow behind everything that makes the glass read as glass. */
+/** The soft warm glow behind everything that makes the glass read as glass. */
 @Composable
 fun Modifier.glow(): Modifier {
     val cs = MaterialTheme.colorScheme
     if (Fx.m3 || !Fx.glass || systemColors()) return this.background(cs.background)
     val dark = cs.background.luminance() < .5f
-    val a = if (dark) .20f else .24f
+    val a = if (dark) .13f else .16f
     return this.background(cs.background).drawBehind {
         drawRect(androidx.compose.ui.graphics.Brush.radialGradient(listOf(cs.primary.copy(alpha = a), Color.Transparent), Offset(size.width * .05f, size.height * -.02f), size.width * 1.0f))
-        drawRect(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0xFF6A9BCC).copy(alpha = a * .8f), Color.Transparent), Offset(size.width * 1.0f, size.height * .15f), size.width * .9f))
         drawRect(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0xFFD9A441).copy(alpha = a * .8f), Color.Transparent), Offset(size.width * .6f, size.height * 1.05f), size.width * 1.0f))
     }
 }

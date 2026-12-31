@@ -76,11 +76,16 @@ private class Bender {
 
 private fun pill(r: Rect, radius: Float) = Path().apply { addRoundRect(RoundRect(r, CornerRadius(radius))) }
 
-/** The light on the edge of the glass: strongest at the top left and the bottom right, almost gone in between. */
+/** The glass is made of the app's own colours: the surface of the dock in Material 3, that of a card in the Hearth look (whose scheme has no container shades: those would be Android's purple greys). */
+@Composable
+private fun glassTint(dark: Boolean): Color { val cs = MaterialTheme.colorScheme; return if (!Fx.m3) cs.surfaceVariant else if (dark) cs.surfaceContainerHigh else cs.surfaceContainerLow }
+
+/** The light on the edge of the glass: a glint at the top left and the bottom right. In between it is as faint as the edge of a card: gone in Material 3, a hairline in the Hearth look. */
 private fun DrawScope.rim(r: Rect, radius: Float, dark: Boolean, a: Float) {
+    if (a <= 0f) return
     val w = 1.dp.toPx(); val i = r.deflate(w / 2)
-    val hi = Color.White.copy(alpha = (if (dark) .62f else .95f) * a); val lo = Color.White.copy(alpha = (if (dark) .16f else .45f) * a)
-    if (!dark) drawRoundRect(Color.Black.copy(alpha = .10f * a), r.topLeft, r.size, CornerRadius(radius), style = Stroke(w))   // on a white page white light alone cannot be seen
+    val hi = Color.White.copy(alpha = (if (dark) (if (Fx.m3) .20f else .26f) else .90f) * a); val lo = Color.White.copy(alpha = (if (dark) (if (Fx.m3) .02f else .10f) else .40f) * a)
+    if (!dark) drawRoundRect(Color.Black.copy(alpha = .05f * a), r.topLeft, r.size, CornerRadius(radius), style = Stroke(w))   // on a white page white light alone cannot be seen
     drawRoundRect(Brush.linearGradient(0f to hi, .32f to lo, .68f to lo, 1f to hi.copy(alpha = hi.alpha * .85f), start = r.topLeft, end = r.bottomRight), i.topLeft, i.size, CornerRadius(radius - w / 2), style = Stroke(w))
 }
 
@@ -91,7 +96,7 @@ private fun DrawScope.fall(r: Rect, radius: Float, dark: Boolean, a: Float) {
     clipPath(pill(r, radius), ClipOp.Difference) { drawContext.canvas.nativeCanvas.drawRoundRect(r.left, r.top, r.right, r.bottom, radius, radius, p) }
 }
 
-private val VIVID = Paint().apply { colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.45f) }) }
+private val VIVID = Paint().apply { colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.2f) }) }
 
 /** The page behind this piece of glass (and [m] px around it), blurred. */
 private fun DrawScope.behind(into: GraphicsLayer, b: Backdrop?, me: LayoutCoordinates?, m: Float, page: Color, blur: Float) {
@@ -108,12 +113,12 @@ private fun DrawScope.behind(into: GraphicsLayer, b: Backdrop?, me: LayoutCoordi
 /** What the glass itself adds: a thin veil in the colour of the surface, so words on it can always be read. [solid] 1 = no glass, just the surface. */
 private fun DrawScope.veil(tint: Color, dark: Boolean, solid: Float) {
     fun a(glass: Float, full: Float) = glass + (full - glass) * solid
-    drawRect(Brush.verticalGradient(listOf(tint.copy(alpha = a(if (dark) .50f else .58f, .95f)), tint.copy(alpha = a(if (dark) .40f else .46f, .92f)))))
+    drawRect(Brush.verticalGradient(listOf(tint.copy(alpha = a(if (dark) .68f else .72f, .95f)), tint.copy(alpha = a(if (dark) .58f else .62f, .92f)))))
 }
 
-/** The page ends a little under the floating bar: it fades away there, or the last line would be cut through its letters. The glass still sees the whole page. */
+/** The page ends a little under the floating bar: it fades away behind the bar, or a line of words would stick out below it, cut through its letters. The glass still sees the whole page. */
 fun Modifier.fadeUnderBar(): Modifier = this.then(Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)).drawWithContent {
-    drawContent(); val h = 26.dp.toPx(); drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - h, endY = size.height), Offset(0f, size.height - h), Size(size.width, h), blendMode = BlendMode.DstIn)
+    drawContent(); val h = 68.dp.toPx(); drawRect(Brush.verticalGradient(0f to Color.Black, .8f to Color.Transparent, startY = size.height - h, endY = size.height), Offset(0f, size.height - h), Size(size.width, h), blendMode = BlendMode.DstIn)
 }
 
 /** A round button of the same glass (New chat). */
@@ -126,7 +131,7 @@ fun LiquidButton(tint: Color, modifier: Modifier = Modifier, motion: () -> Float
         b?.tick?.intValue; motion()
         val m = 24.dp.toPx(); val r = Rect(Offset.Zero, size); val rad = size.minDimension / 2 * PhoneMods.roundness.coerceAtMost(1f)
         behind(back, b, me, m, page, 9.dp.toPx())
-        glass.record { translate(-m, -m) { drawLayer(back) }; veil(tint, dark, max(solid, if (canBlur) 0f else 1f)) }
+        glass.record { translate(-m, -m) { drawLayer(back) }; veil(tint, dark, max(solid, if (canBlur) .7f else 1f)) }
         glass.renderEffect = bender.effect(size, rad, 1f, 14.dp.toPx(), 6.5f.dp.toPx())
         fall(r, rad, dark, 1f)
         if (canBend) drawLayer(glass) else clipPath(pill(r, rad)) { drawLayer(glass) }
@@ -160,7 +165,7 @@ private class Lens {
 @Composable
 fun LiquidBar(items: List<Pair<String, String>>, selected: Int, onSelect: (Int) -> Unit, itemW: Dp, nameSize: TextUnit, modifier: Modifier = Modifier, motion: () -> Float = { 0f }, solid: Float = 0f) {
     val b = LocalBackdrop.current; val cs = MaterialTheme.colorScheme; val dark = cs.surface.luminance() < .5f; val page = cs.background
-    val tint = if (dark) cs.surfaceContainerHigh else cs.surfaceContainerLowest; val glow = cs.primary
+    val tint = glassTint(dark); val mark = softFill()   // the lens at rest is the app's own colour for what is chosen
     val hap = LocalHapticFeedback.current; val density = LocalDensity.current
     val back = rememberGraphicsLayer(); val bar = rememberGraphicsLayer(); val chosen = rememberGraphicsLayer(); val drop = rememberGraphicsLayer(); val ink = rememberGraphicsLayer()
     val barBend = remember { Bender() }; val dropBend = remember { Bender() }; val inkBend = remember { Bender() }
@@ -240,14 +245,14 @@ fun LiquidBar(items: List<Pair<String, String>>, selected: Int, onSelect: (Int) 
             val lr = min(box.width, box.height) / 2 * round; val zoom = 1.03f + .11f * lift
             val whole = IntSize(box.width.roundToInt().coerceAtLeast(1), box.height.roundToInt().coerceAtLeast(1)); val span = Size(whole.width.toFloat(), whole.height.toFloat())
             fun zoomed(d: DrawScope, what: DrawScope.() -> Unit) = if (canBend) d.what() else d.withTransform({ scale(zoom, zoom, Offset(d.size.width / 2, d.size.height / 2)) }) { what() }
-            drop.record(size = whole) { zoomed(this) { translate(-box.left - m, -box.top - m) { drawLayer(back) } }; veil(tint, dark, full); drawRect(if (dark) Color.White.copy(alpha = .11f) else glow.copy(alpha = .09f)) }
+            drop.record(size = whole) { zoomed(this) { translate(-box.left - m, -box.top - m) { drawLayer(back) } }; veil(tint, dark, full); drawRect(mark.copy(alpha = .85f - .45f * lift.coerceAtMost(1f))) }
             drop.renderEffect = dropBend.effect(span, lr, zoom, 15.dp.toPx(), 7.dp.toPx())
             // the icons and words bend only a little, and only while the lens is lifted: strongly bent letters look torn, and at rest they have to be sharp
             ink.record(size = whole) { zoomed(this) { translate(-box.left, -box.top) { drawLayer(chosen) } } }
             ink.renderEffect = inkBend.effect(span, lr, zoom, 12.dp.toPx(), 2.4f.dp.toPx() * lift.coerceAtMost(1f))
             fall(box, lr, dark, .55f * lift.coerceAtMost(1f))
             translate(box.left, box.top) { if (canBend) { drawLayer(drop); drawLayer(ink) } else clipPath(pill(Rect(Offset.Zero, box.size), lr)) { drawLayer(drop); drawLayer(ink) } }
-            rim(box, lr, dark, .55f + .45f * lift.coerceAtMost(1f))
+            rim(box, lr, dark, lift.coerceIn(0f, 1f))   // lifted it is a drop of glass, at rest a quiet mark without a line
         }) {
         places(false, Modifier)
         places(true, Modifier.clearAndSetSemantics {}.drawWithContent { chosen.record { this@drawWithContent.drawContent() } })

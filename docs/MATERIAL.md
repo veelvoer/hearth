@@ -15,7 +15,7 @@ Phone and desktop follow this. When in doubt: leave it out.
 - Motion on the desktop is calmer, because you sit close to it and read: a page or menu fades in once over 8 px (0.18 s), a marker glides and stops, a pressed thing sinks by a hair. Nothing overshoots, scales or arrives one by one. Words never move because you point at them. A height that is measured is settled in the same frame (`ui::settle`), and what is live looks exactly like what it becomes.
 - The desktop has one bar with the places, always at the left; a narrow window shows the list or the chat.
 
-- Glass (phone, optional): only the floating bar and its add button are glass. One lens, one light (top left to bottom right), one movement: lift, stretch, glide, settle. Words and icons stay sharp; only the page behind bends. At rest it draws nothing. See LiquidGlass.kt.
+- Glass (phone, optional): only the floating bar and its add button are glass. One lens, one light (top left to bottom right), one movement: lift, stretch, glide, settle. Words and icons stay sharp; only the page behind bends. It is made of the app's own colours: the dock's surface, the "chosen" colour for the lens, no outline, only a glint. At rest the lens is a quiet mark; only while it moves is it clear glass. The page fades away behind the bar. At rest it draws nothing. See LiquidGlass.kt.
 
 **Always**
 - 4.5:1 for text, 3:1 for controls, 48 dp to tap, words on buttons, states in words.
