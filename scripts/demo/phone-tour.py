@@ -217,6 +217,8 @@ def glass():   # the glass bar: it works like before, and is filmed moving
         t('Home'); film(f'g-{mode}-scroll', lambda: (swipe(), swipe(), swipe(False)), 9); shot(f'g3-{mode}-scrolled')
         t('History'); shot(f'g4-{mode}-history'); t('Settings'); shot(f'g5-{mode}-settings'); check(f'a tap opens a place ({mode})', bool(find('Look and feel')))
         x, y = P['Chats']; sh('shell', 'input', 'swipe', str(x), str(y), str(x), str(y - int(H * .4)), '500'); time.sleep(1); check(f'a finger that leaves the bar chooses nothing ({mode})', bool(find('Look and feel')))
+    def drawn(): return int(re.search(r'Total frames rendered: (\d+)', sh('shell', 'dumpsys', 'gfxinfo', PKG).decode('utf8', 'replace')).group(1))
+    t('Home'); time.sleep(4); a = drawn(); time.sleep(5); b = drawn(); print('drawn while nothing happens:', b - a); check('the glass rests when nothing moves', b - a <= 5)
     check('a screen reader finds the four places', all(any(n in (x['desc'], x['text']) for x in dump()) for n in P))
     if find('New chat'): tap('New chat'); time.sleep(1); check('New chat still works', not find('History')); shot('g6-new'); home()
     t('Chats'); tap('Why is the export so slow', False, 2); time.sleep(2); shot('g7-in-chat'); check('the bar is gone in a chat', not find('History')); home(); shot('g8-back')

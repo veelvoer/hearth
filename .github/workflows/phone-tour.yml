@@ -30,7 +30,7 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ contains(github.ref_name, 'api30') && 30 || contains(github.ref_name, 'api32') && 32 || 34 }}   # phone-tour/only-glass-api30-1: on an older Android
           arch: x86_64
           target: google_apis
           profile: pixel_6

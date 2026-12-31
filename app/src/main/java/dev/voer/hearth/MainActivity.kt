@@ -181,7 +181,7 @@ private fun Main() {
         if (!Ui.chatOpen) { LockOfferCard(); if (Ui.tab == 0) OldServerCard() }
         val backdrop = remember { Backdrop() }
         Box(Modifier.weight(1f)) { androidx.compose.runtime.CompositionLocalProvider(LocalBackdrop provides backdrop) {
-            androidx.compose.animation.AnimatedContent(targetState = tab, modifier = if (Fx.glass) Modifier.fillMaxSize().backdropSource(backdrop) else Modifier, label = "tab", transitionSpec = {   // the page slides the way the tab bar moves
+            androidx.compose.animation.AnimatedContent(targetState = tab, modifier = if (Fx.glass) Modifier.fillMaxSize().then(if (Ui.chatOpen) Modifier else Modifier.fadeUnderBar()).backdropSource(backdrop) else Modifier, label = "tab", transitionSpec = {   // the page slides the way the tab bar moves
                 if (!Fx.motion) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
                 else if (Fx.m3) { val d = if (targetState > initialState) 1 else -1   // expressive: the page travels on a spring and settles; the old one sinks back as it leaves
                     (androidx.compose.animation.slideInHorizontally(Spr.slow()) { d * it / 3 } + androidx.compose.animation.fadeIn(Spr.fade()) + androidx.compose.animation.scaleIn(Spr.slow(), initialScale = .97f)) togetherWith

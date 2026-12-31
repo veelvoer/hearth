@@ -111,6 +111,11 @@ private fun DrawScope.veil(tint: Color, dark: Boolean, solid: Float) {
     drawRect(Brush.verticalGradient(listOf(tint.copy(alpha = a(if (dark) .50f else .58f, .95f)), tint.copy(alpha = a(if (dark) .40f else .46f, .92f)))))
 }
 
+/** The page ends a little under the floating bar: it fades away there, or the last line would be cut through its letters. The glass still sees the whole page. */
+fun Modifier.fadeUnderBar(): Modifier = this.then(Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)).drawWithContent {
+    drawContent(); val h = 26.dp.toPx(); drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - h, endY = size.height), Offset(0f, size.height - h), Size(size.width, h), blendMode = BlendMode.DstIn)
+}
+
 /** A round button of the same glass (New chat). */
 @Composable
 fun LiquidButton(tint: Color, modifier: Modifier = Modifier, motion: () -> Float = { 0f }, solid: Float = 0f) {
