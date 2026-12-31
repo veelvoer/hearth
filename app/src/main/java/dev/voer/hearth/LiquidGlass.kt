@@ -57,7 +57,7 @@ half4 main(float2 c) {
     float2 n = float2(edge(p + float2(1, 0), h, radius) - edge(p - float2(1, 0), h, radius), edge(p + float2(0, 1), h, radius) - edge(p - float2(0, 1), h, radius));
     n = n / max(length(n), 0.001);
     float t = clamp(1.0 + d / band, 0.0, 1.0);
-    float2 s = p / zoom - n * (1.0 - sqrt(max(1.0 - t * t, 0.0))) * bend;
+    float2 s = p / zoom - n * t * t * bend;   // with bend at most half of band this only stretches the picture at the edge; more would fold it back and show pieces of letters twice
     return img.eval(clamp(s + h, float2(0.5), size - 0.5)) * half(clamp(0.5 - d, 0.0, 1.0));
 }"""
 
@@ -120,9 +120,9 @@ fun LiquidButton(tint: Color, modifier: Modifier = Modifier, motion: () -> Float
     Box(modifier.onPlaced { me = it }.drawBehind {
         b?.tick?.intValue; motion()
         val m = 24.dp.toPx(); val r = Rect(Offset.Zero, size); val rad = size.minDimension / 2 * PhoneMods.roundness.coerceAtMost(1f)
-        behind(back, b, me, m, page, 7.dp.toPx())
+        behind(back, b, me, m, page, 9.dp.toPx())
         glass.record { translate(-m, -m) { drawLayer(back) }; veil(tint, dark, max(solid, if (canBlur) 0f else 1f)) }
-        glass.renderEffect = bender.effect(size, rad, 1f, 12.dp.toPx(), 10.dp.toPx())
+        glass.renderEffect = bender.effect(size, rad, 1f, 14.dp.toPx(), 6.5f.dp.toPx())
         fall(r, rad, dark, 1f)
         if (canBend) drawLayer(glass) else clipPath(pill(r, rad)) { drawLayer(glass) }
         rim(r, rad, dark, 1f)
@@ -220,9 +220,9 @@ fun LiquidBar(items: List<Pair<String, String>>, selected: Int, onSelect: (Int) 
         .drawWithContent {
             b?.tick?.intValue; motion()
             val m = 28.dp.toPx(); val r = Rect(Offset.Zero, size); val round = PhoneMods.roundness.coerceAtMost(1f); val rad = size.height / 2 * round; val full = max(solid, if (canBlur) 0f else 1f)
-            behind(back, b, me, m, page, 7.dp.toPx())
+            behind(back, b, me, m, page, 9.dp.toPx())
             bar.record { translate(-m, -m) { drawLayer(back) }; veil(tint, dark, full) }
-            bar.renderEffect = barBend.effect(size, rad, 1f, 14.dp.toPx(), 12.dp.toPx())
+            bar.renderEffect = barBend.effect(size, rad, 1f, 16.dp.toPx(), 7.5f.dp.toPx())
             fall(r, rad, dark, 1f)
             if (canBend) drawLayer(bar) else clipPath(pill(r, rad)) { drawLayer(bar) }
             rim(r, rad, dark, 1f)
@@ -242,7 +242,7 @@ fun LiquidBar(items: List<Pair<String, String>>, selected: Int, onSelect: (Int) 
                 }
                 if (canBend) inside() else withTransform({ scale(zoom, zoom, Offset(size.width / 2, size.height / 2)) }) { inside() }
             }
-            drop.renderEffect = dropBend.effect(Size(drop.size.width.toFloat(), drop.size.height.toFloat()), lr, zoom, 13.dp.toPx(), (6 + 8 * lift).dp.toPx())
+            drop.renderEffect = dropBend.effect(Size(drop.size.width.toFloat(), drop.size.height.toFloat()), lr, zoom, 15.dp.toPx(), (3f + 4f * lift.coerceAtMost(1f)).dp.toPx())
             fall(box, lr, dark, .55f * lift.coerceAtMost(1f))
             translate(box.left, box.top) { if (canBend) drawLayer(drop) else clipPath(pill(Rect(Offset.Zero, box.size), lr)) { drawLayer(drop) } }
             rim(box, lr, dark, .55f + .45f * lift.coerceAtMost(1f))
