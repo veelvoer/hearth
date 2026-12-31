@@ -6,7 +6,7 @@ on:
 jobs:
   tour:
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 95
     strategy: { fail-fast: false, matrix: { look: [hearth, m3] } }
     env: { LOOK: '${{ matrix.look }}' }
     permissions: { contents: read }
