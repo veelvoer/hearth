@@ -157,8 +157,8 @@ fun LiquidBar(items: List<Pair<String, String>>, selected: Int, onSelect: (Int) 
     val b = LocalBackdrop.current; val cs = MaterialTheme.colorScheme; val dark = cs.surface.luminance() < .5f; val page = cs.background
     val tint = if (dark) cs.surfaceContainerHigh else cs.surfaceContainerLowest; val glow = cs.primary
     val hap = LocalHapticFeedback.current; val density = LocalDensity.current
-    val back = rememberGraphicsLayer(); val bar = rememberGraphicsLayer(); val chosen = rememberGraphicsLayer(); val drop = rememberGraphicsLayer()
-    val barBend = remember { Bender() }; val dropBend = remember { Bender() }
+    val back = rememberGraphicsLayer(); val bar = rememberGraphicsLayer(); val chosen = rememberGraphicsLayer(); val drop = rememberGraphicsLayer(); val ink = rememberGraphicsLayer()
+    val barBend = remember { Bender() }; val dropBend = remember { Bender() }; val inkBend = remember { Bender() }
     var me by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val cell = with(density) { itemW.toPx() }; val pad = with(density) { 4.dp.toPx() }; val n = items.size
     val at by rememberUpdatedState(selected); val pick by rememberUpdatedState(onSelect)
@@ -184,14 +184,14 @@ fun LiquidBar(items: List<Pair<String, String>>, selected: Int, onSelect: (Int) 
 
     @Composable fun places(on: Boolean, m: Modifier) = Row(m.fillMaxSize().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         items.forEachIndexed { i, (label, glyph) ->
-            val ink = if (on) cs.primary else cs.onSurface.copy(alpha = .86f)
+            val tone = if (on) cs.primary else cs.onSurface.copy(alpha = .86f)
             Column(Modifier.width(itemW).fillMaxHeight().then(if (on) Modifier else Modifier
                 .onKeyEvent { if (it.type == KeyEventType.KeyUp && (it.key == Key.Enter || it.key == Key.DirectionCenter || it.key == Key.Spacebar)) { choose(i); true } else false }.focusable()
                 .semantics(mergeDescendants = true) { contentDescription = label; this.selected = selected == i; role = Role.Tab; onClick { choose(i); true } }),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                if (on) SolidGlyph(glyph, 24.dp, ink) else Glyph(glyph, 24.dp, ink)
+                if (on) SolidGlyph(glyph, 24.dp, tone) else Glyph(glyph, 24.dp, tone)
                 Spacer(Modifier.height(1.dp))
-                Txt(label, T.small.copy(fontSize = nameSize, lineHeight = nameSize * 1.25f, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium), color = ink, maxLines = 1)
+                Txt(label, T.small.copy(fontSize = nameSize, lineHeight = nameSize * 1.25f, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium), color = tone, maxLines = 1)
             }
         }
     }
@@ -233,18 +233,15 @@ fun LiquidBar(items: List<Pair<String, String>>, selected: Int, onSelect: (Int) 
             val half = cell / 2 * (1f + .10f * lift); val h = (size.height - 10.dp.toPx()) + 15.dp.toPx() * lift
             val box = Rect(max(min(lead, follow) - half, -3.dp.toPx()), size.height / 2 - h / 2, min(max(lead, follow) + half, size.width + 3.dp.toPx()), size.height / 2 + h / 2)
             val lr = min(box.width, box.height) / 2 * round; val zoom = 1.03f + .11f * lift
-            drop.record(size = IntSize(box.width.roundToInt().coerceAtLeast(1), box.height.roundToInt().coerceAtLeast(1))) {
-                val inside: DrawScope.() -> Unit = {
-                    translate(-box.left - m, -box.top - m) { drawLayer(back) }
-                    veil(tint, dark, full)
-                    drawRect(if (dark) Color.White.copy(alpha = .11f) else glow.copy(alpha = .09f))
-                    translate(-box.left, -box.top) { drawLayer(chosen) }
-                }
-                if (canBend) inside() else withTransform({ scale(zoom, zoom, Offset(size.width / 2, size.height / 2)) }) { inside() }
-            }
-            drop.renderEffect = dropBend.effect(Size(drop.size.width.toFloat(), drop.size.height.toFloat()), lr, zoom, 15.dp.toPx(), (3f + 4f * lift.coerceAtMost(1f)).dp.toPx())
+            val whole = IntSize(box.width.roundToInt().coerceAtLeast(1), box.height.roundToInt().coerceAtLeast(1)); val span = Size(whole.width.toFloat(), whole.height.toFloat())
+            fun zoomed(d: DrawScope, what: DrawScope.() -> Unit) = if (canBend) d.what() else d.withTransform({ scale(zoom, zoom, Offset(d.size.width / 2, d.size.height / 2)) }) { what() }
+            drop.record(size = whole) { zoomed(this) { translate(-box.left - m, -box.top - m) { drawLayer(back) } }; veil(tint, dark, full); drawRect(if (dark) Color.White.copy(alpha = .11f) else glow.copy(alpha = .09f)) }
+            drop.renderEffect = dropBend.effect(span, lr, zoom, 15.dp.toPx(), 7.dp.toPx())
+            // the icons and words bend only a little, and only while the lens is lifted: strongly bent letters look torn, and at rest they have to be sharp
+            ink.record(size = whole) { zoomed(this) { translate(-box.left, -box.top) { drawLayer(chosen) } } }
+            ink.renderEffect = inkBend.effect(span, lr, zoom, 12.dp.toPx(), 2.4f.dp.toPx() * lift.coerceAtMost(1f))
             fall(box, lr, dark, .55f * lift.coerceAtMost(1f))
-            translate(box.left, box.top) { if (canBend) drawLayer(drop) else clipPath(pill(Rect(Offset.Zero, box.size), lr)) { drawLayer(drop) } }
+            translate(box.left, box.top) { if (canBend) { drawLayer(drop); drawLayer(ink) } else clipPath(pill(Rect(Offset.Zero, box.size), lr)) { drawLayer(drop); drawLayer(ink) } }
             rim(box, lr, dark, .55f + .45f * lift.coerceAtMost(1f))
         }) {
         places(false, Modifier)
