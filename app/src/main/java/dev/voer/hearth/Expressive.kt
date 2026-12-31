@@ -283,78 +283,20 @@ fun SwipeRow(start: SwipeAction?, end: SwipeAction?, shape: Shape, modifier: Mod
 }
 
 /**
- * Frosted glass for the dock, done the way Android's own blur works: the page draws itself into a layer once per frame
- * ([backdropSource]), and the dock draws that same layer again behind itself, blurred by the GPU ([frostedGlass]).
+ * Glass for the dock, done the way Android's own blur works: the page draws itself into a layer once per frame
+ * ([backdropSource]), and the dock draws that same layer again behind itself, blurred and bent by the GPU (LiquidGlass.kt).
  * Android 12 and newer; older phones get a slightly more opaque tint instead.
  */
-class Backdrop { var layer: androidx.compose.ui.graphics.layer.GraphicsLayer? = null; var coords: androidx.compose.ui.layout.LayoutCoordinates? = null }
+class Backdrop { var layer: androidx.compose.ui.graphics.layer.GraphicsLayer? = null; var coords: androidx.compose.ui.layout.LayoutCoordinates? = null
+    /** Counts the times the page was drawn: glass that reads it is drawn again with it, so it never shows an old picture. */
+    val tick = mutableIntStateOf(0); var drawn = 0 }
 val LocalBackdrop = androidx.compose.runtime.staticCompositionLocalOf<Backdrop?> { null }
 
 fun Modifier.backdropSource(b: Backdrop): Modifier = composed {
     val layer = androidx.compose.ui.graphics.rememberGraphicsLayer()
     b.layer = layer
     this.onPlaced { b.coords = it }
-        .drawWithContent { layer.record { this@drawWithContent.drawContent() }; drawLayer(layer) }
-}
-
-/** More colour in the blurred page, as real frosted glass has (1 = unchanged). */
-private fun saturate(s: Float) = androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(s) }
-
-/**
- * The glass itself: the page behind, blurred and a little more colourful, a light tint of the surface, a hairline edge
- * and light catching its top. Where the page is behind it is worked out at the moment it is drawn, from the real
- * positions (including every animation of the dock), so the blurred picture never lags behind or jumps.
- * [motion] is any value that changes while the glass moves (the dock's slide, the add button's scale): reading it redraws the glass.
- * [settling]: while the dock flies in or out, a plain tint is shown instead (moving glass over a moving page only flickers).
- */
-@Composable
-fun GlassBack(shape: Shape, tint: Color, modifier: Modifier = Modifier, motion: () -> Float = { 0f }, settling: Boolean = false) {
-    val b = LocalBackdrop.current
-    val cs = MaterialTheme.colorScheme
-    val dark = cs.surface.luminance() < .5f
-    var me by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
-    val blurPx = with(LocalDensity.current) { 24.dp.toPx() }
-    val canBlur = android.os.Build.VERSION.SDK_INT >= 31 && b != null
-    // while the dock flies in or out the tint fills up, and thins again when it has landed: a smooth fade, never a jump
-    // between glass and a solid panel (that jump was the flicker at every tab change)
-    val solid by androidx.compose.animation.core.animateFloatAsState(if (settling || !canBlur) 1f else 0f, androidx.compose.animation.core.tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "glass")
-    val paint = remember { androidx.compose.ui.graphics.Paint().apply { colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(saturate(1.6f)) } }
-    Box(modifier.onPlaced { me = it }.clip(shape)) {
-        if (canBlur) Box(Modifier.matchParentSize()
-            .graphicsLayer {
-                renderEffect = androidx.compose.ui.graphics.BlurEffect(blurPx, blurPx, androidx.compose.ui.graphics.TileMode.Clamp)
-                clip = true; this.shape = shape
-            }
-            .drawBehind {
-                motion()   // redraw while the glass moves
-                val l = b?.layer ?: return@drawBehind
-                val src = b.coords ?: return@drawBehind; val mine = me ?: return@drawBehind
-                if (!src.isAttached || !mine.isAttached) return@drawBehind
-                val at = src.localPositionOf(mine, Offset.Zero)   // where this glass is on the page, with every transform
-                val c = drawContext.canvas
-                c.saveLayer(androidx.compose.ui.geometry.Rect(Offset.Zero, size), paint)
-                c.translate(-at.x, -at.y)
-                drawLayer(l)
-                c.restore()
-            })
-        // the tint: light where there is a blur to show, fuller where there is not (older Android, or while the dock moves)
-        val g = if (dark) .34f to .22f else .55f to .40f; val p = if (dark) .92f to .86f else .94f to .88f
-        Box(Modifier.matchParentSize().drawBehind {
-            val t = solid
-            drawRect(Brush.verticalGradient(listOf(tint.copy(alpha = g.first + (p.first - g.first) * t), tint.copy(alpha = g.second + (p.second - g.second) * t))))
-        })
-        // a hairline edge and the light on its top edge
-        Box(Modifier.matchParentSize().drawWithContent {
-            val outline = shape.createOutline(size, layoutDirection, this)
-            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
-            val edge = Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) .26f else .75f), Color.White.copy(alpha = if (dark) .05f else .22f), Color.Black.copy(alpha = if (dark) .10f else .04f)))
-            when (outline) {
-                is Outline.Rounded -> drawRoundRect(edge, cornerRadius = outline.roundRect.topLeftCornerRadius, style = stroke)
-                is Outline.Generic -> drawPath(outline.path, edge, style = stroke)
-                is Outline.Rectangle -> drawRect(edge, style = stroke)
-            }
-        })
-    }
+        .drawWithContent { layer.record { this@drawWithContent.drawContent() }; drawLayer(layer); b.drawn++; b.tick.intValue = b.drawn }
 }
 
 /** What an icon does when you tap its place in the dock. */
@@ -403,13 +345,16 @@ fun FloatingDock(
     val addTurn by animateFloatAsState(if (showAdd) 0f else -90f, Spr.move(), label = "addTurn")
     var drag by remember { mutableStateOf<Float?>(null) }   // where the finger holds the marker, in px from the dock's left
     Box(Modifier.width(if (stacked) dockW else dockW + gap + dockH).height(if (stacked && showAdd) dockH + gap + dockH else dockH)) {
-            Box(Modifier
+            // while the dock flies in or out the glass fills up, and clears again when it has landed: a smooth fade, never a jump
+            val solid by animateFloatAsState(if (settling) 1f else 0f, tween(240), label = "glass")
+            if (glass) LiquidBar(items, selected, onSelect, itemW, nameSize, Modifier.align(Alignment.BottomStart).graphicsLayer { translationX = shift.toPx() }.width(dockW).height(dockH), motion = { shift.value }, solid = solid)
+            else Box(Modifier
                 .align(Alignment.BottomStart)
                 .graphicsLayer { translationX = shift.toPx() }
                 .width(dockW).height(dockH)
-                .let { if (glass) it else it.shadow(if (dark) 10.dp else 14.dp, Rounded(50), ambientColor = if (dark) Color.Black else cs.primary.copy(alpha = .3f), spotColor = if (dark) Color.Black else cs.primary.copy(alpha = .35f)) }   // glass shows its edge, not a shadow through itself
+                .shadow(if (dark) 10.dp else 14.dp, Rounded(50), ambientColor = if (dark) Color.Black else cs.primary.copy(alpha = .3f), spotColor = if (dark) Color.Black else cs.primary.copy(alpha = .35f))
                 .clip(Rounded(50))
-                .let { if (glass) it else it.background(if (dark) cs.surfaceContainerHigh else cs.surfaceContainerLow) }
+                .background(if (dark) cs.surfaceContainerHigh else cs.surfaceContainerLow)
                 .pointerInput(items.size, itemW) {
                     val w = with(density) { itemW.toPx() }; val pad = with(density) { 4.dp.toPx() }
                     detectHorizontalDragGestures(
@@ -423,7 +368,6 @@ fun FloatingDock(
                         drag = nx
                     }
                 }) {
-                if (glass) GlassBack(Rounded(50), if (dark) cs.surfaceContainerHighest else cs.surfaceContainerLow, Modifier.matchParentSize(), motion = { shift.value }, settling = settling)
                 BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
                     val marker = minOf(56.dp, itemW - 4.dp); val markerH = 32.dp   // the pill behind the icon; the name stands under it
                     val held = drag?.let { with(density) { (it.toDp() - 4.dp - marker / 2).coerceIn(0.dp, itemW * (items.size - 1) + (itemW - marker)) } }
@@ -445,10 +389,10 @@ fun FloatingDock(
                 .size(dockH)
                 .graphicsLayer { alpha = addAlpha; scaleX = addScale; scaleY = addScale; if (!glass) rotationZ = addTurn }   // glass does not turn: the page behind it must stay upright
                 .let { if (glass) it else it.shadow(if (showAdd) 12.dp else 0.dp, Rounded(22.dp), ambientColor = cs.primary.copy(alpha = .4f), spotColor = cs.primary.copy(alpha = .5f)) }
-                .elastic(Rounded(22.dp), enabled = showAdd, stretch = 0.08f, travel = 2.dp, label = addLabel, onClick = onAdd)
+                .elastic(if (glass) Rounded(50) else Rounded(22.dp), enabled = showAdd, stretch = 0.08f, travel = 2.dp, label = addLabel, onClick = onAdd)
                 .let { if (glass) it else it.background(cs.primaryContainer) },
                 contentAlignment = Alignment.Center) {
-                if (glass) GlassBack(Rounded(22.dp), cs.primaryContainer, Modifier.matchParentSize(), motion = { addScale }, settling = settling)
+                if (glass) LiquidButton(cs.primaryContainer, Modifier.matchParentSize(), motion = { addScale + addAlpha }, solid = solid)
                 Glyph("plus", 28.dp, cs.onPrimaryContainer)
             }
     }

@@ -198,6 +198,31 @@ def mods():   # a mod made for the computer changes the phone too; a phone mod c
     for t in ('Home', 'History', 'Settings'): tab(t); time.sleep(1.5); shot('99e-sea-' + t.lower())
     tab('Chats'); tap('Why is the export so slow', False, 2); time.sleep(2); shot('99f-sea-chat')
     post({'id': 'night-sea', 'delete': True}); post({'id': 'green-look', 'delete': True}); sh('shell', 'input', 'keyevent', '3'); time.sleep(1); sh('shell', 'am', 'start', '-n', PKG + '/.MainActivity'); time.sleep(5); check('without mods it looks like before', near((0x0b, 0x1e, 0x3a)) < 200); home()
+def film(name, act, secs=14):
+    p = subprocess.Popen(['adb', 'shell', 'screenrecord', '--bit-rate', '24000000', '--time-limit', str(secs), '/sdcard/f.mp4']); time.sleep(1.5); act(); p.wait(timeout=secs + 30); time.sleep(1); sh('pull', '/sdcard/f.mp4', f'{OUT}/{PRE}{name}.mp4')
+def place(n):   # the middle of a place on the bar
+    a = [x for x in dump() if x['desc'] == n or x['text'] == n]; a = max(a, key=lambda x: x['b'][1]); return (a['b'][0] + a['b'][2]) // 2, (a['b'][1] + a['b'][3]) // 2
+def glass():   # the glass bar: it works like before, and is filmed moving
+    sh('shell', 'settings', 'put', 'global', 'animator_duration_scale', '1'); sh('shell', 'settings', 'put', 'global', 'transition_animation_scale', '1')
+    tab('Settings'); field(); typ('glass'); tap('Glass bar'); time.sleep(3); n = find('Glass bar')
+    sh('shell', 'input', 'tap', str(int(W * .84)), str((n['b'][1] + n['b'][3]) // 2)); time.sleep(1.5); shot('g0-switched-on')
+    sh('shell', 'am', 'force-stop', PKG); time.sleep(1); sh('shell', 'am', 'start', '-n', PKG + '/.MainActivity'); time.sleep(6); home()
+    P = {n: place(n) for n in ('Chats', 'Home', 'History', 'Settings')}; t = lambda n: (sh('shell', 'input', 'tap', *map(str, P[n])), time.sleep(1.3))
+    for mode in ('dark', 'light'):
+        sh('shell', 'cmd', 'uimode', 'night', 'yes' if mode == 'dark' else 'no'); time.sleep(3); t('Chats'); P.update({n: place(n) for n in P}); shot(f'g1-{mode}-chats')
+        film(f'g-{mode}-taps', lambda: [t(x) for x in ('Home', 'Settings', 'History', 'Chats')])
+        t('Home'); P.update({n: place(n) for n in P}); shot(f'g2-{mode}-home')
+        film(f'g-{mode}-slide', lambda: (sh('shell', 'input', 'swipe', str(P['Home'][0]), str(P['Home'][1]), str(P['Settings'][0]), str(P['Settings'][1]), '2200'), time.sleep(1.5)), 9)
+        check(f'sliding along the bar opens the place where the finger is lifted ({mode})', see('Find a setting', 5))
+        t('Home'); film(f'g-{mode}-scroll', lambda: (swipe(), swipe(), swipe(False)), 9); shot(f'g3-{mode}-scrolled')
+        t('History'); shot(f'g4-{mode}-history'); t('Settings'); shot(f'g5-{mode}-settings'); check(f'a tap opens a place ({mode})', bool(find('Find a setting')))
+        x, y = P['Chats']; sh('shell', 'input', 'swipe', str(x), str(y), str(x), str(y - int(H * .4)), '500'); time.sleep(1); check(f'a finger that leaves the bar chooses nothing ({mode})', bool(find('Find a setting')))
+    check('a screen reader finds the four places', all(any(x['desc'] == n and x['click'] for x in dump()) for n in P))
+    if find('New chat'): tap('New chat'); check('New chat still works', see('What should Claude do', 8, False) or see('Start', 4, False)); shot('g6-new'); home()
+    t('Chats'); tap('Why is the export so slow', False, 2); time.sleep(2); shot('g7-in-chat'); check('the bar is gone in a chat', not find('History')); home(); shot('g8-back')
+    sh('shell', 'settings', 'put', 'system', 'font_scale', '1.5'); time.sleep(3); shot('g9-bigtext'); sh('shell', 'settings', 'put', 'system', 'font_scale', '1.0'); time.sleep(2)
+    sh('shell', 'cmd', 'uimode', 'night', 'yes'); tab('Settings'); field(); typ('glass'); tap('Glass bar'); time.sleep(3); n = find('Glass bar'); sh('shell', 'input', 'tap', str(int(W * .84)), str((n['b'][1] + n['b'][3]) // 2)); time.sleep(1); shot('g10-off')
+    sh('shell', 'settings', 'put', 'global', 'animator_duration_scale', '0'); home()
 def finger(times=1):
     for _ in range(times): sh('emu', 'finger', 'touch', '1'); time.sleep(.7); sh('emu', 'finger', 'remove', '1'); time.sleep(.7)
 def enroll():   # a (simulated) fingerprint on the phone, through Android's own screens
@@ -226,7 +251,7 @@ def lock():   # a lock that asks nothing locked somebody out: turn it on, close 
     if have: reopen(); check('with a fingerprint it asks by itself', prompted()); shot('97g-finger'); finger(); check('the finger opens it', see('Chats', 10, True) and not find('Hearth is locked')); shot('97h-finger-open')
     sh('shell', 'locksettings', 'clear', '--old', '1234'); reopen(); check('without a screen lock on the phone nobody is stuck', see('Chats', 12, True) and not find('Hearth is locked'))
 sh('shell', 'cmd', 'uimode', 'night', 'yes'); sh('shell', 'pm', 'grant', PKG, 'android.permission.POST_NOTIFICATIONS'); sh('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1'); sh('logcat', '-c')   # the emulator's own home screen sometimes hangs and would cover the app; crashes of Hearth are still found in the log
-for f in (first, chats, chat, during, approve, new, homes, settings, big, light, offline, code, search, mods, login, lock):
+for f in (first, chats, chat, during, approve, new, homes, settings, big, light, offline, code, search, mods, glass, login, lock):
   if not os.environ.get('ONLY') or f.__name__ in os.environ['ONLY'].split(): print('==', f.__name__, flush=True); section(f.__name__, f)
 log = sh('logcat', '-d', '-b', 'crash').decode('utf8', 'replace'); mine = PKG in log
 if mine: open(f'{OUT}/crash.txt', 'w').write(log); fail('the app crashed, see crash.txt')

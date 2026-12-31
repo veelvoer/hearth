@@ -181,7 +181,7 @@ private fun Main() {
         if (!Ui.chatOpen) { LockOfferCard(); if (Ui.tab == 0) OldServerCard() }
         val backdrop = remember { Backdrop() }
         Box(Modifier.weight(1f)) { androidx.compose.runtime.CompositionLocalProvider(LocalBackdrop provides backdrop) {
-            androidx.compose.animation.AnimatedContent(targetState = tab, modifier = if (Fx.m3 && Fx.glass) Modifier.fillMaxSize().backdropSource(backdrop) else Modifier, label = "tab", transitionSpec = {   // the page slides the way the tab bar moves
+            androidx.compose.animation.AnimatedContent(targetState = tab, modifier = if (Fx.glass) Modifier.fillMaxSize().backdropSource(backdrop) else Modifier, label = "tab", transitionSpec = {   // the page slides the way the tab bar moves
                 if (!Fx.motion) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
                 else if (Fx.m3) { val d = if (targetState > initialState) 1 else -1   // expressive: the page travels on a spring and settles; the old one sinks back as it leaves
                     (androidx.compose.animation.slideInHorizontally(Spr.slow()) { d * it / 3 } + androidx.compose.animation.fadeIn(Spr.fade()) + androidx.compose.animation.scaleIn(Spr.slow(), initialScale = .97f)) togetherWith
@@ -191,18 +191,18 @@ private fun Main() {
                         (androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { -d * it / 6 } + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(180))) }
             }) { t -> when (t) { 0 -> SessionsScreen(); 1 -> UsageScreen(); 2 -> HistoryScreen(); else -> SettingsScreen() } }
             // a new copy of the dock after every return to the app: an animation that was frozen halfway in the background must not leave it over the message box
-            if (Fx.m3) androidx.compose.runtime.key(Ui.resumes) { androidx.compose.animation.AnimatedVisibility(!Ui.chatOpen && Ui.pendingOpen == null, Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = if (Ui.chatOpen) 0f else 1f },   // never drawn over an open chat, whatever state its animation was left in
+            if (Fx.floats) androidx.compose.runtime.key(Ui.resumes) { androidx.compose.animation.AnimatedVisibility(!Ui.chatOpen && Ui.pendingOpen == null, Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = if (Ui.chatOpen) 0f else 1f },   // never drawn over an open chat, whatever state its animation was left in
                 enter = androidx.compose.animation.slideInVertically(Spr.move()) { it } + androidx.compose.animation.fadeIn(Spr.fade()),
                 exit = androidx.compose.animation.slideOutVertically(Spr.move()) { it } + androidx.compose.animation.fadeOut(Spr.fade())) {
                 // the floating dock: the four places, and on Chats the add button that grows out of it
                 FloatingDock(tabs.mapIndexed { i, s -> s to listOf("chat", "home", "history", "gear")[i] }, listOf(Tap.Wiggle, Tap.Bounce, Tap.Rewind, Tap.Turn), tab, { Ui.tab = it },
-                    showAdd = tab == 0 && Ui.hasMachines, addLabel = "New chat", onAdd = { Ui.startNew = true },
+                    showAdd = Fx.m3 && tab == 0 && Ui.hasMachines, addLabel = "New chat", onAdd = { Ui.startNew = true },
                     modifier = Modifier.fillMaxWidth().then(if (Fx.glass) Modifier else Modifier.background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to MaterialTheme.colorScheme.background.copy(alpha = 0f), .3f to MaterialTheme.colorScheme.background.copy(alpha = .94f), 1f to MaterialTheme.colorScheme.background))).padding(top = 28.dp, bottom = 16.dp).tourTarget("tabs"), addModifier = Modifier.tourTarget("new"), glass = Fx.glass, settling = transition.isRunning)
             } }
         } }
         if (!Ui.chatOpen) {
             val cs = MaterialTheme.colorScheme
-            if (Fx.m3) { /* the floating dock above */ } else if (false) {
+            if (Fx.floats) { /* the floating dock above */ } else if (false) {
                 androidx.compose.material3.NavigationBar(modifier = Modifier.tourTarget("tabs"), containerColor = cs.surfaceContainer, windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0)) {
                     tabs.forEachIndexed { i, s ->
                         val on = tab == i

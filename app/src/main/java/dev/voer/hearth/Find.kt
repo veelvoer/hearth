@@ -34,7 +34,7 @@ val PARTS = listOf(
     SPart("notifications", "Live usage in the status bar", "icon percent"), SPart("notifications", "Alerts", "warning threshold usage limit percent"), SPart("notifications", "Session reset", "new session fresh limit"),
     SPart("notifications", "Live notification", "pinned progress bar"), SPart("notifications", "Background refresh", "battery interval update often"),
     SPart("look", "Appearance", "design theme look style dark light mode color colour colors wallpaper system"), SPart("look", "Style", "design material 3 you hearth look theme"),
-    SPart("look", "Frosted glass", "blur transparent dock bar see-through"), SPart("look", "Animations", "motion movement slow lag fast"), SPart("look", "Simple view in chats", "hide tools commands details plain"),
+    SPart("look", "Glass bar", "liquid frosted blur transparent dock navigation bar bottom see-through"), SPart("look", "Animations", "motion movement slow lag fast"), SPart("look", "Simple view in chats", "hide tools commands details plain"),
     SPart("look", "Full dashboard on Home", "statistics stats totals models projects"), SPart("look", "Widgets", "home screen"), SPart("look", "Voice", "language speech speak microphone spoken call dutch english"),
     SPart("mods", "Mod maker (AI)", "design create own custom change make"), SPart("routines", "Add a routine", "schedule automatic every day timer cron"),
     SPart("safety", "Lock Hearth", "fingerprint pin face biometric password security"), SPart("safety", "Plain language", "simple words easy explain"), SPart("safety", "A plan with every task", "steps checklist"),

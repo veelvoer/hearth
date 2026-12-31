@@ -88,6 +88,8 @@ object ThemePrefs { var system by mutableStateOf<Boolean?>(null) }
 /** Looks: frosted glass (see-through panels over a soft glow) and motion. Off = solid panels and no animation, lighter on weak phones. */
 object Fx {
     var glass by mutableStateOf(true)
+    /** The bar floats over the page: always in Material 3, and in the Hearth look when it is of glass. */
+    val floats get() = m3 || glass
     var motion by mutableStateOf(true)
     /** Material 3: Google's design language (tonal surfaces, round buttons, a standard navigation bar). Off = the Hearth look. */
     var m3 by mutableStateOf(false)

@@ -128,7 +128,7 @@ fun tick(): State<Long> = produceState(System.currentTimeMillis()) {
 fun Screen(content: @Composable ColumnScope.() -> Unit) =
     androidx.compose.foundation.text.selection.SelectionContainer {   // press and hold on any text to select and copy it
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) { content(); if (Fx.m3 && !Ui.chatOpen) Spacer(Modifier.height(dockSpace())) }   // room for the floating dock
+            verticalArrangement = Arrangement.spacedBy(14.dp)) { content(); if (Fx.floats && !Ui.chatOpen) Spacer(Modifier.height(dockSpace())) }   // room for the floating dock
     }
 
 @Composable
@@ -1096,7 +1096,7 @@ fun SettingsScreen() {
             }
             Txt("Material 3 is Google's design: tonal cards, round buttons and a floating bar at the bottom." + (if (Build.VERSION.SDK_INT >= 31) " With System colors it takes your wallpaper colors." else ""), T.small, muted = true)
             Spacer(Modifier.height(6.dp))
-            Row2(if (Fx.m3) "Frosted glass dock" else "Frosted glass", if (Fx.m3) "The floating bar at the bottom turns to frosted glass: the page shows through it, blurred. Turn off if the app feels slow." else "See-through panels. Turn off if the app feels slow.") { Switch(Fx.glass, { Fx.glass = it; Store.setGlass(c, it) }) }
+            Row2("Glass bar", "The bar at the bottom is clear glass that floats over the page, with a lens over the place you are at. Tap a place, or slide your finger along the bar." + (if (Fx.m3) "" else " Panels become see-through too.") + " Turn off if the app feels slow.") { Switch(Fx.glass, { Fx.glass = it; Store.setGlass(c, it) }) }
             Row2("Animations", "Fades, slides and bounces. Off is the lightest.") { Switch(Fx.motion, { Fx.motion = it; Store.setMotion(c, it) }) }
             Spacer(Modifier.height(8.dp))
         }
