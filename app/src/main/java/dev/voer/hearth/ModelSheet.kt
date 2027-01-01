@@ -211,17 +211,15 @@ private fun UltraRow(on: Boolean, onPick: (Boolean) -> Unit) {
     }
 }
 
-/** Ultracode, a switch of its own under the levels: it works at any level, and it stays with this chat. */
+/** An option that is on or off, like the other rows of the sheet: its name, one quiet line, and the switch that carries the state. No colour of its own. */
 @Composable
-private fun UltraSwitch(on: Boolean, onPick: (Boolean) -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    val fill by androidx.compose.animation.animateColorAsState(if (on) cs.primaryContainer else if (Fx.m3) cs.surfaceContainerHigh else cs.surfaceVariant, Spr.fade(), label = "ultra")
-    Row(Modifier.padding(top = 10.dp).fillMaxWidth().heightIn(min = 64.dp).clip(Rounded(20.dp)).background(fill)
-        .toggleable(on, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onPick).semantics { contentDescription = "Ultracode" }
-        .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+fun OptionSwitch(title: String, note: String, on: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
+    Row(modifier.fillMaxWidth().heightIn(min = 56.dp).clip(Rounded(16.dp))
+        .toggleable(on, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange).semantics { contentDescription = title }
+        .padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Txt("Ultracode", T.body.copy(fontWeight = FontWeight.SemiBold), color = if (on) cs.onPrimaryContainer else cs.onSurface)
-            Txt(if (on) "On for this chat: several Claudes plan, build and check it together. Uses a lot more." else "Several Claudes work on it together. Uses a lot more. Only this chat.", T.small, color = if (on) cs.onPrimaryContainer else cs.onSurfaceVariant)
+            Txt(title, T.body)
+            Txt(note, T.small, muted = true, maxLines = 1)
         }
         Spacer(Modifier.width(12.dp))
         Switch(on, null)
@@ -274,10 +272,10 @@ fun ModelSheet(m: Machine, model: String, effort: String, showModel: Boolean, la
                 Txt("Effort", T.h2, color = cs.onSurface, modifier = Modifier.padding(start = 4.dp, top = 24.dp, bottom = 10.dp))
                 val legacyOn = cat.ultraLevel && (ultra || effort == "ultracode")   // a 1.63.0 server: Ultracode is a level there, so no other level is chosen with it
                 EffortRow(cat.efforts.filter { it.id != "ultracode" }, if (legacyOn) "ultracode" else if (effort == "ultracode") "xhigh" else effort) { v -> onEffort(v); if (cat.ultraLevel && ultra) onUltra(false) }
-                if (cat.ultra) UltraSwitch(ultra || effort == "ultracode", onUltra)   // only when the computer knows it
-                else if (cat.ultraLevel) UltraRow(legacyOn) { on -> onUltra(on); if (on) onEffort("xhigh") }
                 val e = cat.efforts.firstOrNull { it.id == (if (legacyOn) "ultracode" else effort) }
-                Txt(if (e == null) effort else if (e.note.isNotBlank()) e.name + ": " + e.note else e.name, T.small, muted = true, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+                if (e != null && e.note.isNotBlank()) Txt(e.name + ": " + e.note, T.small, muted = true, modifier = Modifier.padding(start = 4.dp, top = 6.dp))   // only a level that has something to say
+                if (cat.ultra) OptionSwitch("Ultracode", "Several Claudes at once, uses much more", ultra || effort == "ultracode", Modifier.padding(top = 8.dp), onUltra)   // only when the computer knows it; it stays with this chat
+                else if (cat.ultraLevel) UltraRow(legacyOn) { on -> onUltra(on); if (on) onEffort("xhigh") }
                 Spacer(Modifier.height(20.dp))
                 if (!Fx.m3) androidx.compose.material3.HorizontalDivider(color = cs.outlineVariant)
                 Spacer(Modifier.height(12.dp))

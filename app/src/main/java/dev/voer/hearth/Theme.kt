@@ -74,12 +74,12 @@ val Crail = Color(0xFFB04D2A)   // darker than before: text and buttons in this 
 private val Light = lightColorScheme(
     primary = Crail, onPrimary = Color(0xFFFBFAF6), background = Color(0xFFF4F1EA), onBackground = Color(0xFF2F2B20),
     surface = Color(0xFFF4F1EA), onSurface = Color(0xFF2F2B20), surfaceVariant = Color(0xFFFBFAF6),
-    onSurfaceVariant = Color(0xFF676256), outline = Color(0xFFE2DCCD), outlineVariant = Color(0xFF857F70), secondary = Clay,   // onSurfaceVariant: muted text and placeholders, over 4.5:1 everywhere; outlineVariant: the border of inputs, chips and switches, over 3:1
+    onSurfaceVariant = Color(0xFF676256), outline = Color(0xFFE2DCCD), outlineVariant = Color(0xFF857F70), secondary = Clay, primaryContainer = Color(0xFFF6DED3), onPrimaryContainer = Color(0xFF3A1D12),   // the containers are warm too: Material's default is purple. onSurfaceVariant: muted text and placeholders, over 4.5:1 everywhere; outlineVariant: the border of inputs, chips and switches, over 3:1
 )
 private val Dark = darkColorScheme(
     primary = Clay, onPrimary = Color(0xFF1B1A19), background = Color(0xFF1B1A19), onBackground = Color(0xFFF4F2EC),
     surface = Color(0xFF1B1A19), onSurface = Color(0xFFF4F2EC), surfaceVariant = Color(0xFF252422),
-    onSurfaceVariant = Color(0xFFA6A297), outline = Color(0xFF34322E), outlineVariant = Color(0xFF827E74), secondary = Clay, error = Color(0xFFFFB4AB),
+    onSurfaceVariant = Color(0xFFA6A297), outline = Color(0xFF34322E), outlineVariant = Color(0xFF827E74), secondary = Clay, primaryContainer = Color(0xFF4A2A1E), onPrimaryContainer = Color(0xFFFFDBCF), error = Color(0xFFFFB4AB),
 )
 
 /** App-wide colors: Claude's own palette, or the phone's Material You colors when "System" is chosen. */

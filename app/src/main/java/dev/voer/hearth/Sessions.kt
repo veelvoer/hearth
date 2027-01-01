@@ -1205,14 +1205,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
                 LaunchedEffect(options) { runCatching { withContext(Dispatchers.IO) { Relay.computers(m) } }.onSuccess { pcs = it.filter { x -> x.kind == "computer" } } }
                 Pick("Runs on", listOf("Auto" to "auto", "Server" to "vps") + pcs.map { (if (it.online) "● " else "○ ") + it.name to it.id }, run) { v -> run = v; scope.launch(Dispatchers.IO) { runCatching { Relay.setRun(m, sess.id, v) } } }
             }
-            if (sess.kind != "talk" && !guest && Models.catalog(m).delegate) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Label("Agents do the work")
-                    Txt("Claude leads: agents do the work, so Claude stays free to talk with you and passes on what you say.", T.small, muted = true)
-                }
-                Spacer(Modifier.width(10.dp))
-                Switch(delegate, { delegate = it; Store.setChatDelegate(appCtx, sess.id, it); pushRun() })
-            }
+            if (sess.kind != "talk" && !guest && Models.catalog(m).delegate) OptionSwitch("Agents do the work", "Claude leads, agents do the work", delegate) { delegate = it; Store.setChatDelegate(appCtx, sess.id, it); pushRun() }
             if (sess.kind != "talk" && !guest) WorkflowPanel(m, sess.id)
             Pick("Call me", listOf("Never" to "off", "When it's done" to "done", "Also if it needs me" to "attention"), call) { v -> if (v == "off") { if (call != "off") setCall(call) } else if (call != v) setCall(v) }
             if (sess.id.isNotEmpty() && !guest) {
