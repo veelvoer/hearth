@@ -38,6 +38,7 @@ pub struct Live {
     how: Mutex<How>,
     text: Mutex<String>,                          // your last message, for a second try
     size: Mutex<Option<u64>>,                     // the chat file as it left it: another size means someone else went on with the chat
+    guarded: AtomicBool,                          // the guard found hidden orders; stays while agents it started work on
     model_off: AtomicU32,                         // how often in a row it answered on another model than the chat asked for
 }
 
@@ -71,7 +72,7 @@ fn control(r: Value) -> String { line(json!({"type": "control_request", "request
 
 impl Live {
     pub fn new(job: &Arc<Job>, how: How) -> Arc<Live> {
-        Arc::new(Live { key: job.key.clone(), root: job.root_launch, cur: Mutex::new(job.clone()), input: Mutex::new(None), unread: Default::default(), tasks: Default::default(), wakes: AtomicBool::new(false), turns: AtomicU32::new(0), how: Mutex::new(how), text: Default::default(), size: Mutex::new(None), model_off: AtomicU32::new(0) })
+        Arc::new(Live { key: job.key.clone(), root: job.root_launch, cur: Mutex::new(job.clone()), input: Mutex::new(None), unread: Default::default(), tasks: Default::default(), wakes: AtomicBool::new(false), turns: AtomicU32::new(0), how: Mutex::new(how), text: Default::default(), size: Mutex::new(None), guarded: AtomicBool::new(false), model_off: AtomicU32::new(0) })
     }
     /// The run this Claude works on now (or did last).
     pub fn cur(&self) -> Arc<Job> { self.cur.lock().unwrap().clone() }
@@ -83,7 +84,7 @@ impl Live {
     /// Claude has just been started: its first message, and a way in for the next ones.
     pub fn begin(self: &Arc<Self>, mut stdin: tokio::process::ChildStdin, text: &str) {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-        self.unread.lock().unwrap().clear(); self.tasks.lock().unwrap().clear(); self.wakes.store(false, SeqCst); self.turns.store(1, SeqCst);
+        self.unread.lock().unwrap().clear(); self.tasks.lock().unwrap().clear(); self.wakes.store(false, SeqCst); self.turns.store(1, SeqCst); self.guarded.store(false, SeqCst);
         self.say(&tx, text, false); *self.input.lock().unwrap() = Some(tx);
         tokio::spawn(async move { while let Some(l) = rx.recv().await { if stdin.write_all(l.as_bytes()).await.is_err() || stdin.flush().await.is_err() { break; } } let _ = stdin.shutdown().await; });
     }
@@ -150,6 +151,7 @@ impl Live {
         r.finish_job(&j, None, std::path::Path::new(""));
     }
     fn turn(&self, r: &Arc<Relay>, job: Arc<Job>) {
+        if self.busy_behind() { if self.guarded.load(SeqCst) { job.st.lock().unwrap().guarded = true; } } else { self.guarded.store(false, SeqCst); }   // what the agents read still counts in the next turn
         { let mut m = r.jobs.lock().unwrap(); m.insert(self.key.clone(), job.clone()); let s = job.sid(); if !s.is_empty() { m.insert(s, job.clone()); } }
         *self.cur.lock().unwrap() = job; self.turns.fetch_add(1, SeqCst); r.bump_chats();
     }
@@ -198,6 +200,15 @@ pub fn fix_model(r: &Arc<Relay>, sid: &str, want: &str, real: &str) -> bool {
 }
 /// It answered on the model the chat asked for.
 pub fn model_ok(sid: &str) { if let Some(l) = find(sid) { l.model_off.store(0, SeqCst); } }
+/// The run whose tools the guard looks at: the current one, or the last one of a Claude that rests next to agents still at work
+/// (their tool calls come after the answer). With: is it guarded?
+pub fn guard_ctx(r: &Arc<Relay>, sid: &str) -> Option<(Arc<Job>, bool)> {
+    if let Some(j) = r.job(sid).filter(|j| !j.is_done()) { let g = j.st.lock().unwrap().guarded || find(sid).map(|l| Arc::ptr_eq(&l.cur(), &j) && l.guarded.load(SeqCst)).unwrap_or(false); return Some((j, g)); }
+    let l = find(sid).filter(|l| l.busy_behind() || !l.tasks.lock().unwrap().is_empty())?;
+    let j = l.cur(); let g = j.st.lock().unwrap().guarded || l.guarded.load(SeqCst); Some((j, g))
+}
+/// The guard found hidden orders in this chat: that stays while its Claude and its agents go on.
+pub fn set_guarded(sid: &str) { if let Some(l) = find(sid) { l.guarded.store(true, SeqCst); } }
 /// What runs in the background of every chat, in words.
 pub fn behind() -> HashMap<String, Vec<String>> { lives(|m| m.iter().map(|(k, l)| (k.clone(), l.words())).filter(|(_, w)| !w.is_empty()).collect()) }
 /// Ends a resting Claude and what it started.

@@ -30,11 +30,21 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** A string field that may be missing or JSON null ("" then; org.json would say "null"). */
+internal fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k)
+
+/** "API Error: 400 {…"message":"…"}" → the message in it, in words a person can read; the raw text stays in the details. */
+internal fun plainError(t: String): String {
+    val msg = Regex("\"message\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(t)?.groupValues?.get(1)?.replace("\\\"", "\"")
+    val code = Regex("API Error:\\s*(\\d{3})").find(t)?.groupValues?.get(1)
+    return if (code != null && !msg.isNullOrBlank()) "Claude's service refused it ($code): $msg" else if (code != null) t.substringBefore('{').trim() else t
+}
+
 /** Why the last run stopped, kept by the server with the chat until the next answer that works. [prompt] is the message that failed. */
 data class ErrNote(val text: String, val detail: String, val at: Long, val retries: Int, val prompt: String) {
     companion object {
-        fun of(o: JSONObject?): ErrNote? = if (o == null || o.optString("text").isBlank()) null
-            else ErrNote(o.optString("text"), o.optString("detail"), o.optLong("at"), o.optInt("retries"), o.optString("prompt"))
+        fun of(o: JSONObject?): ErrNote? = if (o == null || o.str("text").isBlank()) null
+            else ErrNote(plainError(o.str("text")), o.str("detail").ifBlank { o.str("text").takeIf { plainError(it) != it }.orEmpty() }, o.optLong("at"), o.optInt("retries"), o.str("prompt"))
     }
 }
 
@@ -53,11 +63,11 @@ data class Agents(val running: Boolean, val workflows: List<WorkflowInfo>, val a
         private fun objs(a: JSONArray?): List<JSONObject> = if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it) }
         private fun strs(a: JSONArray?): List<String> = if (a == null) emptyList() else (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }
         fun of(o: JSONObject) = Agents(o.optBoolean("running"),
-            objs(o.optJSONArray("workflows")).map { WorkflowInfo(it.optString("id"), it.optString("name"), it.optString("description"), it.optString("state"), strs(it.optJSONArray("phases"))) },
+            objs(o.optJSONArray("workflows")).map { WorkflowInfo(it.str("id"), it.str("name"), it.str("description"), it.str("state"), strs(it.optJSONArray("phases"))) },
             objs(o.optJSONArray("agents")).take(50).map { x ->
-                AgentInfo(x.optString("id"), x.optString("label").ifBlank { "Agent" }, x.optString("workflow"), x.optString("phase"), x.optString("model"), x.optString("state"), x.optString("doing"),
+                AgentInfo(x.str("id"), x.str("label").ifBlank { "Agent" }, x.str("workflow"), x.str("phase"), x.str("model"), x.str("state"), x.str("doing"),
                     x.optLong("tokens"), x.optInt("toolCalls"), x.optLong("startedAt"), if (x.isNull("endedAt")) 0L else x.optLong("endedAt"),
-                    objs(x.optJSONArray("plan")).take(30).map { p -> AgentStep(p.optString("id"), p.optString("subject"), p.optString("status")) })
+                    objs(x.optJSONArray("plan")).take(30).map { p -> AgentStep(p.str("id"), p.str("subject"), p.str("status")) })
             }, o.optLong("updated"))
     }
 }

@@ -921,7 +921,7 @@ impl App {
             if !when.is_empty() { ui.label(ui::muted(&t, &when, 12.5)); }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui::button(ui, &t, "Try again", Kind::Filled, !self.is_busy(id)).on_hover_text("Sends the message that failed once more").clicked() { self.api.retry(id); }
+                if ui::button(ui, &t, "Try again", Kind::Filled, !self.is_busy(id)).on_hover_text("Sends the message that failed once more").clicked() { let p = js(&e, "prompt").to_string(); self.api.retry(id, &p); }
                 if !detail.is_empty() && ui::button(ui, &t, if self.form.contains_key(&dk) { "Hide details" } else { "Details" }, Kind::Text, true).clicked() { if self.form.remove(&dk).is_none() { self.form.insert(dk.clone(), "1".into()); } }
             });
             if self.form.contains_key(&dk) && !detail.is_empty() { ui.add_space(4.0);

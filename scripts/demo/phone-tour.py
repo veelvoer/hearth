@@ -125,7 +125,10 @@ def during():
     if not field(): return fail('no message box')
     typ('slow and in steps with a long dev server'); tap('Send'); time.sleep(1.5)
     if field(): typ('use a round box'); tap('Tell Claude now'); check('what you say during the work waits for the next step', see('Claude reads it after this step', 6)); shot('28-said-during')
-    check('the words show while Claude writes them', see('I will look at the list', 40))
+    # any of the sentences Claude says on the way: with the keyboard open only a few lines fit, and the first one scrolls away within seconds
+    end = time.time() + 40; words = False
+    while time.time() < end and not words: d = dump(); words = any(w.lower() in (n['text'] + n['desc']).lower() for n in d for w in ('I will look at the list', 'Now I add the search box', 'One more look at the result')); time.sleep(.3)
+    check('the words show while Claude writes them', words)
     check('a word during the work reaches Claude', see('And as you said', 30)); back(); time.sleep(1); shot('28b-answered')
     check('what still runs is shown, and the chat is not working', see('Still running', 15) and not find('Tell Claude now')); shot('28c-still-running')
     tap('Stop'); time.sleep(2.5); check('Stop ends it', not find('Still running', False))

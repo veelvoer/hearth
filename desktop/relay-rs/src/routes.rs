@@ -439,13 +439,11 @@ impl Relay {
                     let (ctx, room) = f.map(|f| { let s = crate::core::summary(&f); (s.ctx, crate::core::room_of(&s.model)) }).unwrap_or((0.0, 0.0));
                     return j(200, json!({"running": running, "busy": busy, "bg": crate::live::behind().get(&sid), "ctx": num(ctx), "ctxMax": num(room)}));
                 }
-                "prefs" => return j(200, self.get_prefs(&sid)),
+                "prefs" => return j(200, self.prefs_view(&sid)),
                 "agents" if n == 3 => {   // the workflows and background agents of this chat, what each does and its plan
                     let f = crate::core::find_session(&sid);
                     if let Some(f) = &f { let s = crate::core::summary(f); if !self.visible_session(&s.cwd, f.mtime) { return j(403, json!({"error": "outside the projects folder"})); } }
-                    let alive = self.job_busy(&sid) || crate::live::resting(&sid).is_some();
-                    let s2 = sid.clone(); let v = tokio::task::spawn_blocking(move || crate::agents::view(&s2, f.as_ref().map(|f| f.file.as_path()), alive)).await.ok().flatten();
-                    return match v { Some(v) => j(200, v), None => j(404, json!({"error": "no such session"})) };
+                    return match self.agents_of(&sid, f).await { Some(v) => j(200, v), None => j(404, json!({"error": "no such session"})) };
                 }
                 "stream" => { let Some(job) = self.job(&sid) else { return j(404, json!({"error": "not running"})) }; return self.attach(&job, qn("from").unwrap_or(0.0).max(0.0) as usize); }
                 _ => {}
@@ -454,6 +452,11 @@ impl Relay {
         j(404, json!({"error": "not found"}))
     }
 
+    /// The agents of a chat (GET /sessions/:id/agents, for the owner and for guests of a shared chat). None: nothing known about it.
+    pub async fn agents_of(&self, sid: &str, f: Option<crate::core::FileInfo>) -> Option<Value> {
+        let alive = self.job_busy(sid) || crate::live::resting(sid).is_some();
+        let s2 = sid.to_string(); tokio::task::spawn_blocking(move || crate::agents::view(&s2, f.as_ref().map(|f| f.file.as_path()), alive)).await.ok().flatten()
+    }
     pub fn options_view(&self, recheck: bool, with_deny: bool) -> Value {
         let mut v = json!({"outside": self.outside_ok(), "outsideAvailable": self.root.is_some(), "bypass": self.bypass_ok(), "bypassFixed": self.o.allow_bypass, "root": self.root_allowed(), "autoContinue": self.read_cfg().get("autoContinue") == Some(&Value::Bool(true)), "googleTasks": !self.cfg("googleTasks").s("refreshToken").is_empty(), "rootReady": self.root_ready(recheck),
             "rules": self.allow_rules().iter().map(|r| json!({"id": r.g("id"), "tool": r.g("tool"), "prefix": r.g("prefix"), "label": r.g("label")})).collect::<Vec<_>>()});

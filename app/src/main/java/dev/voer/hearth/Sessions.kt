@@ -816,6 +816,9 @@ private class Part(val tool: Boolean, val mine: Boolean = false, val change: Str
 
 private fun sess0Shared(s: Sess) = s.shared >= 0
 
+/** A time from the server in ms: some lists give seconds. */
+private fun inMs(t: Long) = if (t in 1 until 100_000_000_000L) t * 1000 else t
+
 @Composable
 private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () -> Unit = {}, onClear: () -> Unit = {}, back: () -> Unit) {
     val c = LocalContext.current
@@ -849,7 +852,8 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
     var delegate by remember { mutableStateOf(Store.chatDelegate(appCtx, sess.id)) }   // "Agents do the work"
     var real by remember { mutableStateOf("") }   // the model that really answered, as the server saw it
     var realStale by remember { mutableStateOf(false) }   // another model was chosen since: the next run tells
-    var errNote by remember { mutableStateOf<ErrNote?>(null) }   // why the last run stopped, kept by the server until an answer works
+    var errNote by remember { mutableStateOf<ErrNote?>(null) }
+    var touched by remember { mutableStateOf(false) }   // you changed a setting before the server's copy came in: yours wins   // why the last run stopped, kept by the server until an answer works
     // what you chose belongs to the chat: a new chat gets its choices saved under its id, and every chat comes back with its own mode, model and effort
     LaunchedEffect(sess.id) {
         if (sess.id.isEmpty()) return@LaunchedEffect
@@ -857,11 +861,11 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
         else Store.saveChatPrefs(appCtx, sess.id, mode, model, effort, ultra, delegate)
         // the server keeps the chat's settings for all your devices: what was picked on the computer or the watch wins over this phone's memory
         if (!m.guest) {
-            Models.load(m)
+            launch { Models.load(m) }
             val got = runCatching { withContext(Dispatchers.IO) { Relay.runSettings(m, sess.id) } }.getOrNull()
             if (got != null) { real = got.real; got.lastError?.let { errNote = it } }
-            if (got != null && got.any) { if (got.mode.isNotEmpty()) mode = got.mode; model = got.model; effort = got.effort; got.ultra?.let { ultra = it }; got.delegate?.let { delegate = it }; Store.saveChatPrefs(appCtx, sess.id, mode, model, effort, ultra, delegate) }
-            else if (got != null && Store.hasChatPrefs(appCtx, sess.id)) withContext(Dispatchers.IO) { runCatching { Relay.setRunSettings(m, sess.id, mode, model, effort, ultra, delegate) } }   // a chat from before: this phone's choice becomes the chat's
+            if (got != null && got.any && !touched) { if (got.mode.isNotEmpty()) mode = got.mode; model = got.model; effort = got.effort; got.ultra?.let { ultra = it }; got.delegate?.let { delegate = it }; Store.saveChatPrefs(appCtx, sess.id, mode, model, effort, ultra, delegate) }
+            else if (got != null && !got.any && !touched && Store.hasChatPrefs(appCtx, sess.id)) withContext(Dispatchers.IO) { runCatching { Relay.setRunSettings(m, sess.id, mode, model, effort, ultra, delegate) } }   // a chat from before: this phone's choice becomes the chat's
         }
     }
     // the prompt improver: Settings → Safety (Off / Button / Always); the button rewrites the text, you read it and send it yourself
@@ -869,7 +873,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
     var improving by remember { mutableStateOf(false) }
     var undoText by remember(sess.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(m.host) { if (!m.guest) improveOn = withContext(Dispatchers.IO) { Relay.improveMode(m) } == "button" }
-    fun pushRun() { if (sess.id.isNotEmpty() && !m.guest) scope.launch(Dispatchers.IO) { runCatching { Relay.setRunSettings(m, sess.id, mode, model, effort, ultra && sess.kind != "talk", if (sess.kind == "talk") null else delegate) } } }
+    fun pushRun() { touched = true; if (sess.id.isNotEmpty() && !m.guest) scope.launch(Dispatchers.IO) { runCatching { Relay.setRunSettings(m, sess.id, mode, model, effort, ultra && sess.kind != "talk", if (sess.kind == "talk") null else delegate) } } }
     var asks by remember { mutableStateOf<List<CallEvent>>(emptyList()) }
     val decidedHere = remember { mutableStateListOf<Decision>() }   // what you answered during this visit
     var decidedLog by remember { mutableStateOf<List<Decision>>(emptyList()) }   // the server's own log, which also knows what you answered elsewhere
@@ -956,7 +960,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
     BackHandler { back() }
 
     var behind by remember { mutableStateOf<List<String>>(emptyList()) }; var inMind by remember { mutableStateOf(0L) }; var full by remember { mutableStateOf(0) }   // what still runs in the background, and how much Claude has in mind
-    fun standing(st: Relay.State) { behind = st.bg; inMind = st.ctx; full = if (st.room > 0) (st.ctx * 100 / st.room).toInt().coerceAtMost(100) else 0; if (st.hasError) errNote = st.lastError; if (st.realModel.isNotBlank()) real = st.realModel }
+    fun standing(st: Relay.State) { behind = st.bg; inMind = st.ctx; full = if (st.room > 0) (st.ctx * 100 / st.room).toInt().coerceAtMost(100) else 0 }
     var tail by remember(s0.id) { mutableStateOf(80) }   // a long chat comes in from its end
     suspend fun reload() {
         if (sess.id.isEmpty()) return
@@ -1008,6 +1012,8 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
         launch { list.interactionSource.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Start) mine = true } }
         snapshotFlow { list.isScrollInProgress }.collect { moving -> if (!moving && mine) { mine = false; follow = !list.canScrollForward } }
     }
+    // a note that comes in at the end (the run's error, a message that was not sent) is scrolled into view like a new message
+    LaunchedEffect(errNote, notSent.size) { if ((errNote != null || notSent.isNotEmpty()) && follow) { delay(120); if (!list.isScrollInProgress) list.animateScrollToItem(maxOf(0, list.layoutInfo.totalItemsCount - 1)) } }
     LaunchedEffect(total, parts.lastOrNull()?.text?.length) { if (total > 0 && follow && !list.isScrollInProgress) list.scrollToItem(maxOf(total, list.layoutInfo.totalItemsCount - 1)) }
 
     val side = remember { mutableStateListOf<Triple<String, String, Boolean>>() }   // side questions (like /btw): question, answer, failed. They answer while Claude keeps working and are not part of the chat
@@ -1015,6 +1021,29 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
     var status by remember { mutableStateOf("") }   // why it takes long, in the words of the server
     val queued = remember { mutableStateListOf<String>() }   // messages written while Claude is busy: they go out one by one when it is free
     var doneErr by remember { mutableStateOf<String?>(null) }   // the error the run itself ended with: the lasting note says it better
+    /** One event of a run, the same for a message you sent and for one the server sends again. */
+    fun runEvent(t: String, tx: String, e: Boolean) {
+        when (t) {
+                    "status" -> status = tx
+                    "user" -> { saying.remove(tx); parts.add(Part(false, mine = true, text = tx)) }   // Claude reads it now: this is its place
+                    "prefs" -> call = tx
+                    "queued" -> err = if (tx.startsWith("approval:")) "Sent to ${tx.substringAfter(":")}. They have to approve it first, and may change it." else if (tx.startsWith("auto:")) "It runs at once: ${tx.substringAfter(":")} gave you full permission." else if (tx == "now") "Sent to your laptop. It runs there now. Progress appears here in a few seconds." else "Queued. It runs on your laptop as soon as it is online."
+                    "delta" -> { status = ""; val l = parts.lastOrNull(); if (l != null && !l.tool && !l.mine) parts[parts.size - 1] = Part(false, text = l.text + tx, at = l.at) else parts.add(Part(false, text = tx)) }
+                    "tool" -> { status = ""; val f = tx.split('\u0000'); parts.add(Part(true, name = f.getOrElse(0) { "" }, detail = f.getOrElse(1) { "" }, id = f.getOrElse(2) { "" }, text = f.getOrElse(3) { "" }, change = f.getOrElse(4) { "" })) }
+                    "result" -> { val f = tx.split('\u0000', limit = 2); val i = parts.indexOfFirst { it.tool && it.id == f[0] }
+                        if (i >= 0) parts[i] = Part(true, change = parts[i].change, text = parts[i].text, name = parts[i].name, detail = parts[i].detail, id = parts[i].id, result = f.getOrElse(1) { "" }, err = e, at = parts[i].at) }
+                    "done" -> if (e) { err = tx.ifBlank { "Claude reported an error." }; doneErr = err }
+        }
+    }
+    /** The server sends the failed message again (Try again): the chat follows that run like one you started here. */
+    fun followRun() {
+        if (sess.id.isEmpty()) return
+        sending = true; parts.clear(); err = null; follow = true; errNote = null
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { Relay.follow(m, sess.id) { t, tx, e -> runEvent(t, tx, e) } } }.onFailure { err = friendlyError(it, m.name) }
+            parts.clear(); saying.clear(); status = ""; sending = false; reload()
+        }
+    }
     fun doSend(text: String) {
         sending = true; parts.clear(); err = null; follow = true; errNote = null; notSent.remove(text)
         var reached = false   // the server took it: from then on it is in the chat there, whatever happens to the connection
@@ -1029,18 +1058,8 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
                     Relay.send(m, sess.id, text, mode, cwd = if (isNew) sess.cwd else null, kind = if (isNew && talk) "talk" else null, model = model, effort = Models.wireEffort(m, effort, ultra && !talk), run = if (isNew && m.secure && Ui.newRun != "vps") Ui.newRun else null, root = isNew && sess.root, worktree = if (isNew && !talk) Ui.newWorktree else null, from = if (isNew) Ui.newFrom?.first.orEmpty() else "",
                         ultra = if (cat.ultra && !talk) ultra else null, delegate = if (cat.delegate && !talk) delegate else null) { t, tx, e ->
                         gotEvent = true; reached = true
-                        when (t) {
-                            "session" -> if (isNew && tx.isNotEmpty()) { sess = sess.copy(id = tx, title = text.take(60)); Ui.newWorktree = null; Ui.newFrom = null }
-                            "status" -> status = tx
-                            "user" -> { saying.remove(tx); parts.add(Part(false, mine = true, text = tx)) }   // Claude reads it now: this is its place
-                            "prefs" -> call = tx
-                            "queued" -> err = if (tx.startsWith("approval:")) "Sent to ${tx.substringAfter(":")}. They have to approve it first, and may change it." else if (tx.startsWith("auto:")) "It runs at once: ${tx.substringAfter(":")} gave you full permission." else if (tx == "now") "Sent to your laptop. It runs there now. Progress appears here in a few seconds." else "Queued. It runs on your laptop as soon as it is online."
-                            "delta" -> { status = ""; val l = parts.lastOrNull(); if (l != null && !l.tool && !l.mine) parts[parts.size - 1] = Part(false, text = l.text + tx, at = l.at) else parts.add(Part(false, text = tx)) }
-                            "tool" -> { status = ""; val f = tx.split('\u0000'); parts.add(Part(true, name = f.getOrElse(0) { "" }, detail = f.getOrElse(1) { "" }, id = f.getOrElse(2) { "" }, text = f.getOrElse(3) { "" }, change = f.getOrElse(4) { "" })) }
-                            "result" -> { val f = tx.split('\u0000', limit = 2); val i = parts.indexOfFirst { it.tool && it.id == f[0] }
-                                if (i >= 0) parts[i] = Part(true, change = parts[i].change, text = parts[i].text, name = parts[i].name, detail = parts[i].detail, id = parts[i].id, result = f.getOrElse(1) { "" }, err = e, at = parts[i].at) }
-                            "done" -> if (e) { err = tx.ifBlank { "Claude reported an error." }; doneErr = err }
-                        }
+                        if (t == "session") { if (isNew && tx.isNotEmpty()) { sess = sess.copy(id = tx, title = text.take(60)); Ui.newWorktree = null; Ui.newFrom = null } }
+                        else runEvent(t, tx, e)
                     }
                     break } catch (x: ApiException) { if (x.code in 502..504 && !gotEvent && attempt < 3) { attempt++; Thread.sleep(2000L * attempt) } else throw x } }
                 }
@@ -1140,6 +1159,9 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
     }
     val working = sending || serverBusy
     var ranHere by remember { mutableStateOf(false) }
+    // a new answer (from this phone or any other device): the server may have cleared the error note, and knows which model answered
+    val answers = msgs.count { it.role == "assistant" }
+    LaunchedEffect(sess.id, answers) { if (sess.id.isNotEmpty() && !guest && answers > 0 && !working) runCatching { withContext(Dispatchers.IO) { Relay.runSettings(m, sess.id) } }.getOrNull()?.let { p -> if (p.real.isNotBlank()) real = p.real; errNote = p.lastError } }
     LaunchedEffect(sess.id, working) {   // after a run (or when the list did not say): which model answered
         if (working) { ranHere = true; realStale = false }
         else if (sess.id.isNotEmpty() && !guest && (ranHere || lastModel.isEmpty())) {
@@ -1284,15 +1306,16 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
                 }
             } } }
             // the run ended in an error: the note stays at the end until an answer works, with Try again (a newer server keeps it with the chat)
-            val lastErr = errNote ?: msgs.lastOrNull()?.takeIf { it.role == "error" }?.let { ErrNote(it.text, it.detail, it.ts, 0, msgs.lastOrNull { x -> x.role == "user" }?.text.orEmpty()) }
-            if (lastErr != null && !working && msgs.none { it.role == "assistant" && lastErr.at > 0 && it.ts > lastErr.at }) item("errnote") { Box(Modifier.animateItem()) {
+            val lastErr = errNote ?: msgs.lastOrNull()?.takeIf { it.role == "error" }?.let { ErrNote(it.text, it.detail, inMs(it.ts), 0, msgs.lastOrNull { x -> x.role == "user" }?.text.orEmpty()) }
+            if (lastErr != null && !working && msgs.none { it.role == "assistant" && lastErr.at > 0 && inMs(it.ts) > lastErr.at }) item("errnote") { Box(Modifier.animateItem()) {
                 var retrying by remember(lastErr) { mutableStateOf(false) }
                 ErrorNote(lastErr, retrying, onRetry = {
                     retrying = true
                     scope.launch {
                         val ok = runCatching { withContext(Dispatchers.IO) { Relay.retry(m, sess.id) } }
-                        if (ok.isSuccess) { errNote = null; serverBusy = true; follow = true; delay(800); reload() }
-                        else if ((ok.exceptionOrNull() as? ApiException)?.code == 404 && lastErr.prompt.isNotBlank()) { errNote = null; doSend(lastErr.prompt) }   // a server without retry: send it again from here
+                        val code = (ok.exceptionOrNull() as? ApiException)?.code
+                        if (ok.isSuccess || code == 409) { retrying = false; followRun() }   // it runs again (409: it already does): follow it like a message sent from here
+                        else if (code == 404 && lastErr.prompt.isNotBlank()) { errNote = null; doSend(lastErr.prompt) }   // nothing to retry there (an older server, or it was cleared): send it again from here
                         else err = friendlyError(ok.exceptionOrNull()!!, m.name).replace(" Your message is back in the box: try again in a moment.", " Try again in a moment.").replace(" Your message is back in the box: try again.", "").replace(" Your message is back in the box.", "")
                         retrying = false
                     }

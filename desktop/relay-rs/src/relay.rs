@@ -185,16 +185,19 @@ impl Relay {
     }
     pub fn cfg(&self, k: &str) -> Value { self.read_cfg().g(k).clone() }
     pub fn get_prefs(&self, sid: &str) -> Value {
-        let base = json!({"call": "off", "run": "auto", "kind": "code", "ultra": false, "delegate": false, "lastError": null, "realModel": null});
+        let base = json!({"call": "off", "run": "auto", "kind": "code", "ultra": false, "delegate": false, "lastError": null});
         merge(&base, self.read_cfg().g("prefs").g(sid))
     }
     /// What a device sends (mode, model, effort: present, even empty = the default) is kept for the chat; what it leaves out comes from the chat.
+    /// A chat's prefs as devices see them: without the server's own "_" keys.
+    pub fn prefs_view(&self, sid: &str) -> Value { let mut p = self.get_prefs(sid); if let Some(m) = p.as_object_mut() { m.retain(|k, v| !k.starts_with('_') && (!v.is_null() || k == "lastError")); } p }   // unknown: left out
     pub fn sync_run_prefs(&self, sid: &str, b: &mut Value) {
         let p = self.get_prefs(sid);
         if limited_now() && !b.s("mode").is_empty() && !SAFE_MODES.contains(&b.s("mode").as_str()) { set(b, "mode", json!("acceptEdits")); }
         let mut keep = serde_json::Map::new();
         if b.s("effort") == crate::models::OLD_ULTRA { set(b, "effort", json!("xhigh")); set(b, "ultra", json!(true)); }   // a 1.63.0 device: Extra high plus the Ultracode switch
         for k in ["ultra", "delegate"] {   // switches of the chat, kept like the rest
+            if limited_now() { set(b, k, json!(p.t(k))); continue; }   // a limited key does not change them
             match b.get(k) { Some(Value::Bool(v)) => { if p.get(k).and_then(|x| x.as_bool()).unwrap_or(false) != *v || p.get(k).is_none() { keep.insert(k.into(), json!(v)); } } _ => { set(b, k, json!(p.t(k))); } }
         }
         for k in ["mode", "model", "effort"] {

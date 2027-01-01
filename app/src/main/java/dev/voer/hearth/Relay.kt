@@ -432,9 +432,9 @@ object Relay {
     /** The chat's mode, model and effort as kept on the server (the same on every device); [RunPrefs.any] is false when the server keeps none yet. */
     fun runSettings(m: Machine, id: String): RunPrefs {
         val o = JSONObject(getJson(m, "/sessions/$id/prefs"))
-        val eff = o.optString("effort")
-        return RunPrefs(o.optString("mode"), o.optString("model"), if (eff == "ultracode") "xhigh" else eff, if (o.has("ultra")) o.optBoolean("ultra") else if (eff == "ultracode") true else null,
-            if (o.has("delegate")) o.optBoolean("delegate") else null, o.optString("realModel"), ErrNote.of(o.optJSONObject("lastError")), o.has("mode") || o.has("model") || o.has("effort"))
+        val eff = o.str("effort")
+        return RunPrefs(o.str("mode"), o.str("model"), if (eff == "ultracode") "xhigh" else eff, if (o.has("ultra")) o.optBoolean("ultra") else if (eff == "ultracode") true else null,
+            if (o.has("delegate")) o.optBoolean("delegate") else null, o.str("realModel"), ErrNote.of(o.optJSONObject("lastError")), o.has("mode") || o.has("model") || o.has("effort"))
     }
     /** Tells the server what you picked, so your other devices (and the watch) use the same. [ultra]/[delegate] only go to servers that know them. */
     fun setRunSettings(m: Machine, id: String, mode: String, model: String, effort: String, ultra: Boolean = false, delegate: Boolean? = null) {
@@ -448,8 +448,10 @@ object Relay {
     /** The agents of a chat (and the workflows they belong to); null when the server cannot say. */
     fun agents(m: Machine, id: String): Agents? = runCatching { Agents.of(JSONObject(getJson(m, "/sessions/$id/agents"))) }.getOrNull()
 
-    /** Sends the message that failed once more (the server keeps it with the error note). */
+    /** Sends the message that failed once more (the server keeps it with the error note). Answers at once; the run is followed with [follow]. 404: nothing to retry, 409: it runs already. */
     fun retry(m: Machine, id: String) { postJson(m, "/sessions/$id/retry", JSONObject()) }
+    /** Follows the chat's run from its start, as [send] does after a dropped connection, until it is over. */
+    fun follow(m: Machine, id: String, onEvent: (String, String, Boolean) -> Unit) { val r = RunReader(id, onEvent); r.rejoin(m, first = true) }
 
     fun setPrefs(m: Machine, id: String, call: String) {
         val c = open(m, "/sessions/$id/prefs", post = true)
@@ -478,19 +480,7 @@ object Relay {
 
     /** Streams one turn. [onEvent] gets ("delta"|"tool"|"done", text, isError). Blocks until the turn ends. */
     fun send(m: Machine, id: String, text: String, mode: String, brief: Boolean = false, oneOff: Boolean = false, cwd: String? = null, kind: String? = null, model: String? = null, effort: String? = null, run: String? = null, root: Boolean = false, worktree: JSONObject? = null, from: String = "", ultra: Boolean? = null, delegate: Boolean? = null, onEvent: (String, String, Boolean) -> Unit) {
-        var lastN = -1; var finished = false; var chat = id
-        /** One line of the run. Events carry a running number, so one that was already seen (after joining the run again) is skipped. */
-        fun take(line: String) {
-            val o = runCatching { JSONObject(line) }.getOrNull() ?: return
-            val n = o.optInt("n", -1)
-            if (n >= 0) { if (n <= lastN) return; lastN = n }
-            val t = o.optString("t")
-            if (t == "session" && o.optString("id").isNotEmpty()) chat = o.optString("id")
-            if (t == "end" || t == "fail") finished = true
-            val payload = when (t) { "session" -> o.optString("id"); "prefs" -> o.optString("call"); "queued" -> if (o.optBoolean("approval")) "approval:" + o.optString("to") else if (o.optBoolean("auto")) "auto:" + o.optString("to") else if (o.optBoolean("online")) "now" else "later"; "tool" -> o.optString("name") + "\u0000" + (o.optJSONObject("input")?.let { i -> listOf("command", "file_path", "pattern", "path", "url").firstNotNullOfOrNull { k -> i.optString(k).takeIf { v -> v.isNotBlank() } } }.orEmpty()) + "\u0000" + o.optString("id") + "\u0000" + (o.optJSONObject("input")?.optString("description").orEmpty()) + "\u0000" + Code.change(o.optString("name"), o.optJSONObject("input"))
-                "result" -> o.optString("id") + "\u0000" + o.optString("text"); else -> o.optString("text") }
-            onEvent(t, payload, o.optBoolean("error"))
-        }
+        val r = RunReader(id, onEvent)
         val c = open(m, "/sessions/${id.ifEmpty { "new" }}/send", post = true, read = 5 * 60_000)
         try {
             val body = JSONObject().put("text", text).put("mode", mode).put("brief", brief)
@@ -510,22 +500,9 @@ object Relay {
                 val msg = runCatching { JSONObject(c.errorStream?.bufferedReader()?.readText().orEmpty()).optString("error") }.getOrNull()
                 throw ApiException(c.responseCode, msg?.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercase() } ?: "Relay error ${c.responseCode}")
             }
-            c.inputStream.bufferedReader().forEachLine { take(it) }
+            c.inputStream.bufferedReader().forEachLine { r.take(it) }
         } catch (e: ApiException) { throw e } catch (e: java.io.IOException) { /* the connection dropped: join the run again below */ } finally { c.disconnect() }
-        // The connection dropped (mobile network, sleep, a proxy) before the run said it was over. The run goes on at the computer, so join it again where we left off.
-        var attempt = 0
-        while (!finished) {
-            attempt++
-            if (attempt > 60 || chat.isEmpty()) throw ApiException(0, "Lost the connection to ${m.name}. Claude may still be working; open the chat again in a moment.")
-            Thread.sleep(minOf(4000L, 400L * attempt))
-            val r = open(m, "/sessions/$chat/stream?from=${lastN + 1}", read = 5 * 60_000)
-            try {
-                when (r.responseCode) {
-                    404 -> { onEvent("end", "", false); finished = true }   // no run any more: it finished while we were away
-                    200 -> { attempt = 0; r.inputStream.bufferedReader().forEachLine { take(it) } }
-                }
-            } catch (e: java.io.IOException) { /* still unreachable: try again */ } finally { r.disconnect() }
-        }
+        r.rejoin(m)
     }
 
     /** You are typing: Claude gets ready for your message, so the answer starts sooner. Nothing is said and nothing is used. */
@@ -540,10 +517,10 @@ object Relay {
         try { c.outputStream.use { it.write(JSONObject().put("text", text).toString().toByteArray()) }; if (c.responseCode != 200) throw ApiException(c.responseCode, "Not now") } finally { c.disconnect() }
     }
     /** How a chat stands: does Claude work on it, what still runs in the background, how many tokens Claude has in mind. */
-    class State(val busy: Boolean, val bg: List<String>, val ctx: Long, val room: Long, val lastError: ErrNote? = null, val hasError: Boolean = false, val realModel: String = "")
+    class State(val busy: Boolean, val bg: List<String>, val ctx: Long, val room: Long)
     fun state(m: Machine, id: String): State? = runCatching {
         val o = JSONObject(getJson(m, "/sessions/$id/state")); val b = o.optJSONArray("bg")
-        State(o.optBoolean("busy"), if (b == null) emptyList() else (0 until b.length()).map { b.getString(it) }, o.optLong("ctx"), o.optLong("ctxMax"), ErrNote.of(o.optJSONObject("lastError")), o.has("lastError"), o.optString("realModel"))
+        State(o.optBoolean("busy"), if (b == null) emptyList() else (0 until b.length()).map { b.getString(it) }, o.optLong("ctx"), o.optLong("ctxMax"))
     }.getOrNull()
 
     /** Is Claude working on this chat right now? Null when this server is too old to say. */
@@ -552,6 +529,38 @@ object Relay {
     }.getOrNull()
 }
 
+
+/** Reads the lines of a run and hands them on. Events carry a running number, so one that was already seen (after joining the run again) is skipped. */
+private class RunReader(var chat: String, val onEvent: (String, String, Boolean) -> Unit) {
+    var lastN = -1; var finished = false
+    fun take(line: String) {
+        val o = runCatching { JSONObject(line) }.getOrNull() ?: return
+        val n = o.optInt("n", -1)
+        if (n >= 0) { if (n <= lastN) return; lastN = n }
+        val t = o.optString("t")
+        if (t == "session" && o.optString("id").isNotEmpty()) chat = o.optString("id")
+        if (t == "end" || t == "fail") finished = true
+        val payload = when (t) { "session" -> o.optString("id"); "prefs" -> o.optString("call"); "queued" -> if (o.optBoolean("approval")) "approval:" + o.optString("to") else if (o.optBoolean("auto")) "auto:" + o.optString("to") else if (o.optBoolean("online")) "now" else "later"; "tool" -> o.optString("name") + "\u0000" + (o.optJSONObject("input")?.let { i -> listOf("command", "file_path", "pattern", "path", "url").firstNotNullOfOrNull { k -> i.optString(k).takeIf { v -> v.isNotBlank() } } }.orEmpty()) + "\u0000" + o.optString("id") + "\u0000" + (o.optJSONObject("input")?.optString("description").orEmpty()) + "\u0000" + Code.change(o.optString("name"), o.optJSONObject("input"))
+            "result" -> o.optString("id") + "\u0000" + o.optString("text"); else -> o.optString("text") }
+        onEvent(t, payload, o.optBoolean("error"))
+    }
+    /** The connection dropped (mobile network, sleep, a proxy) before the run said it was over, or [first]: joining a run started elsewhere. The run goes on at the computer, so join it where we left off. */
+    fun rejoin(m: Machine, first: Boolean = false) {
+        var attempt = 0
+        while (!finished) {
+            attempt++
+            if (attempt > 60 || chat.isEmpty()) throw ApiException(0, "Lost the connection to ${m.name}. Claude may still be working; open the chat again in a moment.")
+            if (!(first && attempt == 1)) Thread.sleep(minOf(4000L, 400L * attempt))
+            val r = Relay.open(m, "/sessions/$chat/stream?from=${lastN + 1}", read = 5 * 60_000)
+            try {
+                when (r.responseCode) {
+                    404 -> { onEvent("end", "", false); finished = true }   // no run any more: it finished while we were away
+                    200 -> { attempt = 0; r.inputStream.bufferedReader().forEachLine { take(it) } }
+                }
+            } catch (e: java.io.IOException) { /* still unreachable: try again */ } finally { r.disconnect() }
+        }
+    }
+}
 
 /** What went wrong, in words a person can use: the raw Java and proxy messages say nothing. */
 fun friendlyError(e: Throwable, name: String? = null): String {

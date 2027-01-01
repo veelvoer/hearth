@@ -54,9 +54,13 @@ const prefsOf = async (tok, sid) => (await req('GET', `/sessions/${sid}/prefs`, 
   ok('7 the messages stay a plain list', Array.isArray(msgs), typeof msgs);
 
   fs.writeFileSync(FIXED, ''); const n0 = runs().length;
-  const rr = await req('POST', `/sessions/${sid}/retry`, tok, {}); const rl = lines(rr.body);
-  ok('8 Try again sends the message that failed', rr.code === 200 && runs()[n0] === 'RUN please fix it, broken' && rl.some((x) => x.t === 'done' && !x.error), JSON.stringify([rr.code, runs().slice(n0)]));
-  ok('9 and the note goes once Claude answers', (await prefsOf(tok, sid)).lastError === null);
+  ok('7b what Hearth keeps for itself about the failed run is not handed out', !Object.keys(p).some((k) => k.startsWith('_')), Object.keys(p).join());
+  const rr = await req('POST', `/sessions/${sid}/retry`, tok, {});
+  ok('8 Try again answers at once', rr.code === 200 && rr.j && rr.j.ok === true, rr.body.slice(0, 200));
+  const fw = await req('GET', `/sessions/${sid}/stream?from=0`, tok); const fl = lines(fw.body);
+  ok('8b the app follows the new run right after, from the start', fw.code === 200 && fl.some((x) => x.t === 'done' && !x.error) && /all good/.test(fl.filter((x) => x.t === 'delta').map((x) => x.text).join('')), fw.body.slice(0, 200));
+  let p9 = {}; for (let i = 0; i < 50; i++) { p9 = await prefsOf(tok, sid); if (p9.lastError === null) break; await sleep(100); }
+  ok('9 it sent the message that failed, and the note goes once Claude answers', runs()[n0] === 'RUN please fix it, broken' && p9.lastError === null, JSON.stringify([runs().slice(n0), p9.lastError]));
   fs.unlinkSync(FIXED);
 
   const n1 = runs().length;

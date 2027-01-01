@@ -505,7 +505,7 @@ impl Relay {
                     if b.g("mcp").is_array() { let ids: Vec<Value> = b.g("mcp").as_array().unwrap().iter().filter(|x| x.is_string()).take(20).cloned().collect(); set(&mut patch, "mcp", Value::Array(ids)); }
                     if !patch.as_object().map(|o| o.is_empty()).unwrap_or(true) { self.set_prefs(&sid, patch); }
                     let mut b2 = b.clone(); self.sync_run_prefs(&sid, &mut b2);   // mode, model and effort, picked on any device
-                    return j(200, self.get_prefs(&sid));
+                    return j(200, self.prefs_view(&sid));
                 }
                 "steer" => {   // a word to Claude while it works
                     if limited_now() { return j(403, json!({"error": "This key is limited: wait until Claude is done."})); }
@@ -520,7 +520,7 @@ impl Relay {
                 }
                 "send" => return self.send(&sid, b, gz).await,
                 "retry" if n == 3 => {   // "Try again" on the note of the last error: the message that failed, once more
-                    return match crate::util::blocking(|| self.retry_failed(&sid, &b)) { Err((c, m)) => j(c, json!({"error": m})), Ok(job) => self.attach(&job, 0) };
+                    return match crate::util::blocking(|| self.retry_failed(&sid, &b)) { Err((c, m)) => j(c, json!({"error": m})), Ok(_) => j(200, json!({"ok": true})) };   // the chat follows the run
                 }
                 _ => {}
             }
@@ -755,6 +755,7 @@ impl Relay {
                 ("GET", "messages") => { if crate::core::find_session(&sid).is_none() { return j(404, json!({"error": "This chat is no longer on the server."})); } let s2 = sid.clone(); let l = tokio::task::spawn_blocking(move || crate::core::messages_sid(&s2, 400)).await.unwrap_or_default(); return j(200, self.shares.merge(&sh, arr(&l))); }
                 ("GET", "state") => { let jb = self.job(&sid); let f = crate::core::find_session(&sid); let quiet = jb.as_ref().map(|x| x.is_done()).unwrap_or(false); let running = jb.as_ref().map(|x| !x.is_done()).unwrap_or(false); let busy = running || (!quiet && f.map(|f| (now_ms() - f.mtime) / 1000.0 < 20.0).unwrap_or(false)); return j(200, json!({"running": running, "busy": busy})); }
                 ("GET", "prefs") => return j(200, json!({"call": "off", "run": "vps", "kind": "code", "shared": self.shares.guest_info(&sh, &mem)})),
+                ("GET", "agents") => { let f = crate::core::find_session(&sid); return match self.agents_of(&sid, f).await { Some(v) => j(200, v), None => j(404, json!({"error": "no such session"})) }; }
                 ("GET", "stream") => { let Some(jb) = self.job(&sid) else { return j(404, json!({"error": "not running"})) }; return self.attach(&jb, q.qs("from").parse::<f64>().unwrap_or(0.0).max(0.0) as usize); }
                 ("POST", "post") => { let b = q.json().await; let (c, d) = self.shares.post(&id, &me, &b); return j(c, d); }
                 ("POST", "working") => { let b = q.json().await; let (c, d) = self.shares.working(&id, &me, b.t("on")); return j(c, d); }

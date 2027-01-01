@@ -193,6 +193,9 @@ impl Api {
             if items.last().map(|x| s(x, "type") == "error" || s(x, "role") == "error").unwrap_or(false) { err = items.pop(); }
             let l: Vec<Msg> = items.iter().map(step_msg).collect();
             msg_cache_save(id, &l);
+            // new messages (maybe an answer from another device): the prefs say again what really answered and whether the error still stands
+            let grew = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); st.msgs.get(id).map(|o| o.len() != l.len() || o.last().map(|m| (m.ts, m.text.len())) != l.last().map(|m| (m.ts, m.text.len()))).unwrap_or(false) };
+            if grew && !end { self.hfetch(&format!("prefs_{id}"), &format!("/sessions/{id}/prefs"), true); }
             { let k = format!("lasterr_{id}"); let e = err.unwrap_or(Value::Null); self.set(move |st| { st.data.insert(k, Arc::new(e)); }); }
             let plan: Option<Vec<Step>> = self.scall(id, "GET", &format!("/sessions/{id}/plan"), None).ok().map(|v| arr(v.get("items").unwrap_or(&Value::Null)).iter().map(|x| Step { text: s(x, "text"), status: s(x, "status") }).collect());
             let id = id.to_string(); self.set(move |st| { if end { if let Some(r) = st.run.as_mut().filter(|r| r.sid == id) { r.done = true; } } if let Some(p) = plan { st.plans.insert(id.clone(), p); } st.msgs.insert(id, l); });
@@ -513,15 +516,24 @@ impl Api {
 
     /// Sends a message and follows the run live. `id` empty = a new chat in `cwd`.
     pub fn send(self: &Arc<Self>, id: String, text: String, cwd: String, mode: String, model: String, effort: String, more: Value, kind: &str, on_srv: bool, branch: Option<Value>, pc: String, from: String) {
+        let mut body = json!({"text": text, "mode": mode, "model": model, "effort": effort});
+        if let (Some(b), Some(m)) = (body.as_object_mut(), more.as_object()) { for (k, v) in m { b.insert(k.clone(), v.clone()); } }   // ultra, delegate: only what this server knows
+        if id.is_empty() { body["cwd"] = json!(cwd); if kind == "talk" { body["kind"] = json!("talk"); } else if let Some(b) = branch { body["worktree"] = b; } if !from.is_empty() { body["from"] = json!(from); } if !pc.is_empty() { body["run"] = json!(pc); } }   // worktree: its own branch in its own folder
+        self.run_and_follow(id, text, on_srv, Some(body));
+    }
+    /// "Try again" on the lasting error note: a short POST, then the chat is followed like after a send. Only a real failure brings the note back.
+    pub fn retry(self: &Arc<Self>, id: &str, prompt: &str) {
+        self.put(&format!("lasterr_gone_{id}"), json!(chrono::Utc::now().timestamp_millis()));
+        self.run_and_follow(id.to_string(), prompt.to_string(), false, None);
+    }
+    /// Sends (`body`) or has the server try the failed message again (None), then follows the run live until it ends.
+    fn run_and_follow(self: &Arc<Self>, id: String, text: String, on_srv: bool, body: Option<Value>) {
         let key = if id.is_empty() { "new".to_string() } else { id.clone() };
         self.set(|st| { st.failed.remove(&id); st.run = Some(Run { key: key.clone(), sid: id.clone(), sent: text.clone(), at: chrono::Utc::now().timestamp_millis() as f64, ..Default::default() }); });
-        let me = self.clone(); let kind = kind.to_string();
+        let me = self.clone(); let retry = body.is_none();
         std::thread::spawn(move || {
-            let mut body = json!({"text": text, "mode": mode, "model": model, "effort": effort});
-            if let (Some(b), Some(m)) = (body.as_object_mut(), more.as_object()) { for (k, v) in m { b.insert(k.clone(), v.clone()); } }   // ultra, delegate: only what this server knows
-            if id.is_empty() { body["cwd"] = json!(cwd); if kind == "talk" { body["kind"] = json!("talk"); } else if let Some(b) = branch { body["worktree"] = b; } if !from.is_empty() { body["from"] = json!(from); } if !pc.is_empty() { body["run"] = json!(pc); } }   // worktree: its own branch in its own folder
             let (base, token) = if on_srv || (!id.is_empty() && me.is_hub(&id)) { me.hub() } else { (me.base.clone(), me.token.clone()) };
-            let url = format!("{}/sessions/{}/send", base, if id.is_empty() { "new" } else { &id });
+            let url = format!("{}/sessions/{}/{}", base, if id.is_empty() { "new" } else { &id }, if retry { "retry" } else { "send" });
             let mut had_output = false; let mut next = 0u64;   // the number of the next event: after a lost connection the rest is asked from there
             // reads events until the run ends; true when it did
             let mut follow = |r: ureq::Response, had: &mut bool, next: &mut u64| -> bool {
@@ -550,12 +562,28 @@ impl Api {
             // not reachable at all means it was not sent: a Hearth that is just restarting gets some seconds
             let t0 = std::time::Instant::now();
             let res = loop {
-                match Self::agent(60 * 60).post(&url).set("Authorization", &format!("Bearer {token}")).send_json(body.clone()) {
+                let req = Self::agent(if retry { 30 } else { 60 * 60 }).post(&url).set("Authorization", &format!("Bearer {token}"));
+                match if let Some(b) = &body { req.send_json(b.clone()) } else { req.send_json(json!({})) } {
                     Err(ureq::Error::Transport(t)) if t.kind() == ureq::ErrorKind::ConnectionFailed && t0.elapsed().as_secs() < 25 => std::thread::sleep(Duration::from_millis(1200)),
                     x => break x,
                 }
             };
-            match res {
+            // the server answers a retry at once ({"ok": true}); it runs already (409): follow that run all the same. Nothing to try again (404): the note was old.
+            let mut gone = false;
+            let (res, follow_only) = match res { Ok(_) | Err(ureq::Error::Status(409, _)) if retry => (None, true), Err(ureq::Error::Status(404, _)) if retry => { gone = true; (None, false) }, x => (Some(x), false) };
+            if follow_only {
+                    let mut ended = false; let mut misses = 0;
+                    while !ended {
+                        if misses > 40 { break; }
+                        std::thread::sleep(Duration::from_millis(if misses == 0 { 300 } else { 1500 }));
+                        match Self::agent(60 * 60).get(&format!("{base}/sessions/{id}/stream?from={next}")).set("Authorization", &format!("Bearer {token}")).call() {
+                            Ok(r) => { misses = 0; let was = next; ended = follow(r, &mut had_output, &mut next); if !ended && next == was { misses += 1; } }
+                            Err(ureq::Error::Status(404, _)) => { if misses > 6 { break; } misses += 1; }   // not started yet, or already over
+                            Err(ureq::Error::Status(..)) => break,
+                            Err(_) => { misses += 1; if misses == 2 { next = 0; me.set(|st| if let Some(r) = st.run.as_mut() { r.parts.clear(); }); } }
+                        }
+                    }
+            } else if let Some(res) = res { match res {
                 Ok(r) => {
                     let mut ended = follow(r, &mut had_output, &mut next); let mut misses = 0;
                     while !ended {   // the connection was lost, Claude goes on: follow it again
@@ -571,8 +599,8 @@ impl Api {
                     }
                 }
                 Err(ureq::Error::Status(c, r)) => { let e = r.into_json::<Value>().ok().map(|j| s(&j, "error")).filter(|e| !e.is_empty()).unwrap_or(format!("The relay said {c}")); me.set(|st| if let Some(r) = st.run.as_mut() { r.error = e; }); }
-                Err(_) => me.set(|st| if let Some(r) = st.run.as_mut() { r.error = if on_srv { "The server does not answer. Your message is back in the box.".into() } else { "Hearth on this computer does not answer. Your message is back in the box; try again in a moment.".into() }; }),
-            }
+                Err(_) => me.set(|st| if let Some(r) = st.run.as_mut() { r.error = if retry { "Hearth does not answer. Try again in a moment.".into() } else if on_srv { "The server does not answer. Your message is back in the box.".into() } else { "Hearth on this computer does not answer. Your message is back in the box; try again in a moment.".into() }; }),
+            } }
             let sid = me.st.lock().unwrap_or_else(|e| e.into_inner()).run.as_ref().map(|r| r.sid.clone()).unwrap_or_default();
             // the live answer stays on the screen until the finished chat is here; then the one takes the place of the other in one go
             if !sid.is_empty() { me.load_msgs_end(&sid); me.hfetch(&format!("prefs_{sid}"), &format!("/sessions/{sid}/prefs"), true); }   // the model that really answered, a lasting error
@@ -580,7 +608,8 @@ impl Api {
             me.load_sessions();
             // a failed send says why and gives the text back instead of leaving the screen silent
             let failed = me.st.lock().unwrap_or_else(|e| e.into_inner()).run.as_ref().map(|r| r.error.clone()).filter(|e| !e.is_empty());
-            if let Some(e) = failed { let fid = sid.clone(); if !fid.is_empty() { me.set(move |st| { st.failed.insert(fid); }); } if !had_output { if id.is_empty() { me.set({ let t = text.clone(); move |st| st.unsent = Some(t) }); } else { me.put(&format!("notsent_{id}"), json!({"text": text})); } } me.toast(e); }
+            if gone { me.put(&format!("lasterr_gone_{id}"), json!(chrono::Utc::now().timestamp_millis())); }
+            if let Some(e) = failed { let fid = sid.clone(); if !fid.is_empty() { me.set(move |st| { st.failed.insert(fid); }); } if retry { me.put(&format!("lasterr_gone_{id}"), json!(0)); } else if !had_output { if id.is_empty() { me.set({ let t = text.clone(); move |st| st.unsent = Some(t) }); } else { me.put(&format!("notsent_{id}"), json!({"text": text})); } } me.toast(e); }
             me.set(|st| { st.run = None; });
         });
     }
@@ -598,12 +627,6 @@ impl Api {
     pub fn load_agents(self: &Arc<Self>, id: &str) {
         let (me, id) = (self.clone(), id.to_string());
         std::thread::spawn(move || { let r = me.scall(&id, "GET", &format!("/sessions/{id}/agents"), None); if let Ok(v) = r { me.put(&format!("agents_{id}"), v); } });
-    }
-    /// "Try again" on the lasting error note: the server sends the message that failed once more, and the app follows the chat again.
-    pub fn retry(self: &Arc<Self>, id: &str) {
-        let (me, id) = (self.clone(), id.to_string());
-        self.put(&format!("lasterr_gone_{id}"), json!(chrono::Utc::now().timestamp_millis()));
-        std::thread::spawn(move || { match me.scall(&id, "POST", &format!("/sessions/{id}/retry"), None) { Ok(_) => { me.set({ let i = id.clone(); move |st| { st.failed.remove(&i); } }); std::thread::sleep(Duration::from_millis(800)); me.load_sessions(); me.load_msgs(&id); } Err(e) => { me.put(&format!("lasterr_gone_{id}"), json!(0)); me.toast(e); } } });
     }
     /// Says something to Claude while it works. When that cannot be, the message waits for the end (the app picks it up from "steer_back").
     pub fn steer(self: &Arc<Self>, id: String, text: String) {

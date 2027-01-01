@@ -82,6 +82,9 @@ fn hearth164() {
     c.ok_x("12 a passing error is tried again by itself, then a lasting note", le["type"] == "error" && le["text"] == "Claude's servers had a problem." && le["retries"] == 3 && le["prompt"] == "this fails" && runs().iter().filter(|x| x["text"] == "Go on where you stopped.").count() == 3, le.to_string());
     env.write("home/fixed", "");
     let r = a.t("POST", &format!("/sessions/{fsid}/retry"), &tok, Some(json!({})));
-    c.ok_x("13 Try again sends it once more, and the note goes", r.code == 200 && a.t("GET", &format!("/sessions/{fsid}/prefs"), &tok, None).j["lastError"].is_null(), r.text.chars().take(200).collect::<String>());
+    let st = a.t("GET", &format!("/sessions/{fsid}/stream?from=0"), &tok, None);   // the chat follows the run it started
+    c.ok_x("13a the run is there to follow at once", st.code == 200 && st.text.contains("\"t\":\"done\"") && !st.text.contains("\"error\":true"), st.text.chars().take(200).collect::<String>());
+    let gone = wait_for(10000, || a.t("GET", &format!("/sessions/{fsid}/prefs"), &tok, None).j["lastError"].is_null());
+    c.ok_x("13 Try again sends it once more (the chat follows it), and the note goes", r.code == 200 && r.j["ok"] == true && gone, r.text.chars().take(200).collect::<String>());
     c.finish();
 }

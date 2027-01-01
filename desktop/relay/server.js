@@ -123,6 +123,8 @@ function start(opts) {
   const writeCfg = (patch) => { fs.mkdirSync(dir, { recursive: true }); const old = readCfg(), next = { ...old, ...patch }; safefile.write(cfgFile, JSON.stringify(next)); if (next.token !== old.token || !fs.existsSync(cfgFile + '.bak') || JSON.stringify(next.keys) !== JSON.stringify(old.keys)) { try { safefile.write(cfgFile + '.bak', JSON.stringify(next)); } catch { /* the real one is written */ } } };
   if (!readCfg().token) writeCfg({ token: (opts.seedToken || '').trim() || crypto.randomBytes(publicMode ? 32 : 16).toString('base64url') });
   const token = readCfg().token;
+  /** A chat's prefs as devices see them: what Hearth keeps for itself (keys starting with "_") stays here. */
+  const publicPrefs = (sid) => { const p = getPrefs(sid); for (const k of Object.keys(p)) if (k.startsWith('_')) delete p[k]; return p; };
   const getPrefs = (sid) => ({ call: 'off', run: 'auto', kind: 'code', ultra: false, delegate: false, lastError: null, ...((readCfg().prefs || {})[sid] || {}) });
   const perms = require('./perms');
   /** Options an owner can switch (Settings → Server): work outside the projects folder, allow Full auto, and the commands allowed for good. */
@@ -290,8 +292,8 @@ function start(opts) {
       if (typeof v === 'string') { const ok = k === 'mode' ? MODES.includes(v) : k === 'model' ? models.validModel(v) : models.validEffort(v); if (ok && (p[k] || '') !== v) keep[k] = v; }
       else if (p[k]) b[k] = p[k];
     }
-    for (const k of ['ultra', 'delegate']) {   // switches of this chat: Ultracode, and agents do the work
-      if (typeof b[k] === 'boolean') { if (!!p[k] !== b[k]) keep[k] = b[k]; }
+    for (const k of ['ultra', 'delegate']) {   // switches of this chat: Ultracode, and agents do the work (a limited key cannot change them)
+      if (typeof b[k] === 'boolean' && !limitedNow()) { if (!!p[k] !== b[k]) keep[k] = b[k]; }
       else if (typeof p[k] === 'boolean') b[k] = p[k];
     }
     if (Object.keys(keep).length && !b.oneOff) setPrefs(sid, keep);   // a voice call's quick model is not the chat's choice
@@ -679,7 +681,9 @@ function start(opts) {
   function failedForGood(job, raw, retries) {
     const sid = job.sid; if (!sid) return;
     const detail = String(raw || job.resultText || job.errText || '').slice(0, 2000), text = plainReason(detail, job);
-    setPrefs(sid, { lastError: { type: 'error', text, detail, at: Date.now(), retries: retries || 0, prompt: job.prompt || '' } });
+    const rb = job.resumeBody || {};   // how the run was started (a friend's prompt, a limited key): Try again starts it the same way; devices do not see this
+    setPrefs(sid, { lastError: { type: 'error', text, detail, at: Date.now(), retries: retries || 0, prompt: job.prompt || '' },
+      _lastErrorRun: { ...(rb.noRoot ? { noRoot: true } : {}), ...(rb.limited || job.limited ? { limited: true } : {}), ...(job.byMember ? { by: job.by, byReq: job.byReq, byMember: job.byMember } : {}) } });
     const base = baseFor(sid, job.cwd), prefs = getPrefs(sid);
     publish({ ...base, kind: 'error', call: prefs.call === 'attention', text: `Claude stopped in ${base.title}: ${text}`.slice(0, 240), seconds: Math.round((Date.now() - job.started) / 1000) });
   }
@@ -725,7 +729,7 @@ function start(opts) {
     if (limitedRun && !SAFE_MODES.includes(mode)) mode = 'acceptEdits';
     models.normEffort(body);
     const kind = body.kind === 'talk' || (sidParam !== 'new' && getPrefs(sidParam).kind === 'talk') ? 'talk' : 'code';
-    const ultra = kind !== 'talk' && body.ultra === true;             // Ultracode: per chat, through this run's own settings (talk chats never)
+    const ultra = kind !== 'talk' && body.ultra === true && !limitedRun;   // Ultracode: per chat, through this run's own settings (talk chats and limited keys never)
     const delegate = kind !== 'talk' && body.delegate === true;       // agents do the work, Claude leads
     const guardOn = kind !== 'talk' && guardSetting();                // the guard against hidden orders
     const tag = (ultra ? '-ultra' : '') + (guardOn ? '' : '-noguard');   // one settings file per kind of run, shared by the chats of that kind
@@ -1278,7 +1282,7 @@ function start(opts) {
     if (job.limitHit) { onLimit(job); return; }
     if (job.autoRetry) { scheduleRetry(job, job.autoRetry); return; }   // no message to you: it is tried again in a moment
     if (job.error && !job.stopped) { failedForGood(job, job.resultText || job.errText, (job.resumeBody || {}).retry || 0); return; }
-    if (!job.error && getPrefs(sid).lastError) setPrefs(sid, { lastError: null });   // an answer came: the note of the last error goes
+    if (!job.error && getPrefs(sid).lastError) setPrefs(sid, { lastError: null, _lastErrorRun: null });   // an answer came: the note of the last error goes
     const prefs = getPrefs(sid);
     const base = baseFor(sid, job.cwd);
     const seconds = Math.round((Date.now() - job.started) / 1000);
@@ -1596,7 +1600,7 @@ function start(opts) {
           const running = run.has(id) || far.has(id), busy = running || (!quiet && !!f && (Date.now() - f.mtime) / 1000 < 20);
           return json(res, 200, { running, busy });
         }
-        if (parts[0] === 'sessions' && parts[2] === 'prefs') return json(res, 200, getPrefs(parts[1]));
+        if (parts[0] === 'sessions' && parts[2] === 'prefs') return json(res, 200, publicPrefs(parts[1]));
         if (parts[0] === 'sessions' && parts[2] === 'agents') {   // the agents and workflows this chat's Claude started (the app asks every 2 s while something runs)
           const id = parts[1];
           if (hubSync && hubSync.findElsewhere(id)) return json(res, 200, { running: false, workflows: [], agents: [], updated: Date.now() });
@@ -2152,18 +2156,20 @@ function start(opts) {
           if (validRun(b.run)) patch.run = b.run;
           if (Object.keys(patch).length) setPrefs(parts[1], patch);
           syncRunPrefs(parts[1], { ...b });   // mode, model and effort, picked on any device
-          return json(res, 200, getPrefs(parts[1]));
+          return json(res, 200, publicPrefs(parts[1]));
         }
         if (parts[0] === 'sessions' && parts[2] === 'retry') {   // "Try again" on the note of the last error: the message that failed, once more
           const sidr = parts[1], le = getPrefs(sidr).lastError;
           if (!le || !le.prompt) return json(res, 404, { error: 'There is nothing to try again in this chat.' });
           const old = jobs.get(sidr); if (old && !old.done) return json(res, 409, { error: 'Claude is still working on this chat' });
           { const w = retryWaits.get(sidr); if (w) { clearTimeout(w.timer); retryWaits.delete(sidr); } }
-          const b2 = { mode: b.mode, model: b.model, effort: b.effort, ultra: b.ultra, delegate: b.delegate, text: le.prompt };
+          const how = getPrefs(sidr)._lastErrorRun || {};
+          const b2 = { mode: b.mode, model: b.model, effort: b.effort, ultra: b.ultra, delegate: b.delegate, text: le.prompt, ...(how.noRoot ? { noRoot: true } : {}), ...(how.limited ? { limited: true } : {}) };
           syncRunPrefs(sidr, b2);
           const r = startJob(b2, sidr);
           if (r.error) return json(res, r.error, { error: r.message });
-          return attach(res, r.job, 0);
+          if (how.byMember) { r.job.by = how.by; r.job.byReq = how.byReq; r.job.byMember = how.byMember; }   // still the friend's prompt
+          return json(res, 200, { ok: true });   // the app follows the chat as after a send
         }
         if (parts[0] === 'sessions' && parts[2] === 'send') {
           const sidr = parts[1];

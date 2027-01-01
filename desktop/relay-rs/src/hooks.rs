@@ -37,7 +37,7 @@ impl Relay {
             }
         } else if name == "PermissionRequest" {
             let cmd = input.s("command");
-            let guarded = self.guarded(&sid);   // hidden orders came in during this run: you decide, not a rule or Full auto
+            let guarded = self.guarded(&sid, &tool, &input);   // hidden orders came in during this run: you decide, not a rule or Full auto
             if tool == "Bash" {
                 if let Some(dr) = self.deny_rules().into_iter().find(|r| cmd.contains(&r.s("prefix"))) {
                     self.log_decision(json!({"tool": tool, "text": clip(&cmd, 120), "result": "denied by your rule", "rule": dr.s("label"), "chat": sid}));

@@ -128,8 +128,16 @@ fn plain_reason(raw: &str, auth: bool) -> String {
     if m(r"(?i)connection|ECONN|ENOTFOUND|EAI_AGAIN|fetch failed|network") { return "The connection to Claude broke.".into(); }
     if died_re().is_match(raw) { return "Claude stopped unexpectedly.".into(); }
     if limit_re().is_match(raw) { return "Your usage limit is reached.".into(); }
-    let t = clip(&raw.split_whitespace().collect::<Vec<_>>().join(" "), 160);
-    if t.is_empty() { "Something went wrong.".into() } else { t }
+    // an API error with a message of its own ("API Error: 400 {...\"message\":\"...\"}"): that message, in short; the raw text goes in the details
+    let msg = regex::Regex::new(r#""message"\s*:\s*"((?:[^"\\]|\\.)*)""#).unwrap().captures(raw).map(|c| c[1].replace("\\\"", "\"")).filter(|m| !m.trim().is_empty());
+    let code = regex::Regex::new(r"API Error:\s*(\d{3})").unwrap().captures(raw).map(|c| c[1].to_string());
+    let one = |t: &str| clip(&t.split_whitespace().collect::<Vec<_>>().join(" "), 160);
+    match (code, msg) {
+        (Some(c), Some(m)) => format!("Claude refused the request ({c}): {}", one(&m)),
+        (Some(c), None) if c.starts_with('4') => format!("Claude refused the request ({c})."),
+        (None, Some(m)) => one(&m),
+        _ => { let first = raw.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(""); if first.is_empty() { "Something went wrong.".into() } else { one(first) } }
+    }
 }
 
 pub fn detect_call(text: &str) -> Option<&'static str> {
@@ -156,9 +164,11 @@ pub fn limit_re() -> regex::Regex { regex::Regex::new(r"(?i)(usage|rate)\s+limit
 
 pub struct Started { pub job: Arc<Job> }
 /// A chat that waits to try again by itself after an error.
-static RETRY_WAITS: Mutex<Option<std::collections::HashMap<String, tokio::task::JoinHandle<()>>>> = Mutex::new(None);
-fn retry_take(sid: &str) -> Option<tokio::task::JoinHandle<()>> { RETRY_WAITS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).remove(sid) }
-fn retry_put(sid: &str, h: tokio::task::JoinHandle<()>) { if let Some(o) = RETRY_WAITS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(sid.to_string(), h) { o.abort(); } }
+/// (the wait, the run that failed, how many tries it had)
+type RetryWait = (tokio::task::JoinHandle<()>, Arc<Job>, u32);
+static RETRY_WAITS: Mutex<Option<std::collections::HashMap<String, RetryWait>>> = Mutex::new(None);
+fn retry_take(sid: &str) -> Option<RetryWait> { RETRY_WAITS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).remove(sid) }
+fn retry_put(sid: &str, w: RetryWait) { if let Some(o) = RETRY_WAITS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(sid.to_string(), w) { o.0.abort(); } }
 /// "Agents do the work": the lead Claude hands the work to background agents and stays free for you.
 pub const DELEGATE_PROMPT: &str = "You lead. For every request, start background agents (Agent tool with run_in_background: true, or a workflow when ultracode is on) to do the work, with clear briefs; do not do the work yourself unless it is a one-line answer. Stay free: when the user writes again while agents run, decide which agent it concerns and pass it on at once (SendMessage to that agent, or stop it and start a new one), then say in one line what you did. When agents finish, report their results in short.";
 pub type StartResult = Result<Started, (u16, String)>;
@@ -167,7 +177,7 @@ impl Relay {
     /// Starts a turn: a new chat (sid "new") or a message in an existing chat. Port of startJob.
     pub fn start_job(self: &Arc<Self>, body: &Value, sid_param: &str) -> StartResult {
         if let Some((_, h)) = self.limit_waits.lock().unwrap().remove(sid_param) { h.abort(); }   // you wrote again yourself: no need to wait for the reset
-        if let Some(h) = retry_take(sid_param) { h.abort(); }   // the same for a try again after an error
+        if !body.t("ready") { if let Some(w) = retry_take(sid_param) { w.0.abort(); } }   // the same for a try again after an error (not for "get ready": nothing is sent yet)
         let body = &{ let mut b = body.clone(); if sid_param != "new" { let p = self.get_prefs(sid_param); for k in ["ultra", "delegate"] { if !b.get(k).map(|v| v.is_boolean()).unwrap_or(false) { set(&mut b, k, json!(p.t(k))); } } } b };   // a run Hearth starts by itself (after a limit, a restart) keeps the chat's switches
         let Some(claude) = find_claude() else { return Err((500, "Claude Code was not found on this computer. Install it first: https://claude.com/claude-code".into())) };
         let bmode = body.s("mode");
@@ -185,7 +195,7 @@ impl Relay {
         if guard {   // the guard against hidden orders: tool output is looked at, and while a run is "guarded" commands need your yes
             let quick = format!("curl -s -m 20 -X POST -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:{}/hook", self.o.port);
             hooks["PostToolUse"] = json!([{"matcher": crate::guard::POST_MATCHER, "hooks": [{"type": "command", "command": quick, "timeout": 25}]}]);
-            hooks["PreToolUse"] = json!([{"matcher": crate::guard::PRE_MATCHER, "hooks": [{"type": "command", "command": quick, "timeout": 25}]}]);
+            hooks["PreToolUse"] = json!([{"matcher": crate::guard::PRE_MATCHER, "hooks": [{"type": "command", "command": hook_cmd, "timeout": wait_s}]}]);   // it may wait for your yes
         }
         let plain_settings = json!({"hooks": {"PermissionRequest": hooks["PermissionRequest"].clone()}});   // talk chats: no guard
         let run_settings = json!({"hooks": hooks});
@@ -580,6 +590,7 @@ impl Relay {
 
     /// The Stop button: end the run of this chat here, and withdraw an approval it was waiting for.
     pub fn stop_job(self: &Arc<Self>, sid: &str) -> bool {
+        if let Some((h, j, n)) = retry_take(sid) { h.abort(); let raw = { let g = j.st.lock().unwrap(); if g.result_text.trim().is_empty() { g.fail_text.clone() } else { g.result_text.clone() } }; self.failed_for_good(&j, &raw, n); }   // Stop: no more tries by itself, the note stays
         let Some(j) = (if sid.is_empty() { None } else { self.job(sid) }) else { return crate::live::stop(sid) };
         if j.is_done() { return crate::live::stop(sid); }
         let jsid = j.sid();
@@ -642,14 +653,15 @@ impl Relay {
             me.sync_run_prefs(&sid2, &mut b);
             if let Err((_, m)) = tokio::task::block_in_place(|| me.start_job(&b, &sid2)) { me.log(&format!("trying again: {m}")); me.failed_for_good(&j, &m, n); }
         });
-        retry_put(sid, h);
+        retry_put(sid, (h, job.clone(), n - 1));
     }
     /// It still fails, or it is not an error that passes: a note that stays at the end of the chat, and a message to you.
     fn failed_for_good(self: &Arc<Self>, job: &Arc<Job>, raw: &str, retries: u32) {
         let sid = job.sid(); if sid.is_empty() { return; }
-        let (auth, prompt) = { let g = job.st.lock().unwrap(); (g.auth_fail, g.prompt.clone()) };
+        let (auth, prompt, run) = { let g = job.st.lock().unwrap(); (g.auth_fail, g.prompt.clone(), json!({"noRoot": job.resume_body.t("noRoot"), "limited": job.resume_body.t("limited"), "by": g.by, "byReq": g.by_req, "byMember": g.by_member})) };
         let detail = clip(raw, 2000); let text = plain_reason(&detail, auth);
-        self.set_prefs(&sid, json!({"lastError": {"type": "error", "text": text, "detail": detail, "at": now_i(), "retries": retries, "prompt": prompt}}));
+        // "run": who it ran for and how, so Try again runs it the same way (a member of a shared chat, a limited key)
+        self.set_prefs(&sid, json!({"lastError": {"type": "error", "text": text, "detail": detail, "at": now_i(), "retries": retries, "prompt": prompt}, "_lastErrorRun": run}));   // (keys with "_" stay on the server)
         let base = self.base_for(&sid, &job.cwd); let call = self.get_prefs(&sid).s("call");
         self.publish(merge(&base, &json!({"kind": "error", "call": call == "attention", "text": clip(&format!("Claude stopped in {}: {text}", base.s("title")), 240), "seconds": ((now_ms() - job.started) / 1000.0).round()})));
     }
@@ -658,11 +670,14 @@ impl Relay {
         let le = self.get_prefs(sid).g("lastError").clone();
         if !le.is_object() || le.s("prompt").is_empty() { return Err((404, "There is nothing to try again in this chat.".into())); }
         if self.job_busy(sid) { return Err((409, "Claude is still working on this chat".into())); }
-        if let Some(h) = retry_take(sid) { h.abort(); }
-        let mut b2 = json!({"text": le.s("prompt")});
+        if let Some(w) = retry_take(sid) { w.0.abort(); }
+        let run = self.get_prefs(sid).g("_lastErrorRun").clone();
+        let mut b2 = json!({"text": le.s("prompt"), "noRoot": run.t("noRoot"), "limited": run.t("limited")});
         for k in ["mode", "model", "effort", "ultra", "delegate"] { if let Some(v) = b.get(k) { set(&mut b2, k, v.clone()); } }
         self.sync_run_prefs(sid, &mut b2);
-        self.start_job(&b2, sid).map(|s| s.job)
+        let job = self.start_job(&b2, sid).map(|s| s.job)?;
+        if !run.s("by").is_empty() { let mut g = job.st.lock().unwrap(); g.by = run.s("by"); g.by_req = run.s("byReq"); g.by_member = run.s("byMember"); }
+        Ok(job)
     }
 
     /// Auto-compact gave up (the chat fills its context again right after every compact): the chat cannot go on.
@@ -928,6 +943,13 @@ pub async fn run_once(claude: &str, args: Vec<String>, cwd: &str, stdin: String,
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn errors_in_plain_words() {
+        assert_eq!(super::plain_reason(r#"API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 210000 tokens > 200000 maximum"}}"#, false), "Claude refused the request (400): prompt is too long: 210000 tokens > 200000 maximum");
+        assert_eq!(super::plain_reason("API Error: 500 {\"type\":\"api_error\",\"message\":\"Internal server error\"}", false), "Claude's servers had a problem.");
+        assert_eq!(super::plain_reason("Prompt is too long", false), "Prompt is too long");
+        assert_eq!(super::plain_reason("API Error: 413", false), "Claude refused the request (413).");
+    }
     #[test]
     fn a_notification_is_the_answer_in_plain_words() {
         assert_eq!(super::in_short("## Done\n\nI added **the box** in `a.js`.\n\n```js\nlet a = 1;\n```\n- it works", 220), "Done. I added the box in a.js. it works.");
