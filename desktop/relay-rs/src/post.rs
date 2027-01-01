@@ -206,7 +206,7 @@ impl Relay {
             }
             ("admin", "safety") => {
                 if ["off", "button", "auto"].contains(&b.s("improve").as_str()) { self.write_cfg(json!({"improve": b.s("improve")})); }
-                for k in ["plain", "snapshots", "backups", "plans", "useApiKey"] { if b.get(k).is_some() { self.write_cfg(json!({ k: b.t(k) })); } }
+                for k in ["plain", "snapshots", "backups", "plans", "useApiKey", "guard"] { if b.get(k).is_some() { self.write_cfg(json!({ k: b.t(k) })); } }
                 if let Some(Value::String(k)) = b.get("apiKey") {   // "" removes it
                     let k = k.trim();
                     if k.is_empty() { let _ = std::fs::remove_file(self.dir.join("anthropic-key")); self.write_cfg(json!({"useApiKey": false})); }
@@ -519,6 +519,9 @@ impl Relay {
                     return j(200, json!({"ok": crate::util::blocking(|| self.start_job(&b, &sid)).is_ok()}));
                 }
                 "send" => return self.send(&sid, b, gz).await,
+                "retry" if n == 3 => {   // "Try again" on the note of the last error: the message that failed, once more
+                    return match crate::util::blocking(|| self.retry_failed(&sid, &b)) { Err((c, m)) => j(c, json!({"error": m})), Ok(job) => self.attach(&job, 0) };
+                }
                 _ => {}
             }
         }
@@ -632,7 +635,7 @@ impl Relay {
         let mode_of = |b: &Value| if MODES.contains(&b.s("mode").as_str()) { b.s("mode") } else { "auto".into() };
         if sidr != "new" { if let Some(away) = self.hub_sync.as_ref().and_then(|h| h.find_elsewhere_v(sidr)) {   // this chat's files only exist on one of your computers: hand the message to it
             let p = self.get_prefs(sidr);
-            crate::agent::queue_work(self, json!({"id": rand_hex(6), "session": sidr, "cwd": away.s("cwd"), "target": away.s("machine"), "text": clip(&b.s("text"), 20000), "mode": mode_of(&b), "model": b.s("model"), "effort": b.s("effort"), "call": p.g("call"), "kind": p.g("kind"), "created": now_i()}));
+            crate::agent::queue_work(self, json!({"id": rand_hex(6), "session": sidr, "cwd": away.s("cwd"), "target": away.s("machine"), "text": clip(&b.s("text"), 20000), "mode": mode_of(&b), "model": b.s("model"), "effort": b.s("effort"), "ultra": b.g("ultra"), "delegate": b.g("delegate"), "call": p.g("call"), "kind": p.g("kind"), "created": now_i()}));
             return ndjson(&[json!({"t": "queued", "to": away.s("machine"), "online": crate::agent::is_online(self, &away.s("machine"))}), json!({"t": "end"})]);
         } }
         let prefs0 = if sidr == "new" { json!({"run": "vps"}) } else { self.get_prefs(sidr) };
@@ -643,7 +646,7 @@ impl Relay {
             let target = crate::agent::target_for(self, &run);
             let root = self.root.clone().unwrap_or_default();
             let text = clip(&b.s("text").split(root.as_str()).collect::<Vec<_>>().join(crate::chathub::MARK), 20000);
-            crate::agent::queue_work(self, json!({"id": rand_hex(6), "session": "", "newChat": true, "kind": kind, "target": target, "rel": if kind == "talk" { "Talks".into() } else { relative(&root, &cwd) }, "text": text, "mode": mode_of(&b), "model": b.s("model"), "effort": b.s("effort"), "call": "off", "created": now_i()}));
+            crate::agent::queue_work(self, json!({"id": rand_hex(6), "session": "", "newChat": true, "kind": kind, "target": target, "rel": if kind == "talk" { "Talks".into() } else { relative(&root, &cwd) }, "text": text, "mode": mode_of(&b), "model": b.s("model"), "effort": b.s("effort"), "ultra": b.g("ultra"), "delegate": b.g("delegate"), "call": "off", "created": now_i()}));
             return ndjson(&[json!({"t": "queued", "to": target, "online": target.as_deref().map(|t| crate::agent::is_online(self, t)).unwrap_or(false)}), json!({"t": "end"})]);
         }
         let elsewhere_here = sidr != "new" && self.root.as_ref().map(|root| crate::core::find_session(sidr).map(|f| { let c = crate::core::summary(&f).cwd; !c.is_empty() && !under(&c, root) }).unwrap_or(false)).unwrap_or(false);
@@ -653,7 +656,7 @@ impl Relay {
             if !self.visible_session(&s0.cwd, f.mtime) { return j(403, json!({"error": "that chat is outside the projects folder"})); }
             if self.job_busy(sidr) { return j(409, json!({"error": "Claude is still working on this chat"})); }
             let p = self.get_prefs(sidr); let target = crate::agent::target_for(self, &run);
-            let mut w = json!({"id": rand_hex(6), "session": sidr, "rel": relative(self.root.as_deref().unwrap_or("/"), &s0.cwd), "text": b.s("text"), "mode": mode_of(&b), "model": b.s("model"), "effort": b.s("effort"), "call": p.g("call"), "chatMtime": num(f.mtime), "kind": p.g("kind"), "created": now_i()});
+            let mut w = json!({"id": rand_hex(6), "session": sidr, "rel": relative(self.root.as_deref().unwrap_or("/"), &s0.cwd), "text": b.s("text"), "mode": mode_of(&b), "model": b.s("model"), "effort": b.s("effort"), "ultra": b.g("ultra"), "delegate": b.g("delegate"), "call": p.g("call"), "chatMtime": num(f.mtime), "kind": p.g("kind"), "created": now_i()});
             if let Some(t) = &target { set(&mut w, "target", json!(t)); }
             crate::agent::queue_work(self, w);
             let online = target.as_deref().map(|t| crate::agent::is_online(self, t)).unwrap_or(false) || (!run.starts_with("pc:") && crate::agent::laptop_online(self).is_some());

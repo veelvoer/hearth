@@ -50,6 +50,7 @@ fun SafetyCard() {
         val d = data
         if (d == null) { Spacer(Modifier.height(10.dp)); Skeleton(56.dp, radius = 14.dp); return@Card }
         Row2("Plain language", "Claude explains in everyday words, without jargon or code unless you ask.") { Switch(d.optBoolean("plain", false), { Store.plainSent(c); call(JSONObject().put("plain", it)) }) }
+        if (d.has("guard")) Row2("Guard against hidden orders", "Web pages, files, mails and tool results can hide orders meant for Claude. Hearth tells Claude they are data, checks what tools bring back, and when it finds such orders Claude asks you before every command for the rest of that run. You get a note in the chat.") { Switch(d.optBoolean("guard", true), { call(JSONObject().put("guard", it)) }) }   // only servers that have it say so
         Row2("A plan with every task", "Claude makes a checklist before it starts on a task (not for a question); you follow it in the chat and on your watch. Off: start a message with /plan to get one anyway.") { Switch(d.optBoolean("plans", true), { call(JSONObject().put("plans", it)) }) }
         if (d.has("improve")) {
             val cur = d.optString("improve", "button")

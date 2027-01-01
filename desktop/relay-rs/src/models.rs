@@ -11,7 +11,9 @@ pub const FAMILIES: [(&str, &str, &str, &[(&str, &str, &str)]); 4] = [
     ("sonnet", "Sonnet", "Fast, good for everyday coding", &[("claude-sonnet-5-6", "Sonnet 5.6", ""), ("claude-sonnet-5-5", "Sonnet 5.5", ""), ("claude-sonnet-5", "Sonnet 5", ""), ("claude-sonnet-4-6", "Sonnet 4.6", "")]),
     ("haiku", "Haiku", "Fastest and lightest", &[("claude-haiku-5-5", "Haiku 5.5", ""), ("claude-haiku-4-5", "Haiku 4.5", "")]),
 ];
-pub const EFFORTS: [(&str, &str, &str); 7] = [("", "Default", ""), ("low", "Low", "Quick answers, least usage"), ("medium", "Medium", ""), ("high", "High", ""), ("xhigh", "Extra high", "Best for most coding"), ("max", "Max", "Hardest problems, most usage"), ("ultracode", "Ultracode", "Extra high, and several Claudes work together on big tasks. Uses much more")];
+pub const EFFORTS: [(&str, &str, &str); 6] = [("", "Default", ""), ("low", "Low", "Quick answers, least usage"), ("medium", "Medium", ""), ("high", "High", ""), ("xhigh", "Extra high", "Best for most coding"), ("max", "Max", "Hardest problems, most usage")];
+/// Ultracode is its own switch now (the "ultra" pref); a 1.63.0 device still sends it as an effort level: that means Extra high plus the switch.
+pub const OLD_ULTRA: &str = "ultracode";
 /// What the "fable" alias means: the CLI does not know it yet.
 pub const FABLE_LATEST: &str = "claude-fable-5-2";
 
@@ -25,6 +27,7 @@ pub fn valid_effort(e: &str) -> bool { EFFORTS.iter().any(|x| x.0 == e) }
 /// The value for --model, or None.
 pub fn cli_model(m: &str) -> Option<String> {
     if m.is_empty() || !valid_model(m) { return None; }
+    if cli_list().map(|l| l.iter().any(|x| x.get("value").and_then(|v| v.as_str()) == Some(m))).unwrap_or(false) { return Some(m.into()); }   // Claude Code knows this name itself
     if m == "fable" { return Some(families().iter().find(|f| f.get("family").and_then(|v| v.as_str()) == Some("fable")).and_then(|f| f.get("models")?.get(0)?.get("id")?.as_str().map(String::from)).unwrap_or_else(|| FABLE_LATEST.into())); }
     Some(m.into())
 }
@@ -102,11 +105,86 @@ pub fn catalog() -> Value {
         g.1.clone()
     };
     let updated = { let at = live().lock().unwrap().0; if at > 0.0 { json!(at) } else { Value::Null } };
-    json!({
-        "aliases": ALIASES.iter().map(|a| item(a.0, a.1, a.2)).collect::<Vec<_>>(),
-        "families": families(),
+    let cli = cli_list();
+    // the "latest" of each name is what Claude Code itself uses, when it told us (not the newest id on the docs page)
+    let aliases: Vec<Value> = ALIASES.iter().map(|a| {
+        let mut it = item(a.0, a.1, a.2);
+        if let Some(c) = cli.as_ref().and_then(|l| l.iter().find(|x| x.get("value").and_then(|v| v.as_str()) == Some(if a.0.is_empty() { "default" } else { a.0 })).cloned()) {
+            let r = c.get("resolvedModel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if !r.is_empty() { it["resolved"] = json!(r); if !a.0.is_empty() { it["name"] = json!(format!("{} ({})", a.1.trim_end_matches(" (latest)"), crate::pricing::label_of(&r))); } }
+            if let Some(d) = c.get("description").and_then(|v| v.as_str()) { it["note"] = json!(d); }
+        }
+        it
+    }).collect();
+    let mut fams = families();
+    if let Some(l) = &cli { for f in fams.iter_mut() { let fam = f.get("family").and_then(|v| v.as_str()).unwrap_or("").to_string(); if let Some(r) = l.iter().find(|x| x.get("value").and_then(|v| v.as_str()) == Some(fam.as_str())).and_then(|x| x.get("resolvedModel").and_then(|v| v.as_str())) { f["latest"] = json!(r); } } }
+    let mut out = json!({
+        "aliases": aliases,
+        "families": fams,
         "updated": updated,
         "efforts": EFFORTS.iter().map(|e| item(e.0, e.1, e.2)).collect::<Vec<_>>(),
         "extra": extra,
-    })
+        "ultra": true, "agents": true, "guard": true, "delegate": true,
+    });
+    if let Some(l) = cli { out["cli"] = Value::Array(l); if let Some(v) = cli_version() { out["cliVersion"] = json!(v); } }
+    out
+}
+
+// ───────── Claude Code's own list of models: asked with "initialize" (no message, nothing used) at the start and every 6 hours ─────────
+fn cli_cell() -> &'static Mutex<Option<(Vec<Value>, String)>> { static C: OnceLock<Mutex<Option<(Vec<Value>, String)>>> = OnceLock::new(); C.get_or_init(|| Mutex::new(None)) }
+/// [{value, resolvedModel, displayName, description, efforts}] as Claude Code says it, or None (not asked yet, or it failed).
+pub fn cli_list() -> Option<Vec<Value>> { cli_cell().lock().unwrap().as_ref().map(|x| x.0.clone()) }
+pub fn cli_version() -> Option<String> { cli_cell().lock().unwrap().as_ref().map(|x| x.1.clone()).filter(|v| !v.is_empty()) }
+/// What a model the chat asked for really is: an alias through Claude Code's list, an exact id as it is. None: the default, or unknown.
+pub fn resolve(m: &str) -> Option<String> {
+    if m.is_empty() { return None; }
+    if id_ok(m) { return Some(m.to_string()); }
+    cli_list()?.iter().find(|x| x.get("value").and_then(|v| v.as_str()) == Some(m)).and_then(|x| x.get("resolvedModel").and_then(|v| v.as_str()).map(String::from))
+}
+/// The same model? Ids may carry a date or a context size at the end ("claude-opus-4-5-20251101", "claude-opus-5-5[1m]").
+pub fn same_model(a: &str, b: &str) -> bool {
+    let c = |s: &str| s.split('[').next().unwrap_or("").trim().to_lowercase();
+    let (a, b) = (c(a), c(b)); !a.is_empty() && !b.is_empty() && (a == b || a.starts_with(&format!("{b}-")) || b.starts_with(&format!("{a}-")))
+}
+/// The initialize answer -> the short list (and the version).
+pub fn parse_init(r: &Value) -> Option<(Vec<Value>, String)> {
+    let l: Vec<Value> = r.get("models")?.as_array()?.iter().filter_map(|m| {
+        let v = m.get("value")?.as_str()?;
+        let s = |k: &str| m.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        Some(json!({"value": v, "resolvedModel": s("resolvedModel"), "displayName": s("displayName"), "description": s("description"), "efforts": m.get("supportedEffortLevels").cloned().filter(|x| x.is_array()).unwrap_or(json!([]))}))
+    }).take(30).collect();
+    if l.is_empty() { return None; }
+    Some((l, r.get("claude_code_version").and_then(|x| x.as_str()).unwrap_or("").to_string()))
+}
+async fn ask_cli(claude: &str) -> Option<(Vec<Value>, String)> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let args: Vec<String> = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"].iter().map(|s| s.to_string()).collect();
+    let mut c = crate::jobs::claude_command(claude, &args, &crate::util::home().to_string_lossy());
+    c.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true);
+    let mut p = c.spawn().ok()?;
+    let mut si = p.stdin.take()?; let so = p.stdout.take()?;
+    let id = format!("hearth-init-{}", crate::util::rand_hex(4));
+    si.write_all(format!("{}\n", json!({"type": "control_request", "request_id": id, "request": {"subtype": "initialize"}})).as_bytes()).await.ok()?; si.flush().await.ok()?;
+    let found = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        let mut rd = tokio::io::BufReader::new(so).lines();
+        while let Ok(Some(l)) = rd.next_line().await {
+            let Ok(o) = serde_json::from_str::<Value>(&l) else { continue };
+            if o.get("type").and_then(|x| x.as_str()) == Some("control_response") && o.pointer("/response/request_id").and_then(|x| x.as_str()) == Some(id.as_str()) { return o.pointer("/response/response").cloned(); }
+        }
+        None
+    }).await.ok().flatten();
+    drop(si); let _ = p.start_kill(); let _ = p.wait().await;
+    parse_init(&found?)
+}
+/// Starts asking Claude Code for its list (at the start, then every 6 hours). Not in tests with a stand-in Claude, unless asked for.
+pub fn start_cli_updates() {
+    if std::env::var_os("HEARTH_TEST").is_some() && std::env::var_os("HEARTH_CLI_MODELS").is_none() { return; }
+    let first = std::env::var("HEARTH_CLI_DELAY_MS").ok().and_then(|x| x.parse::<u64>().ok()).unwrap_or(3000);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(first)).await;
+        loop {
+            if let Some(cl) = crate::relay::find_claude() { if let Some(x) = ask_cli(&cl).await { *cli_cell().lock().unwrap() = Some(x); } }
+            tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+        }
+    });
 }

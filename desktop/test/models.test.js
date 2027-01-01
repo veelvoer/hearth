@@ -10,9 +10,17 @@ fs.writeFileSync(path.join(P, 'old1.jsonl'), [JSON.stringify({ type: 'user', cwd
   JSON.stringify({ type: 'assistant', cwd: proj, timestamp: '2026-10-20T10:00:05Z', message: { id: 'm1', role: 'assistant', model: 'claude-sonnet-3-9', usage: { input_tokens: 5, output_tokens: 5 }, content: [{ type: 'text', text: 'hi' }] } })].join('\n') + '\n');
 const LOG = path.join(T, 'args.txt');
 fs.writeFileSync(path.join(T, 'bin', 'claude'), `#!/usr/bin/env node
+if (process.argv.includes('--input-format')) {   // asked for its own list of models (initialize)
+  let b = ''; process.stdin.on('data', (d) => { b += d; const i = b.indexOf('\\n'); if (i < 0) return; const o = JSON.parse(b.slice(0, i));
+    const m = (value, resolvedModel, displayName, description) => ({ value, resolvedModel, displayName, description, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] });
+    console.log(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: o.request_id, response: { claude_code_version: '9.9.9', models: [m('default', 'claude-opus-5-5', 'Default (recommended)', 'Opus 5.5 · Best for everyday, complex tasks'), m('opus', 'claude-opus-5-5', 'Opus', 'Opus 5.5 · Best for everyday, complex tasks'), m('sonnet', 'claude-sonnet-5-5', 'Sonnet', 'Sonnet 5.5 · Efficient for routine tasks'), m('haiku', 'claude-haiku-5-5', 'Haiku', 'Haiku 5.5 · Fastest')] } } })); });
+  process.stdin.on('end', () => process.exit(0));
+  return;
+}
 require('fs').appendFileSync(${JSON.stringify(LOG)}, process.argv.slice(2).join(' ') + '\\n');
 let t = ''; process.stdin.on('data', (d) => { t += d; }); process.stdin.on('end', () => {
-  console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'mod-' + process.pid }));
+  const mi = process.argv.indexOf('--model'), mo = mi > 0 ? process.argv[mi + 1] : 'opus';
+  console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'mod-' + process.pid, model: /^claude-/.test(mo) ? mo : 'claude-' + mo + '-5-5' }));
   console.log(JSON.stringify({ type: 'result', is_error: false, result: 'ok', usage: {} }));
 });
 setTimeout(() => process.stdin.emit('end'), 300);
@@ -22,7 +30,7 @@ const PORT = 47781;
 const DOC = ['| Model | x |', '| :-- | :-- |'].concat([['Fable 7', 'fable-7'], ['Opus 9.1', 'opus-9-1'], ['Opus 5.5', 'opus-5-5'], ['Sonnet 9', 'sonnet-9'], ['Haiku 5.5', 'haiku-5-5']].map(([n, slug]) => `| [Claude ${n}](https://platform.claude.com/docs/en/models/${slug}/overview) | 1M |`), ['| [Claude Mythos 9](https://platform.claude.com/docs/en/models/mythos-9/overview) (limited availability) | 1M |', '| Claude Opus 4 (retired) | 200K |']).join('\n');
 const docSrv = http.createServer((q, r) => { r.end(DOC); }).listen(47782, '127.0.0.1');
 const args = ['--dir', path.join(T, 'd'), '--port', String(PORT), '--host', '127.0.0.1', '--projects', path.join(T, 'proj')];
-const env = { ...process.env, HOME, HEARTH_TEST: '1', HEARTH_MODELS_URL: 'http://127.0.0.1:47782/overview.md', HEARTH_MODELS_DELAY_MS: '8000', PATH: path.join(T, 'bin') + path.delimiter + process.env.PATH };
+const env = { ...process.env, HOME, HEARTH_TEST: '1', HEARTH_MODELS_URL: 'http://127.0.0.1:47782/overview.md', HEARTH_MODELS_DELAY_MS: '8000', HEARTH_CLI_MODELS: '1', HEARTH_CLI_DELAY_MS: '300', PATH: path.join(T, 'bin') + path.delimiter + process.env.PATH };
 const relay = process.env.RELAY === 'rs' ? spawn(process.env.HEARTH_RS, args, { env, stdio: 'ignore' })
   : spawn('node', [path.join(__dirname, '..', 'relay', 'standalone.js'), ...args], { env: { ...env, HEARTH_MEM_CHILD: '1' }, stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -37,19 +45,32 @@ const start = async (tok, extra) => { try { fs.unlinkSync(LOG); } catch { /* non
   ok('2 the aliases start with the default', c.aliases && c.aliases.map((a) => a.id).join() === ',opus,sonnet,haiku,fable' && c.aliases[0].name === 'Default');
   const fam = (f) => (c.families || []).find((x) => x.family === f) || { models: [] };
   ok('3 every family lists exact models, older ones too', ['fable', 'opus', 'sonnet', 'haiku'].every((f) => fam(f).models.length > 0 && fam(f).name && fam(f).note) && fam('opus').models.some((m) => m.id === 'claude-opus-4-5' && m.note) && fam('fable').models[0].id === 'claude-fable-5-2');
-  ok('4 the efforts go from default to ultracode', c.efforts && c.efforts.map((e) => e.id).join() === ',low,medium,high,xhigh,max,ultracode' && c.efforts.find((e) => e.id === 'xhigh').name === 'Extra high');
+  ok('4 the efforts go from default to max (Ultracode is its own switch now)', c.efforts && c.efforts.map((e) => e.id).join() === ',low,medium,high,xhigh,max' && c.efforts.find((e) => e.id === 'xhigh').name === 'Extra high');
+  ok('4b the server says what it can do', c.ultra === true && c.agents === true && c.guard === true && c.delegate === true, JSON.stringify([c.ultra, c.agents, c.guard, c.delegate]));
   ok('5 a model an old chat used is offered under extra', (c.extra || []).some((x) => x.id === 'claude-sonnet-3-9' && x.name === 'Sonnet 3.9'), JSON.stringify(c.extra));
   ok('6 a guest key cannot read it', (await req('GET', '/models', 'share.abcd.abcdefghijklmnop')).code === 401);
   let a = await start(tok, { model: 'claude-opus-4-7', effort: 'xhigh' });
   ok('7 a new chat starts on an exact older model', / --model claude-opus-4-7( |$)/.test(a) && / --effort xhigh( |$)/.test(a), a.slice(0, 200));
+  const settingsOf = (x) => { const m = / --settings (\S+)/.exec(x); try { return JSON.parse(fs.readFileSync(m[1], 'utf8')); } catch { return {}; } };
   a = await start(tok, { model: 'opus', effort: 'ultracode' });
-  ok('7b ultracode reaches Claude Code', / --effort ultracode( |$)/.test(a), a.slice(0, 200));
+  ok('7b an old app\'s effort "ultracode": extra high with the Ultracode switch on', / --effort xhigh( |$)/.test(a) && !/--effort ultracode/.test(a) && settingsOf(a).ultracode === true, a.slice(0, 200));
+  a = await start(tok, { model: 'opus', effort: 'low', ultra: true });
+  ok('7c the Ultracode switch works with any effort level', / --effort low( |$)/.test(a) && settingsOf(a).ultracode === true && settingsOf(a).hooks && settingsOf(a).hooks.PermissionRequest, a.slice(0, 200));
+  a = await start(tok, { model: 'opus', effort: 'high' });
+  ok('7d a chat without it does not get it', / --effort high( |$)/.test(a) && settingsOf(a).ultracode === undefined, a.slice(0, 200));
+  a = await start(tok, { kind: 'talk', ultra: true, effort: 'ultracode' });
+  ok('7e a talk chat never gets Ultracode', settingsOf(a).ultracode === undefined && !/--effort/.test(a), a.slice(0, 200));
   a = await start(tok, { model: 'fable' });
   ok('8 the fable alias means the newest Fable', / --model claude-fable-5-2( |$)/.test(a), a.slice(0, 200));
   a = await start(tok, { model: 'x; rm -rf /', effort: 'huge' });
   ok('9 a strange model or effort never reaches the command line', a !== '' && !/--model/.test(a) && !/--effort/.test(a) && !/rm -rf/.test(a), a.slice(0, 200));
   const p1 = (await req('POST', '/sessions/abc/prefs', tok, { model: 'claude-opus-4-7', effort: 'high' })).j || {};
   ok('10 a chat keeps an exact model as its choice', p1.model === 'claude-opus-4-7' && p1.effort === 'high' && (await req('GET', '/sessions/abc/prefs', tok)).j.model === 'claude-opus-4-7', JSON.stringify(p1));
+  const p3 = (await req('POST', '/sessions/abc/prefs', tok, { ultra: true, delegate: false })).j || {};
+  ok('10b Ultracode and "agents do the work" are kept with the chat', p3.ultra === true && p3.delegate === false && p3.effort === 'high' && (await req('GET', '/sessions/abc/prefs', tok)).j.ultra === true, JSON.stringify(p3));
+  const p4 = (await req('POST', '/sessions/abc/prefs', tok, { effort: 'ultracode' })).j || {};
+  ok('10c an old app that picks "ultracode" gets extra high with the switch on', p4.effort === 'xhigh' && p4.ultra === true, JSON.stringify(p4));
+  await req('POST', '/sessions/abc/prefs', tok, { effort: 'high', ultra: false });
   const p2 = (await req('POST', '/sessions/abc/prefs', tok, { model: 'x; rm', effort: 'huge' })).j || {};
   ok('11 a strange model is not kept', p2.model === 'claude-opus-4-7' && p2.effort === 'high', JSON.stringify(p2));
   ok('12 going back to the default is kept', ((await req('POST', '/sessions/abc/prefs', tok, { model: '' })).j || {}).model === '');
@@ -58,6 +79,14 @@ const start = async (tok, extra) => { try { fs.unlinkSync(LOG); } catch { /* non
   ok('13 new models show up by themselves, newest first, without limited or retired ones', opus[0] && opus[0].id === 'claude-opus-9-1' && opus[0].name === 'Opus 9.1' && !JSON.stringify(cat).includes('mythos') && !JSON.stringify(cat).includes('claude-opus-4"'), JSON.stringify(cat.families || []).slice(0, 300));
   a = await start(tok, { model: 'fable' });
   ok('14 the fable alias follows the newest Fable on the page', / --model claude-fable-7( |$)/.test(a), a.slice(0, 200));
+  let cc = {}; for (let i = 0; i < 30 && !cc.cli; i++) { cc = (await req('GET', '/models', tok)).j || {}; if (!cc.cli) await sleep(300); }
+  const co = (cc.cli || []).find((x) => x.value === 'opus') || {};
+  ok('15 Claude Code\'s own list of models is handed out', co.resolvedModel === 'claude-opus-5-5' && co.displayName === 'Opus' && /Opus 5\.5/.test(co.description) && co.efforts.includes('max') && cc.cliVersion === '9.9.9', JSON.stringify(cc.cli || null).slice(0, 200));
+  ok('16 "opus (latest)" is what Claude Code uses, not the newest on the page', ((cc.aliases || []).find((x) => x.id === 'opus') || {}).resolved === 'claude-opus-5-5');
+  const sr = await req('POST', '/sessions/new/send', tok, { text: 'hi', cwd: proj, model: 'sonnet' });
+  const sid = ((sr.body.split('\n').map((l) => { try { return JSON.parse(l); } catch { return {}; } }).find((x) => x.t === 'session')) || {}).id;
+  const pr = (await req('GET', '/sessions/' + sid + '/prefs', tok)).j || {};
+  ok('17 the model that really answered is kept with the chat', pr.realModel === 'claude-sonnet-5-5' && pr.lastError === null && pr.delegate === true && pr.ultra === false, JSON.stringify(pr));
   docSrv.close(); relay.kill(); await sleep(300); fs.rmSync(T, { recursive: true, force: true });
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })();

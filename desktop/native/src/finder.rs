@@ -3,13 +3,13 @@ use eframe::egui::{self, vec2, Id, Rect, Rounding, Stroke, Ui};
 use crate::theme::Tok;
 
 /// (page, the title it has there, other words people use for it)
-pub const PARTS: [(&str, &str, &str); 39] = [
+pub const PARTS: [(&str, &str, &str); 40] = [
     ("devices", "Connect your phone", "qr code scan pair mobile android"), ("devices", "Sync", "projects chats files same"), ("devices", "Your devices", "computers"), ("devices", "Your servers", "add server address key vps"),
     ("devices", "Devices with access", "remove revoke lost phone who"), ("devices", "Limited keys", "guest share friend restrict"),
     ("look", "Colors", "design appearance look style theme colours dark light"), ("look", "Mode", "dark light theme design"), ("look", "Accent color", "colour palette design theme"),
     ("look", "Text size", "bigger smaller font zoom letters"), ("look", "Width of the chat", "wide full window column"), ("look", "Send with Ctrl+Enter", "enter key new line"), ("look", "Animations", "motion movement slow lag"), ("look", "Start when I log in", "startup boot autostart"),
     ("notifications", "Alerts", "warning threshold usage limit percent"), ("notifications", "Session reset", "new session fresh limit"), ("notifications", "Notifications", "message done question ok popup"), ("notifications", "Also while the app is open", "focus"),
-    ("safety", "Safety", "budget limit money"), ("safety", "Plain language", "simple words easy"), ("safety", "A plan with every task", "steps checklist"), ("safety", "Snapshot before every run", "undo restore"), ("safety", "Nightly backup of the chats", "save restore copy"), ("safety", "Never allow", "block forbid rules command deny"),
+    ("safety", "Safety", "budget limit money"), ("safety", "Plain language", "simple words easy"), ("safety", "A plan with every task", "steps checklist"), ("safety", "Snapshot before every run", "undo restore"), ("safety", "Nightly backup of the chats", "save restore copy"), ("safety", "Never allow", "block forbid rules command deny"), ("safety", "Guard against hidden orders", "prompt injection attack web page mail trick"),
     ("routines", "Routines", "schedule automatic every day cron"), ("routines", "What Claude remembers", "memory notes"), ("updates", "Updates", "version new install"),
     ("help", "Support", "contact email bug question idea"), ("help", "Keys", "keyboard shortcuts hotkeys ctrl"),
     ("server", "Server memory", "ram slow"), ("server", "When your usage runs out", "continue limit reached resume"), ("server", "Health check", "doctor problem broken diagnose"),

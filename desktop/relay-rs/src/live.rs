@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc::UnboundedSender;
 
-/// How a turn is run: the mode, the model and the effort.
+/// How a turn is run: the mode, the model, the effort and Ultracode.
 #[derive(Clone, PartialEq, Default)]
-pub struct How { pub mode: String, pub model: String, pub effort: String,
+pub struct How { pub mode: String, pub model: String, pub effort: String, pub ultra: bool,
     /// Everything else it was started with (your notes, the tools of this chat, the login): when that changed, a new Claude is needed.
     pub sig: String }
 /// After an answer Claude stays ready for this long: your next message then starts seconds sooner. At most two at a time, and only with memory to spare.
@@ -38,6 +38,7 @@ pub struct Live {
     how: Mutex<How>,
     text: Mutex<String>,                          // your last message, for a second try
     size: Mutex<Option<u64>>,                     // the chat file as it left it: another size means someone else went on with the chat
+    model_off: AtomicU32,                         // how often in a row it answered on another model than the chat asked for
 }
 
 static LIVES: Mutex<Option<HashMap<String, Arc<Live>>>> = Mutex::new(None);
@@ -70,7 +71,7 @@ fn control(r: Value) -> String { line(json!({"type": "control_request", "request
 
 impl Live {
     pub fn new(job: &Arc<Job>, how: How) -> Arc<Live> {
-        Arc::new(Live { key: job.key.clone(), root: job.root_launch, cur: Mutex::new(job.clone()), input: Mutex::new(None), unread: Default::default(), tasks: Default::default(), wakes: AtomicBool::new(false), turns: AtomicU32::new(0), how: Mutex::new(how), text: Default::default(), size: Mutex::new(None) })
+        Arc::new(Live { key: job.key.clone(), root: job.root_launch, cur: Mutex::new(job.clone()), input: Mutex::new(None), unread: Default::default(), tasks: Default::default(), wakes: AtomicBool::new(false), turns: AtomicU32::new(0), how: Mutex::new(how), text: Default::default(), size: Mutex::new(None), model_off: AtomicU32::new(0) })
     }
     /// The run this Claude works on now (or did last).
     pub fn cur(&self) -> Arc<Job> { self.cur.lock().unwrap().clone() }
@@ -164,7 +165,8 @@ impl Live {
         let mut was = self.how.lock().unwrap();
         if was.mode != how.mode { let _ = tx.send(control(json!({"subtype": "set_permission_mode", "mode": how.mode}))); }
         if was.model != how.model { let _ = tx.send(control(json!({"subtype": "set_model", "model": if how.model.is_empty() { "default" } else { &how.model }}))); }
-        if was.effort != how.effort { let _ = tx.send(control(json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": if how.effort.is_empty() { Value::Null } else { json!(how.effort) }}}))); }
+        // effort and Ultracode always go together: an effort level on its own turns Ultracode off
+        if was.effort != how.effort || was.ultra != how.ultra { let _ = tx.send(control(json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": if how.effort.is_empty() { Value::Null } else { json!(how.effort) }, "ultracode": how.ultra}}))); }
         *was = how; *self.size.lock().unwrap() = None; *self.text.lock().unwrap() = text.to_string(); lives(|m| m.retain(|k, v| !(k.starts_with(SPOT) && Arc::ptr_eq(v, self)))); self.say(tx, text, false)
     }
 }
@@ -181,11 +183,21 @@ impl Live {
     pub fn fits(&self, how: &How, limited: bool) -> bool {
         if self.busy_behind() { return true; }
         let sid = self.cur().sid(); let sid = sid.as_str();
-        let same = self.size.lock().unwrap().map(|n| n == size_of(sid)).unwrap_or(true) && self.how.lock().unwrap().sig == how.sig && !limited;
+        let same = self.size.lock().unwrap().map(|n| n == size_of(sid)).unwrap_or(true) && self.how.lock().unwrap().sig == how.sig && !limited && self.model_off.load(SeqCst) < 2;
         if !same { self.close(); kill_tree(*self.cur().pid.lock().unwrap(), self.root); std::thread::sleep(std::time::Duration::from_millis(300)); }
         same
     }
 }
+/// The chat asked for another model than the one that answered: ask for it again, and when that did not help, a new Claude starts with --model.
+pub fn fix_model(r: &Arc<Relay>, sid: &str, want: &str, real: &str) -> bool {
+    let Some(l) = find(sid) else { return false };
+    if l.model_off.fetch_add(1, SeqCst) >= 1 { r.log(&format!("model: asked for {want}, {real} answered again; the next message starts a new Claude")); return true; }   // fits() says no: a new one starts
+    let sent = l.input.lock().unwrap().as_ref().map(|tx| tx.send(control(json!({"subtype": "set_model", "model": want}))).is_ok()).unwrap_or(false);
+    r.log(&format!("model: asked for {want}, but {real} answered; {}", if sent { "asked for it again" } else { "the next message starts with it" }));
+    true
+}
+/// It answered on the model the chat asked for.
+pub fn model_ok(sid: &str) { if let Some(l) = find(sid) { l.model_off.store(0, SeqCst); } }
 /// What runs in the background of every chat, in words.
 pub fn behind() -> HashMap<String, Vec<String>> { lives(|m| m.iter().map(|(k, l)| (k.clone(), l.words())).filter(|(_, w)| !w.is_empty()).collect()) }
 /// Ends a resting Claude and what it started.

@@ -246,7 +246,7 @@ async fn run_work(r: &Arc<Relay>, w: &Value) -> Result<(), String> {
         std::fs::create_dir_all(&dest).map_err(|_| format!("Could not make the folder {dest}"))?;
         let b = r.base_for("", &dest);
         r.publish(merge(&b, &json!({"kind": "started", "call": false, "text": format!("Started on {}: {}", hostname(), clip(&w.s("text"), 140))})));
-        let s = r.start_job(&json!({"text": swap(&w.s("text")), "mode": w.g("mode"), "model": w.g("model"), "effort": w.g("effort"), "cwd": dest, "kind": w.g("kind")}), "new").map_err(|e| e.1)?;
+        let s = r.start_job(&json!({"text": swap(&w.s("text")), "mode": w.g("mode"), "model": w.g("model"), "effort": w.g("effort"), "ultra": w.g("ultra"), "delegate": w.g("delegate"), "cwd": dest, "kind": w.g("kind")}), "new").map_err(|e| e.1)?;
         wait_job(&s.job).await; return Ok(());
     }
     let direct = !w.s("cwd").is_empty();
@@ -267,7 +267,7 @@ async fn run_work(r: &Arc<Relay>, w: &Value) -> Result<(), String> {
         let b = r.base_for("", &dest);
         r.publish(merge(&b, &json!({"kind": "started", "call": false, "text": format!("Your computer started (the project is not on it, so in a work folder): {}", clip(&w.s("text"), 120))})));
         let note = "This task was handed to this computer from a chat on the server; the project folder is not on this computer, so you are in a work folder. Do exactly what the task says on this computer (adb, installs, hardware). If it needs project files, say so.\n\nTask:\n";
-        let s = r.start_job(&json!({"text": format!("{note}{}", swap(&w.s("text"))), "mode": w.g("mode"), "model": w.g("model"), "effort": w.g("effort"), "cwd": dest}), "new").map_err(|e| e.1)?;
+        let s = r.start_job(&json!({"text": format!("{note}{}", swap(&w.s("text"))), "mode": w.g("mode"), "model": w.g("model"), "effort": w.g("effort"), "ultra": w.g("ultra"), "delegate": w.g("delegate"), "cwd": dest}), "new").map_err(|e| e.1)?;
         wait_job(&s.job).await; return Ok(());
     }
     if direct && !std::path::Path::new(&local).exists() { return Err("That folder is not on this computer any more.".into()); }
@@ -276,7 +276,7 @@ async fn run_work(r: &Arc<Relay>, w: &Value) -> Result<(), String> {
     if w.s("kind") == "talk" { r.set_prefs(&sid, json!({"kind": "talk"})); }
     let b = r.base_for(&sid, &local);
     r.publish(merge(&b, &json!({"kind": "started", "call": false, "text": format!("Your laptop started: {}", clip(&w.s("text"), 140))})));
-    let s = r.start_job(&json!({"text": swap(&w.s("text")), "mode": w.g("mode"), "model": w.g("model"), "effort": w.g("effort")}), &sid).map_err(|e| e.1)?;
+    let s = r.start_job(&json!({"text": swap(&w.s("text")), "mode": w.g("mode"), "model": w.g("model"), "effort": w.g("effort"), "ultra": w.g("ultra"), "delegate": w.g("delegate")}), &sid).map_err(|e| e.1)?;
     wait_job(&s.job).await;
     Ok(())
 }

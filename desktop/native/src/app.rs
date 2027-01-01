@@ -18,6 +18,8 @@ pub struct App {
     pub tab: Tab, pub t: Tok, pub sys: SharedSys, pub sys_ver: Arc<std::sync::atomic::AtomicU64>, pub seen_ver: u64, pub sys_dark: bool,
     pub sel: Option<String>, pub newc: bool, pub new_cwd: String, pub new_talk: bool, pub panel: bool,
     pub search: String, pub composer: String, pub mode: String, pub model: String, pub effort: String, pub project: String,
+    /// Ultracode and "Agents do the work" of the open chat (a new chat starts without Ultracode, with agents).
+    pub ultra: bool, pub delegate: bool,
     /// What you typed and attached in the chats you left: it is there again when you come back.
     pub drafts: HashMap<String, (String, Vec<(String, String)>)>, pub drafts_at: std::time::Instant, pub drafts_sig: u64,
     pub queue: HashMap<String, Vec<String>>, pub open_tools: HashSet<String>,
@@ -46,7 +48,7 @@ impl App {
         if crate::window::only().is_none() { let a = api.clone(); std::thread::spawn(move || { loop { a.check_update(); std::thread::sleep(std::time::Duration::from_secs(1800)); } }); }
         let first_drafts = read_drafts(&crate::window::drafts_file(&dir));
         App { api, st, dir, mods_rt: vec![], mods_check: std::time::Instant::now(), mods_tick_at: std::time::Instant::now(), mods_errors: HashMap::new(), mods_failed: HashMap::new(), mods_over: HashMap::new(), mod_page: None, mods_static: Value::Null, mods_static_at: std::time::Instant::now(), mods_prev_tab: String::new(), tab: Tab::Chats, t, sys, sys_ver: ver, seen_ver: 1, sys_dark, sel: None, newc: false, new_cwd: String::new(), new_talk: false, panel: false, search: String::new(), composer: String::new(),
-            mode: "auto".into(), model: String::new(), effort: String::new(), project: String::new(), drafts: first_drafts, drafts_at: std::time::Instant::now(), drafts_sig: 0, queue: HashMap::new(), open_tools: HashSet::new(), hist_filter: 0, hist_search: String::new(), set_page: "devices".into(), set_search: String::new(),
+            mode: "auto".into(), model: String::new(), effort: String::new(), project: String::new(), ultra: false, delegate: true, drafts: first_drafts, drafts_at: std::time::Instant::now(), drafts_sig: 0, queue: HashMap::new(), open_tools: HashSet::new(), hist_filter: 0, hist_search: String::new(), set_page: "devices".into(), set_search: String::new(),
             pair_addr: String::new(), pair_code: String::new(), pairing: false, nat_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), Value::Null)), mach_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), vec![])), list_w_saved: None, chat_w_saved: None, panics: 0, following: false, files: vec![], composer_h: 150.0, rename_id: None, chat_filter: String::new(), prefs_for: HashSet::new(), mods_sig: String::new(), last_mods: std::time::Instant::now() - std::time::Duration::from_secs(60), app_t0: std::time::Instant::now(), wp_hold: None, wp_ptr: 0, wp_drag: None, wp_sel: None, form: HashMap::new(), prev_tab: 0, last_fetch: std::time::Instant::now() - std::time::Duration::from_secs(60), last_pct: HashMap::new(), seen_asks: HashSet::new(), notified: HashMap::new(), busy_before: HashSet::new(), first_poll_done: false }
     }
     /// What the enabled mods ask of the native app (the === native === sections, later mods win).
@@ -216,7 +218,7 @@ impl App {
         if let Some(sid) = follow { self.following = false; let mine = (std::mem::take(&mut self.composer), std::mem::take(&mut self.files)); self.open(&sid); (self.composer, self.files) = mine; }   // what you typed meanwhile is for this chat
         else if self.following && self.st.lock().unwrap_or_else(|e| e.into_inner()).run.is_none() { self.following = false; }
         // the next queued message goes out when Claude is free
-        if let Some(id) = self.sel.clone() { if !self.is_busy(&id) { if let Some(next) = self.queue.get_mut(&id).and_then(|q| if q.is_empty() { None } else { Some(q.remove(0)) }) { self.api.send(id.clone(), next, String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), "code", false, None, String::new(), String::new()); } } }
+        if let Some(id) = self.sel.clone() { if !self.is_busy(&id) { if let Some(next) = self.queue.get_mut(&id).and_then(|q| if q.is_empty() { None } else { Some(q.remove(0)) }) { let more = self.how_extra(self.is_talk(&id)); self.api.send(id.clone(), next, String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), more, "code", false, None, String::new(), String::new()); } } }
         { let b = self.d("steer_back"); if let (Some(i), Some(x)) = (b["id"].as_str(), b["text"].as_str()) { self.queue.entry(i.to_string()).or_default().push(x.to_string()); self.api.put("steer_back", Value::Null); } }   // it could not be told during the work: it waits its turn
 
         if one.is_none() || self.tab != Tab::Chats { self.rail(ctx); }   // a window of one chat has no list and no places
@@ -247,9 +249,9 @@ impl App {
 
 // ───────────────────────── the places, always at the left ─────────────────────────
 impl App {
-    /// Ultracode uses a lot more, so it stays with the chat you chose it for: a new chat starts on Extra high.
-    pub fn calm_effort(&mut self) { if self.effort == "ultracode" { self.effort = "xhigh".into(); } }
-    pub fn start_new_chat(&mut self) { self.calm_effort(); self.tab = Tab::Chats; self.mod_page = None; self.move_draft("new"); self.newc = true; self.following = false; self.sel = None; self.form.remove("fresh_from"); self.form.remove("find"); self.api.ctx.memory_mut(|m| m.request_focus(Id::new("composer_in"))); *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = String::new(); }
+    /// Ultracode uses a lot more, so it stays with the chat you chose it for: a new chat starts without it (an old server's "ultracode" effort becomes Extra high), and with agents doing the work.
+    pub fn fresh_prefs(&mut self) { self.ultra = false; self.delegate = true; if self.effort == "ultracode" { self.effort = "xhigh".into(); } }
+    pub fn start_new_chat(&mut self) { self.fresh_prefs(); self.tab = Tab::Chats; self.mod_page = None; self.move_draft("new"); self.newc = true; self.following = false; self.sel = None; self.form.remove("fresh_from"); self.form.remove("find"); self.api.ctx.memory_mut(|m| m.request_focus(Id::new("composer_in"))); *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = String::new(); }
 
     /// A narrow window shows the list or the chat, not both squeezed together. "Chats" (or the arrow in the chat) goes back to the list.
     pub fn one_pane(&self, ctx: &egui::Context) -> bool { ctx.screen_rect().width() < 740.0 }

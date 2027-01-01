@@ -427,17 +427,29 @@ object Relay {
         } finally { c.disconnect() }
     }
 
-    /** The chat's mode, model and effort as kept on the server (the same on every device); null when the server keeps none yet. */
-    fun runSettings(m: Machine, id: String): Triple<String, String, String>? {
+    /** The chat's settings as kept on the server. [ultra] and [delegate] are null on servers that do not know them; [real] is the model that really answered, when the server knows it. */
+    class RunPrefs(val mode: String, val model: String, val effort: String, val ultra: Boolean?, val delegate: Boolean?, val real: String, val lastError: ErrNote?, val any: Boolean)
+    /** The chat's mode, model and effort as kept on the server (the same on every device); [RunPrefs.any] is false when the server keeps none yet. */
+    fun runSettings(m: Machine, id: String): RunPrefs {
         val o = JSONObject(getJson(m, "/sessions/$id/prefs"))
-        if (!o.has("mode") && !o.has("model") && !o.has("effort")) return null
-        return Triple(o.optString("mode"), o.optString("model"), o.optString("effort"))
+        val eff = o.optString("effort")
+        return RunPrefs(o.optString("mode"), o.optString("model"), if (eff == "ultracode") "xhigh" else eff, if (o.has("ultra")) o.optBoolean("ultra") else if (eff == "ultracode") true else null,
+            if (o.has("delegate")) o.optBoolean("delegate") else null, o.optString("realModel"), ErrNote.of(o.optJSONObject("lastError")), o.has("mode") || o.has("model") || o.has("effort"))
     }
-    /** Tells the server what you picked, so your other devices (and the watch) use the same. */
-    fun setRunSettings(m: Machine, id: String, mode: String, model: String, effort: String) {
+    /** Tells the server what you picked, so your other devices (and the watch) use the same. [ultra]/[delegate] only go to servers that know them. */
+    fun setRunSettings(m: Machine, id: String, mode: String, model: String, effort: String, ultra: Boolean = false, delegate: Boolean? = null) {
+        val cat = Models.catalog(m)
+        val b = JSONObject().put("mode", mode).put("model", model).put("effort", Models.wireEffort(m, effort, ultra))
+        if (cat.ultra) b.put("ultra", ultra); if (cat.delegate && delegate != null) b.put("delegate", delegate)
         val c = open(m, "/sessions/$id/prefs", post = true)
-        try { c.outputStream.use { it.write(JSONObject().put("mode", mode).put("model", model).put("effort", effort).toString().toByteArray()) }; c.responseCode } finally { c.disconnect() }
+        try { c.outputStream.use { it.write(b.toString().toByteArray()) }; c.responseCode } finally { c.disconnect() }
     }
+
+    /** The agents of a chat (and the workflows they belong to); null when the server cannot say. */
+    fun agents(m: Machine, id: String): Agents? = runCatching { Agents.of(JSONObject(getJson(m, "/sessions/$id/agents"))) }.getOrNull()
+
+    /** Sends the message that failed once more (the server keeps it with the error note). */
+    fun retry(m: Machine, id: String) { postJson(m, "/sessions/$id/retry", JSONObject()) }
 
     fun setPrefs(m: Machine, id: String, call: String) {
         val c = open(m, "/sessions/$id/prefs", post = true)
@@ -465,7 +477,7 @@ object Relay {
     }
 
     /** Streams one turn. [onEvent] gets ("delta"|"tool"|"done", text, isError). Blocks until the turn ends. */
-    fun send(m: Machine, id: String, text: String, mode: String, brief: Boolean = false, oneOff: Boolean = false, cwd: String? = null, kind: String? = null, model: String? = null, effort: String? = null, run: String? = null, root: Boolean = false, worktree: JSONObject? = null, from: String = "", onEvent: (String, String, Boolean) -> Unit) {
+    fun send(m: Machine, id: String, text: String, mode: String, brief: Boolean = false, oneOff: Boolean = false, cwd: String? = null, kind: String? = null, model: String? = null, effort: String? = null, run: String? = null, root: Boolean = false, worktree: JSONObject? = null, from: String = "", ultra: Boolean? = null, delegate: Boolean? = null, onEvent: (String, String, Boolean) -> Unit) {
         var lastN = -1; var finished = false; var chat = id
         /** One line of the run. Events carry a running number, so one that was already seen (after joining the run again) is skipped. */
         fun take(line: String) {
@@ -487,6 +499,8 @@ object Relay {
             if (id.isEmpty() && kind != null) body.put("kind", kind)
             if (model != null) body.put("model", model)
             if (effort != null) body.put("effort", effort)
+            if (ultra != null) body.put("ultra", ultra)
+            if (delegate != null) body.put("delegate", delegate)
             if (run != null) body.put("run", run)
             if (id.isEmpty() && root) body.put("root", true)
             if (id.isEmpty() && from.isNotEmpty()) body.put("from", from)   // goes on from an earlier chat: the server adds a short account of it
@@ -515,8 +529,9 @@ object Relay {
     }
 
     /** You are typing: Claude gets ready for your message, so the answer starts sooner. Nothing is said and nothing is used. */
-    fun ready(m: Machine, id: String, cwd: String, kind: String, mode: String, model: String?, effort: String?, run: String?) = runCatching {
+    fun ready(m: Machine, id: String, cwd: String, kind: String, mode: String, model: String?, effort: String?, run: String?, ultra: Boolean? = null, delegate: Boolean? = null) = runCatching {
         val b = JSONObject().put("mode", mode); if (id.isEmpty()) b.put("cwd", cwd).put("kind", kind); if (model != null) b.put("model", model); if (effort != null) b.put("effort", effort); if (run != null) b.put("run", run)
+        if (ultra != null) b.put("ultra", ultra); if (delegate != null) b.put("delegate", delegate)
         val c = open(m, "/sessions/${id.ifEmpty { "new" }}/ready", post = true); try { c.outputStream.use { it.write(b.toString().toByteArray()) }; c.responseCode } finally { c.disconnect() }
     }
     /** Says something to Claude while it works. Throws when that cannot be (an older server, or it is just finishing): then it waits its turn. */
@@ -525,10 +540,10 @@ object Relay {
         try { c.outputStream.use { it.write(JSONObject().put("text", text).toString().toByteArray()) }; if (c.responseCode != 200) throw ApiException(c.responseCode, "Not now") } finally { c.disconnect() }
     }
     /** How a chat stands: does Claude work on it, what still runs in the background, how many tokens Claude has in mind. */
-    class State(val busy: Boolean, val bg: List<String>, val ctx: Long, val room: Long)
+    class State(val busy: Boolean, val bg: List<String>, val ctx: Long, val room: Long, val lastError: ErrNote? = null, val hasError: Boolean = false, val realModel: String = "")
     fun state(m: Machine, id: String): State? = runCatching {
         val o = JSONObject(getJson(m, "/sessions/$id/state")); val b = o.optJSONArray("bg")
-        State(o.optBoolean("busy"), if (b == null) emptyList() else (0 until b.length()).map { b.getString(it) }, o.optLong("ctx"), o.optLong("ctxMax"))
+        State(o.optBoolean("busy"), if (b == null) emptyList() else (0 until b.length()).map { b.getString(it) }, o.optLong("ctx"), o.optLong("ctxMax"), ErrNote.of(o.optJSONObject("lastError")), o.has("lastError"), o.optString("realModel"))
     }.getOrNull()
 
     /** Is Claude working on this chat right now? Null when this server is too old to say. */

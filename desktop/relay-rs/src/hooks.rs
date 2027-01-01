@@ -17,6 +17,7 @@ fn decision(behavior: &str, extra: Option<Value>) -> Value {
 impl Relay {
     /// A Claude Code hook call. Returns the exact JSON the hook should print.
     pub async fn handle_hook(self: &Arc<Self>, h: Value) -> Value {
+        if let Some(r) = self.guard_hook(&h).await { return r; }   // the guard against hidden orders (see guard.rs)
         let name = h.s("hook_event_name"); let sid = h.s("session_id"); let tool = h.s("tool_name");
         let mine = self.job(&sid).map(|j| !j.is_done()).unwrap_or(false);   // a chat this relay started: always notify, even when not "away"
         if !mine && (!self.away() || self.clients() == 0) { return json!({}); }
@@ -36,46 +37,22 @@ impl Relay {
             }
         } else if name == "PermissionRequest" {
             let cmd = input.s("command");
+            let guarded = self.guarded(&sid);   // hidden orders came in during this run: you decide, not a rule or Full auto
             if tool == "Bash" {
                 if let Some(dr) = self.deny_rules().into_iter().find(|r| cmd.contains(&r.s("prefix"))) {
                     self.log_decision(json!({"tool": tool, "text": clip(&cmd, 120), "result": "denied by your rule", "rule": dr.s("label"), "chat": sid}));
                     return decision("deny", Some(json!({"message": format!("Blocked by a rule you made in Hearth: \"{}\"", dr.s("label"))})));
                 }
-                if crate::perms::any_match(&self.allow_rules(), &tool, &input) {
+                if !guarded && crate::perms::any_match(&self.allow_rules(), &tool, &input) {
                     self.log_decision(json!({"tool": tool, "text": clip(&cmd, 120), "result": "allowed by your rule", "chat": sid}));
                     return decision("allow", None);
                 }
             }
-            if self.get_prefs(&sid).get("auto") == Some(&Value::Bool(true)) && self.bypass_ok() && !self.job(&sid).map(|j| j.resume_body.t("limited")).unwrap_or(false) {
+            if !guarded && self.get_prefs(&sid).get("auto") == Some(&Value::Bool(true)) && self.bypass_ok() && !self.job(&sid).map(|j| j.resume_body.t("limited")).unwrap_or(false) {
                 self.log_decision(json!({"tool": tool, "text": describe(&tool, &input), "result": "allowed (Full auto)", "chat": sid}));
                 return decision("allow", None);
             }
-            // the same prompt can reach us twice (a hook in your Claude settings plus the one added for this run): share one question
-            let key = format!("{sid}|{tool}|{input}");
-            let mut rx = {
-                let mut g = self.pending_by_key.lock().unwrap();
-                match g.get(&key) {
-                    Some(tx) => tx.subscribe(),
-                    None => {
-                        let (tx, rx) = tokio::sync::broadcast::channel(1);
-                        g.insert(key.clone(), tx.clone());
-                        let req = rand_hex(4);
-                        let sug = crate::perms::suggest(&tool, &input).map(|r| json!({"label": r.s("label")})).unwrap_or(Value::Null);
-                        // what an approval shows: like a step in the chat, but a command always in full (a cut-off end could hide what you say yes to)
-                        let mut shown = crate::core::tool_input(&tool, Some(&input)); if tool == "Bash" { set(&mut shown, "command", json!(cmd)); }
-                        let ev = merge(&base, &json!({"kind": "permission", "call": if mine { prefs.s("call") == "attention" } else { true }, "req": req, "tool": tool, "text": describe(&tool, &input), "input": shown, "suggest": sug}));
-                        let me = self.clone(); let k2 = key.clone(); let tx2 = tx.clone();
-                        self.add_pending(&req, ev.clone(), Box::new(move |b: Value| { me.pending_by_key.lock().unwrap().remove(&k2); let _ = tx2.send(b); }));
-                        let me = self.clone(); let k3 = key.clone(); let wait = if mine { JOB_PERMISSION_WAIT_MS } else { PERMISSION_WAIT_MS };
-                        let req2 = req.clone(); let sess = base.get("session").cloned().unwrap_or(Value::Null);
-                        tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(wait)).await; if me.pending.lock().unwrap().remove(&req2).is_some() { me.pending_by_key.lock().unwrap().remove(&k3); let _ = tx.send(Value::Null); me.publish(json!({"kind": "resolved", "req": req2, "session": sess})); } });
-                        self.publish(ev);
-                        rx
-                    }
-                }
-            };
-            let d = rx.recv().await.unwrap_or(Value::Null);
-            let ds = d.as_str().unwrap_or("").to_string();
+            let ds = self.ask_owner(&sid, &tool, &input, &base, &prefs, mine, None).await;
             self.log_decision(json!({"tool": tool, "text": describe(&tool, &input), "result": if ds == "allow" || ds == "allow_always" { "allowed by you" } else if ds == "deny" { "denied by you" } else { "no answer in time" }, "chat": sid}));
             if ds == "allow" || ds == "deny" || ds == "allow_always" {
                 let mut extra = obj();
@@ -89,6 +66,39 @@ impl Relay {
             if mine { let mut extra = obj(); set(&mut extra, "message", json!(NO_ANSWER_MESSAGE)); return decision("deny", Some(extra)); }
         }
         json!({})
+    }
+
+    /// Shows an approval on your devices and waits for your answer ("allow", "allow_always", "deny", or "" when nobody answered).
+    /// `note`: the guard asks (something Claude read tried to give it orders).
+    pub async fn ask_owner(self: &Arc<Self>, sid: &str, tool: &str, input: &Value, base: &Value, prefs: &Value, mine: bool, note: Option<&str>) -> String {
+        let cmd = input.s("command");
+        // the same prompt can reach us twice (a hook in your Claude settings plus the one added for this run): share one question
+        let key = format!("{sid}|{tool}|{input}");
+        let mut rx = {
+            let mut g = self.pending_by_key.lock().unwrap();
+            match g.get(&key) {
+                Some(tx) => tx.subscribe(),
+                None => {
+                    let (tx, rx) = tokio::sync::broadcast::channel(1);
+                    g.insert(key.clone(), tx.clone());
+                    let req = rand_hex(4);
+                    let sug = crate::perms::suggest(&tool, &input).map(|r| json!({"label": r.s("label")})).unwrap_or(Value::Null);
+                    // what an approval shows: like a step in the chat, but a command always in full (a cut-off end could hide what you say yes to)
+                    let mut shown = crate::core::tool_input(&tool, Some(&input)); if tool == "Bash" { set(&mut shown, "command", json!(cmd)); }
+                    let ev = merge(&base, &json!({"kind": "permission", "call": if mine { prefs.s("call") == "attention" } else { true }, "req": req, "tool": tool, "text": describe(&tool, &input), "input": shown, "suggest": sug}));
+                    let me = self.clone(); let k2 = key.clone(); let tx2 = tx.clone();
+                    let ev = match note { Some(n) => merge(&ev, &json!({"guard": true, "note": n})), None => ev };
+                    self.add_pending(&req, ev.clone(), Box::new(move |b: Value| { me.pending_by_key.lock().unwrap().remove(&k2); let _ = tx2.send(b); }));
+                    let me = self.clone(); let k3 = key.clone(); let wait = if mine { JOB_PERMISSION_WAIT_MS } else { PERMISSION_WAIT_MS };
+                    let req2 = req.clone(); let sess = base.get("session").cloned().unwrap_or(Value::Null);
+                    tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(wait)).await; if me.pending.lock().unwrap().remove(&req2).is_some() { me.pending_by_key.lock().unwrap().remove(&k3); let _ = tx.send(Value::Null); me.publish(json!({"kind": "resolved", "req": req2, "session": sess})); } });
+                    self.publish(ev);
+                    rx
+                }
+            }
+        };
+        let d = rx.recv().await.unwrap_or(Value::Null);
+        d.as_str().unwrap_or("").to_string()
     }
 
     /// From the ask_user tool of a chat this relay started: shows the question and waits for the answer.

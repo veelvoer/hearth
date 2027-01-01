@@ -832,6 +832,8 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
     val draftKey = remember { m.host + ":" + m.port + ":" + s0.id.ifEmpty { "new:" + s0.cwd } }
     var input by remember { mutableStateOf(if (s0.id.isEmpty()) Ui.prefill.also { Ui.prefill = "" }.ifEmpty { Store.draft(c, draftKey) } else Store.draft(c, draftKey)) }
     LaunchedEffect(input) { kotlinx.coroutines.delay(400); Store.setDraft(c, draftKey, input) }   // what you are writing survives the app being closed
+    val notSent = remember { mutableStateListOf<String>().also { it.addAll(Store.failedSends(c, draftKey)) } }   // never reached the server: they stay in the chat, with Try again
+    LaunchedEffect(notSent.toList()) { Store.setFailedSends(c, draftKey, notSent.toList()) }
     var err by remember { mutableStateOf<String?>(null) }
     val appCtx = LocalContext.current
     var mode by remember { mutableStateOf(Store.chatMode(appCtx, sess.id).ifEmpty { if (m.secure) "auto" else "acceptEdits" }) }
@@ -843,16 +845,23 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
     var changesOpen by remember { mutableStateOf(false) }
     var model by remember { mutableStateOf(Store.chatModel(appCtx, sess.id)) }
     var effort by remember { mutableStateOf(Store.chatEffort(appCtx, sess.id)) }
+    var ultra by remember { mutableStateOf(Store.chatUltra(appCtx, sess.id)) }   // Ultracode stays with the chat it was turned on in: a new chat starts without it
+    var delegate by remember { mutableStateOf(Store.chatDelegate(appCtx, sess.id)) }   // "Agents do the work"
+    var real by remember { mutableStateOf("") }   // the model that really answered, as the server saw it
+    var realStale by remember { mutableStateOf(false) }   // another model was chosen since: the next run tells
+    var errNote by remember { mutableStateOf<ErrNote?>(null) }   // why the last run stopped, kept by the server until an answer works
     // what you chose belongs to the chat: a new chat gets its choices saved under its id, and every chat comes back with its own mode, model and effort
     LaunchedEffect(sess.id) {
         if (sess.id.isEmpty()) return@LaunchedEffect
-        if (Store.hasChatPrefs(appCtx, sess.id)) { mode = Store.chatMode(appCtx, sess.id); model = Store.chatModel(appCtx, sess.id); effort = Store.chatEffort(appCtx, sess.id) }
-        else Store.saveChatPrefs(appCtx, sess.id, mode, model, effort)
+        if (Store.hasChatPrefs(appCtx, sess.id)) { mode = Store.chatMode(appCtx, sess.id); model = Store.chatModel(appCtx, sess.id); effort = Store.chatEffort(appCtx, sess.id); ultra = Store.chatUltra(appCtx, sess.id); delegate = Store.chatDelegate(appCtx, sess.id) }
+        else Store.saveChatPrefs(appCtx, sess.id, mode, model, effort, ultra, delegate)
         // the server keeps the chat's settings for all your devices: what was picked on the computer or the watch wins over this phone's memory
         if (!m.guest) {
+            Models.load(m)
             val got = runCatching { withContext(Dispatchers.IO) { Relay.runSettings(m, sess.id) } }.getOrNull()
-            if (got != null) { if (got.first.isNotEmpty()) mode = got.first; model = got.second; effort = got.third; Store.saveChatPrefs(appCtx, sess.id, mode, model, effort) }
-            else if (Store.hasChatPrefs(appCtx, sess.id)) withContext(Dispatchers.IO) { runCatching { Relay.setRunSettings(m, sess.id, mode, model, effort) } }   // a chat from before: this phone's choice becomes the chat's
+            if (got != null) { real = got.real; got.lastError?.let { errNote = it } }
+            if (got != null && got.any) { if (got.mode.isNotEmpty()) mode = got.mode; model = got.model; effort = got.effort; got.ultra?.let { ultra = it }; got.delegate?.let { delegate = it }; Store.saveChatPrefs(appCtx, sess.id, mode, model, effort, ultra, delegate) }
+            else if (got != null && Store.hasChatPrefs(appCtx, sess.id)) withContext(Dispatchers.IO) { runCatching { Relay.setRunSettings(m, sess.id, mode, model, effort, ultra, delegate) } }   // a chat from before: this phone's choice becomes the chat's
         }
     }
     // the prompt improver: Settings → Safety (Off / Button / Always); the button rewrites the text, you read it and send it yourself
@@ -860,7 +869,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
     var improving by remember { mutableStateOf(false) }
     var undoText by remember(sess.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(m.host) { if (!m.guest) improveOn = withContext(Dispatchers.IO) { Relay.improveMode(m) } == "button" }
-    fun pushRun() { if (sess.id.isNotEmpty() && !m.guest) scope.launch(Dispatchers.IO) { runCatching { Relay.setRunSettings(m, sess.id, mode, model, effort) } } }
+    fun pushRun() { if (sess.id.isNotEmpty() && !m.guest) scope.launch(Dispatchers.IO) { runCatching { Relay.setRunSettings(m, sess.id, mode, model, effort, ultra && sess.kind != "talk", if (sess.kind == "talk") null else delegate) } } }
     var asks by remember { mutableStateOf<List<CallEvent>>(emptyList()) }
     val decidedHere = remember { mutableStateListOf<Decision>() }   // what you answered during this visit
     var decidedLog by remember { mutableStateOf<List<Decision>>(emptyList()) }   // the server's own log, which also knows what you answered elsewhere
@@ -947,7 +956,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
     BackHandler { back() }
 
     var behind by remember { mutableStateOf<List<String>>(emptyList()) }; var inMind by remember { mutableStateOf(0L) }; var full by remember { mutableStateOf(0) }   // what still runs in the background, and how much Claude has in mind
-    fun standing(st: Relay.State) { behind = st.bg; inMind = st.ctx; full = if (st.room > 0) (st.ctx * 100 / st.room).toInt().coerceAtMost(100) else 0 }
+    fun standing(st: Relay.State) { behind = st.bg; inMind = st.ctx; full = if (st.room > 0) (st.ctx * 100 / st.room).toInt().coerceAtMost(100) else 0; if (st.hasError) errNote = st.lastError; if (st.realModel.isNotBlank()) real = st.realModel }
     var tail by remember(s0.id) { mutableStateOf(80) }   // a long chat comes in from its end
     suspend fun reload() {
         if (sess.id.isEmpty()) return
@@ -1005,8 +1014,10 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
     val saying = remember { mutableStateListOf<String>() }   // said while Claude works, not read by Claude yet
     var status by remember { mutableStateOf("") }   // why it takes long, in the words of the server
     val queued = remember { mutableStateListOf<String>() }   // messages written while Claude is busy: they go out one by one when it is free
+    var doneErr by remember { mutableStateOf<String?>(null) }   // the error the run itself ended with: the lasting note says it better
     fun doSend(text: String) {
-        sending = true; parts.clear(); err = null; follow = true
+        sending = true; parts.clear(); err = null; follow = true; errNote = null; notSent.remove(text)
+        var reached = false   // the server took it: from then on it is in the chat there, whatever happens to the connection
         if (!guest) { msgs.add(Msg("user", text)); unsent.add(text to System.currentTimeMillis()) }   // a friend's prompt only shows once the host runs it
         val isNew = sess.id.isEmpty(); val sentAt = System.currentTimeMillis()
         scope.launch {
@@ -1014,8 +1025,10 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
                 withContext(Dispatchers.IO) {
                     var attempt = 0; var gotEvent = false   // a proxy that says 502/503/504 while the server restarts: try again a few times before giving up
                     while (true) { try {
-                    Relay.send(m, sess.id, text, mode, cwd = if (isNew) sess.cwd else null, kind = if (isNew && sess.kind == "talk") "talk" else null, model = model, effort = effort, run = if (isNew && m.secure && Ui.newRun != "vps") Ui.newRun else null, root = isNew && sess.root, worktree = if (isNew && sess.kind != "talk") Ui.newWorktree else null, from = if (isNew) Ui.newFrom?.first.orEmpty() else "") { t, tx, e ->
-                        gotEvent = true
+                    val cat = Models.catalog(m); val talk = sess.kind == "talk"
+                    Relay.send(m, sess.id, text, mode, cwd = if (isNew) sess.cwd else null, kind = if (isNew && talk) "talk" else null, model = model, effort = Models.wireEffort(m, effort, ultra && !talk), run = if (isNew && m.secure && Ui.newRun != "vps") Ui.newRun else null, root = isNew && sess.root, worktree = if (isNew && !talk) Ui.newWorktree else null, from = if (isNew) Ui.newFrom?.first.orEmpty() else "",
+                        ultra = if (cat.ultra && !talk) ultra else null, delegate = if (cat.delegate && !talk) delegate else null) { t, tx, e ->
+                        gotEvent = true; reached = true
                         when (t) {
                             "session" -> if (isNew && tx.isNotEmpty()) { sess = sess.copy(id = tx, title = text.take(60)); Ui.newWorktree = null; Ui.newFrom = null }
                             "status" -> status = tx
@@ -1026,7 +1039,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
                             "tool" -> { status = ""; val f = tx.split('\u0000'); parts.add(Part(true, name = f.getOrElse(0) { "" }, detail = f.getOrElse(1) { "" }, id = f.getOrElse(2) { "" }, text = f.getOrElse(3) { "" }, change = f.getOrElse(4) { "" })) }
                             "result" -> { val f = tx.split('\u0000', limit = 2); val i = parts.indexOfFirst { it.tool && it.id == f[0] }
                                 if (i >= 0) parts[i] = Part(true, change = parts[i].change, text = parts[i].text, name = parts[i].name, detail = parts[i].detail, id = parts[i].id, result = f.getOrElse(1) { "" }, err = e, at = parts[i].at) }
-                            "done" -> if (e) err = tx.ifBlank { "Claude reported an error." }
+                            "done" -> if (e) { err = tx.ifBlank { "Claude reported an error." }; doneErr = err }
                         }
                     }
                     break } catch (x: ApiException) { if (x.code in 502..504 && !gotEvent && attempt < 3) { attempt++; Thread.sleep(2000L * attempt) } else throw x } }
@@ -1044,6 +1057,11 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
                         hit
                     } else null
                     if (found != null) { sess = sess.copy(id = found.id, title = found.title); err = "The connection dropped, but your message arrived. Here is the chat." }
+                    else if (!reached && !guest) {   // it never reached the server: it stays in the chat as "Not sent", with Try again
+                        unsent.removeAll { u -> u.first == text }; val ix = msgs.indexOfLast { x -> x.role == "user" && x.text == text }; if (ix >= 0) msgs.removeAt(ix)
+                        if (text !in notSent) notSent.add(text)
+                        err = friendlyError(it, m.name).replace(" Your message is back in the box: try again in a moment.", " Try again in a moment.").replace(" Your message is back in the box: try again.", "").replace(" Your message is back in the box.", "")
+                    }
                     else { err = friendlyError(it, m.name); if (input.isBlank()) input = text }   // whatever went wrong, what you wrote is back in the box
                 }
             }
@@ -1103,7 +1121,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
     }
     LaunchedEffect(serverBusy, sending, msgs.size) { if (saying.isNotEmpty()) { if (!serverBusy && !sending) saying.clear() else if (!sending) saying.removeAll { t -> msgs.takeLast(30).any { it.role == "user" && it.text.trim() == t } } } }
     // while you type, Claude gets ready (again after four minutes, or when you pick another model)
-    LaunchedEffect(input.isNotBlank(), sess.id, model, effort) { if (input.isNotBlank() && !sending && !serverBusy && !guest && !sharedChat && !sess.root && Ui.newWorktree == null) while (true) { withContext(Dispatchers.IO) { Relay.ready(m, sess.id, sess.cwd, sess.kind, mode, model, effort, if (sess.id.isEmpty() && m.secure) Ui.newRun else null) }; delay(240_000) } }
+    LaunchedEffect(input.isNotBlank(), sess.id, model, effort, ultra, delegate) { if (input.isNotBlank() && !sending && !serverBusy && !guest && !sharedChat && !sess.root && Ui.newWorktree == null) while (true) { val cat = Models.catalog(m); val talk = sess.kind == "talk"; withContext(Dispatchers.IO) { Relay.ready(m, sess.id, sess.cwd, sess.kind, mode, model, Models.wireEffort(m, effort, ultra && !talk), if (sess.id.isEmpty() && m.secure) Ui.newRun else null, if (cat.ultra && !talk) ultra else null, if (cat.delegate && !talk) delegate else null) }; delay(240_000) } }
     LaunchedEffect(serverBusy, sending, queued.size) { if (!serverBusy && !sending && queued.isNotEmpty()) doSend(queued.removeAt(0)) }
     fun setCall(v: String) { val nv = if (call == v) "off" else v; call = nv; if (sess.id.isNotEmpty()) scope.launch(Dispatchers.IO) { runCatching { Relay.setPrefs(m, sess.id, nv) } } }
 
@@ -1123,8 +1141,10 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
     val working = sending || serverBusy
     var ranHere by remember { mutableStateOf(false) }
     LaunchedEffect(sess.id, working) {   // after a run (or when the list did not say): which model answered
-        if (working) ranHere = true
-        else if (sess.id.isNotEmpty() && !guest && (ranHere || lastModel.isEmpty())) { ranHere = false; runCatching { withContext(Dispatchers.IO) { Relay.sessions(m) } }.getOrNull()?.firstOrNull { it.id == sess.id }?.model?.takeIf { it.isNotBlank() }?.let { lastModel = it } }
+        if (working) { ranHere = true; realStale = false }
+        else if (sess.id.isNotEmpty() && !guest && (ranHere || lastModel.isEmpty())) {
+            if (ranHere) runCatching { withContext(Dispatchers.IO) { Relay.runSettings(m, sess.id) } }.getOrNull()?.let { p -> if (p.real.isNotBlank()) real = p.real; errNote = p.lastError }   // after a run: the model that really answered, and the error note if it stopped
+            ranHere = false; runCatching { withContext(Dispatchers.IO) { Relay.sessions(m) } }.getOrNull()?.firstOrNull { it.id == sess.id }?.model?.takeIf { it.isNotBlank() }?.let { lastModel = it } }
     }
     val speaker = remember { ReadAloud(ctx) }
     DisposableEffect(Unit) { onDispose { speaker.shutdown() } }
@@ -1147,9 +1167,10 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
             if (!guest && asks.any { it.kind == "permission" || (it.kind == "request" && it.forMember.isEmpty()) }) { IconAction("sliders", "Options", Alignment.CenterEnd, 40.dp) { options = true } }
         }
         // model, effort and the chat's other options live in one sheet, opened from the chip above the typing bar or the sliders button
-        if (options) ModelSheet(m, model, effort, showModel = sess.kind != "talk", last = lastModel,
-            onModel = { v -> model = v; Store.setChatModel(appCtx, sess.id, v); pushRun() },
-            onEffort = { v -> effort = v; Store.setChatEffort(appCtx, sess.id, v); pushRun() },
+        if (options) ModelSheet(m, model, effort, showModel = sess.kind != "talk", last = lastModel, ultra = ultra, real = if (realStale) "" else real,
+            onModel = { v -> if (v != model) realStale = true; model = v; Store.setChatModel(appCtx, sess.id, v); pushRun() },
+            onEffort = { v -> effort = if (v == "ultracode") "xhigh" else v; if (v == "ultracode") ultra = true; Store.setChatEffort(appCtx, sess.id, v); pushRun() },
+            onUltra = { v -> ultra = v; Store.setChatUltra(appCtx, sess.id, v); pushRun() },
             onDismiss = { options = false },
             top = {
                 Pick("Permissions", listOf("Auto" to "auto", "Edits" to "acceptEdits", "Plan only" to "plan", "Ask me" to "manual", "Full auto" to "bypassPermissions"), mode) { v -> mode = v; Store.setChatMode(appCtx, sess.id, v); pushRun(); if (sess.id.isNotEmpty()) scope.launch(Dispatchers.IO) { runCatching { Relay.setAuto(m, sess.id, v == "bypassPermissions") }.onFailure { err = it.message ?: "Couldn't change Full auto" } } }
@@ -1161,6 +1182,14 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
                 var pcs by remember { mutableStateOf<List<Computer>>(emptyList()) }
                 LaunchedEffect(options) { runCatching { withContext(Dispatchers.IO) { Relay.computers(m) } }.onSuccess { pcs = it.filter { x -> x.kind == "computer" } } }
                 Pick("Runs on", listOf("Auto" to "auto", "Server" to "vps") + pcs.map { (if (it.online) "● " else "○ ") + it.name to it.id }, run) { v -> run = v; scope.launch(Dispatchers.IO) { runCatching { Relay.setRun(m, sess.id, v) } } }
+            }
+            if (sess.kind != "talk" && !guest && Models.catalog(m).delegate) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Label("Agents do the work")
+                    Txt("Claude leads: agents do the work, so Claude stays free to talk with you and passes on what you say.", T.small, muted = true)
+                }
+                Spacer(Modifier.width(10.dp))
+                Switch(delegate, { delegate = it; Store.setChatDelegate(appCtx, sess.id, it); pushRun() })
             }
             if (sess.kind != "talk" && !guest) WorkflowPanel(m, sess.id)
             Pick("Call me", listOf("Never" to "off", "When it's done" to "done", "Also if it needs me" to "attention"), call) { v -> if (v == "off") { if (call != "off") setCall(call) } else if (call != v) setCall(v) }
@@ -1209,7 +1238,9 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
                     "tool" -> if (msg.name == "ExitPlanMode" && msg.detail.isNotBlank()) PlanCard(msg.detail, active = msgs.drop(idx + 1).none { it.role == "user" || it.role == "assistant" } && !working && !guest) {
                         mode = "acceptEdits"; Store.setChatMode(appCtx, sess.id, "acceptEdits"); pushRun(); doSend("The plan is approved. Go ahead and build it.")
                     } else if (!Store.simpleView(c) && !planTool(msg.name, msg.detail + msg.text)) ToolCard(msg.text, msg.name, msg.detail, msg.result, msg.err, msg.ts, msg.change)
-                    "meta" -> if (!Regex("^[0-9.,]+k? output").containsMatchIn(msg.text)) Txt(msg.text, T.small, muted = true)   // token counts after each reply are for the computer view, not the phone
+                    "meta" -> if (msg.text.startsWith("Hearth guard")) Row(verticalAlignment = Alignment.Top) { Box(Modifier.padding(top = 2.dp)) { Glyph("shield", 16.dp, cs.primary) }; Spacer(Modifier.width(8.dp)); Txt(msg.text, T.small, color = cs.primary) }   // the guard caught text that tried to give Claude orders
+                        else if (!Regex("^[0-9.,]+k? output").containsMatchIn(msg.text)) Txt(msg.text, T.small, muted = true)   // token counts after each reply are for the computer view, not the phone
+                    "error" -> if (idx != msgs.lastIndex || errNote != null) Txt("Claude stopped: " + msg.text, T.small, muted = true)   // an error note the server kept in the chat; the newest one is the card at the end
                     else -> if (msg.own) Column { Txt(msg.name + " · own account", T.small.copy(fontSize = 12.sp), muted = true); MarkdownText(msg.text); AnswerFoot(0, msg.text) } else Column {
                         val newest = idx == msgs.indexOfLast { it.role == "assistant" } && !working
                         MarkdownText(msg.text); AnswerFoot(msg.ts, msg.text, if (newest) speaker else null)
@@ -1244,6 +1275,29 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
                 }
                 if (sq.second.isEmpty()) Skeleton(24.dp) else if (sq.third) Txt(sq.second, T.small, color = MaterialTheme.colorScheme.primary) else MarkdownText(sq.second)
             } } }
+            notSent.toList().forEach { t -> item("ns" + t.hashCode()) { Column(Modifier.fillMaxWidth().animateItem(), horizontalAlignment = Alignment.End) {   // never reached the server: it stays here until it is sent
+                Box(Modifier.graphicsLayer { alpha = .65f }) { PersonBubble(Rounded(18.dp, 18.dp, 4.dp, 18.dp), t) { Txt(t, T.body) } }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Txt("Not sent", T.small.copy(fontWeight = FontWeight.SemiBold), color = cs.primary, modifier = Modifier.padding(end = 6.dp))
+                    TextAction("Try again") { if (!sending && !serverBusy) doSend(t) else { notSent.remove(t); queued.add(t) } }
+                    TextAction("Edit") { notSent.remove(t); if (input.isBlank()) input = t else input = input + "\n" + t }
+                }
+            } } }
+            // the run ended in an error: the note stays at the end until an answer works, with Try again (a newer server keeps it with the chat)
+            val lastErr = errNote ?: msgs.lastOrNull()?.takeIf { it.role == "error" }?.let { ErrNote(it.text, it.detail, it.ts, 0, msgs.lastOrNull { x -> x.role == "user" }?.text.orEmpty()) }
+            if (lastErr != null && !working && msgs.none { it.role == "assistant" && lastErr.at > 0 && it.ts > lastErr.at }) item("errnote") { Box(Modifier.animateItem()) {
+                var retrying by remember(lastErr) { mutableStateOf(false) }
+                ErrorNote(lastErr, retrying, onRetry = {
+                    retrying = true
+                    scope.launch {
+                        val ok = runCatching { withContext(Dispatchers.IO) { Relay.retry(m, sess.id) } }
+                        if (ok.isSuccess) { errNote = null; serverBusy = true; follow = true; delay(800); reload() }
+                        else if ((ok.exceptionOrNull() as? ApiException)?.code == 404 && lastErr.prompt.isNotBlank()) { errNote = null; doSend(lastErr.prompt) }   // a server without retry: send it again from here
+                        else err = friendlyError(ok.exceptionOrNull()!!, m.name).replace(" Your message is back in the box: try again in a moment.", " Try again in a moment.").replace(" Your message is back in the box: try again.", "").replace(" Your message is back in the box.", "")
+                        retrying = false
+                    }
+                })
+            } }
             if (working) item { if (asks.isNotEmpty()) Txt("Claude waits for your answer below.", T.small, muted = true) else Column { WorkingIndicator(); if (status.isNotBlank()) Txt(status, T.small, muted = true) } }
             if (!working && sess.id.isNotEmpty() && msgs.lastOrNull { it.role != "meta" }?.role == "assistant" && parts.any { it.tool && it.name in setOf("Edit", "Write", "MultiEdit", "NotebookEdit") }) item {
                 ChipRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1263,7 +1317,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
             item { Spacer(Modifier.height(4.dp)) }
         }
         }
-        err?.let { e ->
+        err?.takeIf { e -> !(e == doneErr && errNote != null) }?.let { e ->
             Txt(e, T.small, color = cs.primary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
             var shown by remember(e) { mutableStateOf("") }
             Row(Modifier.padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1284,6 +1338,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
             if (uploading) Txt("Uploading…", T.small, muted = true, modifier = Modifier.padding(vertical = 8.dp))
         }
         if (sess.id.isNotEmpty() && !guest) PlanDock(m, sess.id, working)
+        if (sess.id.isNotEmpty() && !guest && sess.kind != "talk") AgentsDock(m, sess.id, working)
         // a chat left alone for a while loses its cache on Claude's side: the next message reads the whole conversation again, which can use a big piece of the session at once
         run {
             var gone by remember(sess.id) { mutableStateOf(false) }
@@ -1324,7 +1379,7 @@ private fun Chat(m: Machine, s0: Sess, startVoice: Boolean = false, onPlace: () 
         // the chat's model, effort and permission mode at a glance ("Opus 5.6 · High · Edits"); a tap opens the sheet with every model and the other options
         if (!guest && perm == null && reqAsk == null && incoming == null) {
             LaunchedEffect(m.host, m.port) { Models.load(m) }
-            Row(Modifier.fillMaxWidth().background(cs.background).padding(start = 16.dp, end = 14.dp, top = 4.dp)) { ModelChip(if (sess.kind == "talk") "Options" else Models.label(m, model, effort, mode, lastModel)) { options = true } }
+            Row(Modifier.fillMaxWidth().background(cs.background).padding(start = 16.dp, end = 14.dp, top = 4.dp)) { ModelChip(if (sess.kind == "talk") "Options" else Models.label(m, model, effort, mode, real.ifBlank { lastModel }, ultra, if (realStale) "" else real)) { options = true } }
         }
         val boxR = if (Fx.m3) 28.dp else 24.dp
         val boxShape = if (perm != null || reqAsk != null || incoming != null) Rounded(0.dp, 0.dp, boxR, boxR) else Rounded(boxR)
@@ -1398,7 +1453,7 @@ private fun PlanDock(m: Machine, id: String, working: Boolean) {
 }
 
 @Composable
-private fun PlanStep(text: String, status: String) {
+internal fun PlanStep(text: String, status: String) {
     val cs = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.Top) {
         Box(Modifier.padding(top = 1.dp).size(20.dp), contentAlignment = Alignment.Center) {

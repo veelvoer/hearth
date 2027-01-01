@@ -99,9 +99,27 @@ def chats():
 def chat():
     tab('Chats'); tap('Why is the export so slow', False, 2); check('a chat opens, at its end', see('Want me to add a progress bar')); time.sleep(1); shot('20-chat-bottom'); check('a table is drawn, not raw text', not find('|---|', False)); swipe(False); swipe(False); shot('21-chat-up'); print('SMALL chat', small())
     pill = next((x for x in dump() if x['b'][1] > H * .5 and (any(w in x['text'] for w in ('Opus', 'Sonnet', 'Default', 'Edits')) or x['desc'].startswith('Model')) and x['b'][3] - x['b'][1] < H * .08), None)
-    if pill: tapn(pill); time.sleep(1.5); shot('22-model-sheet'); tap('All models', False, 2, must=False); time.sleep(1); shot('23-all-models'); check('the picker lists exact models', bool(find('Opus 5.6', False)) or (swipe() or bool(find('Opus 5.6', False)))); tap('Opus 5.6', must=False); swipe(); shot('24-model-sheet-end'); tap('Effort Ultracode', True, 6, must=False); time.sleep(1); shot('24c-ultracode'); check('Ultracode can be chosen', see('several Claudes', 4) or (swipe() or see('several Claudes', 4))); tap('Effort Ultracode', must=False); check('and switched off again', see('Best for most coding', 6)); back(); time.sleep(1); check('the pill shows the exact model', see('Opus 5.6', 6)); shot('24b-pill')
+    if pill:
+        tapn(pill); time.sleep(1.5); shot('22-model-sheet'); tap('All models', False, 2, must=False); time.sleep(1); shot('23-all-models'); check('the picker lists exact models', bool(find('Opus 5.6', False)) or (swipe() or bool(find('Opus 5.6', False)))); tap('Opus 5.6', must=False); swipe(); shot('24-model-sheet-end'); tap('Ultracode', True, 6, must=False); time.sleep(1); shot('24c-ultracode'); check('Ultracode is a switch of its own', see('On for this chat', 4) or (swipe() or see('On for this chat', 4))); back(); time.sleep(1)
+        check('the pill shows the exact model and Ultracode', see('Opus 5.6', 6) and see('Ultracode', 4)); shot('24b-pill')
+        p2 = find('Ultracode', False)
+        if p2: tapn(p2); time.sleep(1.5); tap('Ultracode', True, 6, must=False); check('and it goes off again, the effort stays', see('Only this chat', 4) or (swipe() or see('Only this chat', 4))); back(); time.sleep(1)
     else: fail('no model pill')
     if field(): typ('add a search box'); shot('25-typing'); tap('Send'); time.sleep(1); shot('26-working'); check('the answer arrives', see('I added the search box', 25)); time.sleep(1); back(); shot('27-answered')
+def flags():   # what the demo server says it can do (GET /models), so the checks for new things only run against a server that has them
+    import json, urllib.request
+    try: return json.load(urllib.request.urlopen(urllib.request.Request(URL.replace('10.0.2.2', '127.0.0.1') + '/models', headers={'Authorization': 'Bearer ' + KEY}), timeout=10))
+    except Exception as e: print('no /models:', e); return {}
+def agents():   # agents that do the work: a bar above the typing bar, a sheet with each one and its plan; and a run that fails leaves a note with Try again
+    f = flags(); tab('Chats'); tap('Rename the settings page', False, 2); time.sleep(1)
+    if f.get('agents') and field():
+        typ('build it with agents'); tap('Send'); check('a bar says the agents are working', see('agents working', 25)); time.sleep(1); shot('39-agents-bar')
+        tap('agents working', False, must=False); time.sleep(1.5); check('the sheet shows each agent and its plan', see('Plan the search', 8) and see('Write the filter', 4)); shot('39b-agents-sheet'); back(); time.sleep(1)
+        check('and they finish', see('agents done', 40)); shot('39c-agents-done')
+    else: print('SKIP agents: the server has no agents view')
+    if field():
+        typ('fail on purpose'); tap('Send'); check('a run that fails leaves a note with Try again', see('Try again', 40, True)); time.sleep(1); shot('39d-error-note')
+        back(); tab('Chats'); tap('Rename the settings page', False, 2); check('the note is still there after leaving the chat', see('Try again', 15, True)); shot('39e-error-note-later')
 def during():
     tab('Chats'); tap('Rename the settings page', False, 2); time.sleep(1)
     if not field(): return fail('no message box')
@@ -264,7 +282,7 @@ def lock():   # a lock that asks nothing locked somebody out: turn it on, close 
     if have: reopen(); check('with a fingerprint it asks by itself', prompted()); shot('97g-finger'); finger(); check('the finger opens it', see('Chats', 10, True) and not find('Hearth is locked')); shot('97h-finger-open')
     sh('shell', 'locksettings', 'clear', '--old', '1234'); reopen(); check('without a screen lock on the phone nobody is stuck', see('Chats', 12, True) and not find('Hearth is locked'))
 sh('shell', 'cmd', 'uimode', 'night', 'yes'); sh('shell', 'pm', 'grant', PKG, 'android.permission.POST_NOTIFICATIONS'); sh('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1'); sh('logcat', '-c')   # the emulator's own home screen sometimes hangs and would cover the app; crashes of Hearth are still found in the log
-for f in (first, chats, chat, during, approve, new, homes, settings, big, light, offline, code, search, mods, glass, login, lock):
+for f in (first, chats, chat, during, agents, approve, new, homes, settings, big, light, offline, code, search, mods, glass, login, lock):
   if not os.environ.get('ONLY') or f.__name__ in os.environ['ONLY'].split(): print('==', f.__name__, flush=True); section(f.__name__, f)
 log = sh('logcat', '-d', '-b', 'crash').decode('utf8', 'replace'); mine = PKG in log
 if mine: open(f'{OUT}/crash.txt', 'w').write(log); fail('the app crashed, see crash.txt')

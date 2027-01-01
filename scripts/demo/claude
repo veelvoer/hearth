@@ -16,8 +16,13 @@ const newId = crypto.randomUUID();
 // Messages come in as plain text until the end of the input, or (--input-format stream-json) one per line for as long as the input is open.
 const lines = arg('--input-format') === 'stream-json', inbox = [], tasks = []; let open = true, stopNow = false, woken = '', busy = false, inp = '';
 process.stdin.on('data', (d) => { inp += d; if (!lines) return; let i; while ((i = inp.indexOf('\n')) >= 0) { const l = inp.slice(0, i); inp = inp.slice(i + 1); let o; try { o = JSON.parse(l); } catch { continue; } if (o.type === 'user') inbox.push(o); else if (o.type === 'control_request' && o.request.subtype === 'interrupt') { stopNow = true; out({ type: 'control_response', response: { subtype: 'success', request_id: o.request_id } }); }
+  else if (o.type === 'control_request' && o.request.subtype === 'initialize') out({ type: 'control_response', response: { subtype: 'success', request_id: o.request_id, response: { claude_code_version: '2.1.340', models: MODELS } } });   // Claude Code's own model list
   else if (o.type === 'control_request') out({ type: 'control_response', response: { subtype: 'success', request_id: o.request_id } }); } pump(); });
 process.stdin.on('end', () => { open = false; if (!lines) turn(inp); else pump(); });
+const MODELS = [{ value: 'default', resolvedModel: 'claude-opus-5-6', displayName: 'Default (recommended)', description: 'Opus 5.6 · Best for everyday, complex tasks', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { value: 'opus', resolvedModel: 'claude-opus-5-6', displayName: 'Opus', description: 'Opus 5.6 · Most capable for complex work', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { value: 'sonnet', resolvedModel: 'claude-sonnet-5-6', displayName: 'Sonnet', description: 'Sonnet 5.6 · Fast, for everyday tasks', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku', description: 'Haiku 5.5 · Fastest for quick answers', supportedEffortLevels: [] }];
 const read = (o) => out({ type: 'user', isReplay: true, uuid: o.uuid, message: o.message });
 async function pump() { if (busy) return; busy = true; while (inbox.length || woken) { if (woken) { const w = woken; woken = ''; await turn('', w); } else { const o = inbox.shift(); read(o); await turn(o.message.content); } } busy = false; if (!open && !tasks.length) process.exit(0); }
 const tasksChanged = () => out({ type: 'system', subtype: 'background_tasks_changed', tasks: tasks.map((t) => ({ task_id: t.id, description: t.text })) });
@@ -40,6 +45,29 @@ async function turn(text, wake) {
     const hook = JSON.parse(fs.readFileSync(arg('--settings'), 'utf8')).hooks.PermissionRequest[0].hooks[0].command;
     const r = await new Promise((res) => { const c = cp.spawn('sh', ['-c', hook]); let o = ''; c.stdout.on('data', (d) => { o += d; }); c.on('close', () => res(o)); c.stdin.end(JSON.stringify({ hook_event_name: 'PermissionRequest', session_id: sid, tool_name: 'Bash', tool_input: risky ? { command: 'rm -rf build old-notes', description: 'Remove the old build folder' } : { command: 'npm install --save-dev vitest', description: 'Install the test runner' }, cwd: process.cwd() })); });
     answer = /"allow"/.test(r) ? 'Installed vitest and ran the tests: 14 passed.' : 'I did not install anything. The tests can also run with the built-in runner, shall I use that?';
+  }
+  // "fail on purpose": the run ends in an error that trying again does not fix by itself
+  if (/fail on purpose/i.test(text)) { out({ type: 'result', subtype: 'success', is_error: true, session_id: sid, result: 'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"This is a pretend failure for the demo."}}' }); return; }
+  // "with agents": a workflow of two agents, each with its own plan, that works for a while in the background of the run
+  if (/with agents/i.test(text)) {
+    const wf = 'wf_' + crypto.randomBytes(4).toString('hex'), task = 't' + Date.now(), started = Date.now();
+    const ags = [{ agentId: 'a1' + wf, label: 'Plan the search', phase: 'Plan', plan: ['Read the list code', 'Write down the steps'] }, { agentId: 'a2' + wf, label: 'Write the filter', phase: 'Build', plan: ['Add src/search.js', 'Hook it to the box', 'Run the tests'] }];
+    const sub = path.join(dir, sid, 'subagents', 'workflows', wf);
+    const line = (f, o) => { if (keep) { fs.mkdirSync(sub, { recursive: true }); fs.appendFileSync(path.join(sub, f), JSON.stringify(o) + '\n'); } };
+    ags.forEach((g) => { if (keep) { fs.mkdirSync(sub, { recursive: true }); fs.writeFileSync(path.join(sub, 'agent-' + g.agentId + '.meta.json'), JSON.stringify({ description: g.label, workflowPhase: g.phase, model: 'claude-sonnet-5-6' })); }
+      g.plan.forEach((subject, i) => { const id = 'toolu_' + crypto.randomBytes(4).toString('hex');
+        line('agent-' + g.agentId + '.jsonl', { type: 'assistant', uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), message: { role: 'assistant', model: 'claude-sonnet-5-6', content: [{ type: 'tool_use', id, name: 'TaskCreate', input: { subject, description: subject } }] } });
+        line('agent-' + g.agentId + '.jsonl', { type: 'user', uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `Task #${i + 1} created successfully: ${subject}` }] } }); }); });
+    out({ type: 'system', subtype: 'task_started', session_id: sid, task_id: task, tool_use_id: 'toolu_wf', task_type: 'local_workflow', description: 'Build the search box', workflow_name: 'search-box' });
+    const progress = (step) => out({ type: 'system', subtype: 'task_progress', session_id: sid, task_id: task, description: 'Build the search box', last_tool_name: 'Bash',
+      usage: { total_tokens: 4000 * (step + 1), tool_uses: 3 * step, duration_ms: Date.now() - started },
+      workflow_progress: [{ type: 'workflow_phase', index: 0, title: 'Plan' }, { type: 'workflow_phase', index: 1, title: 'Build' },
+        ...ags.map((g, i) => ({ type: 'workflow_agent', index: i, label: g.label, phaseIndex: i, phaseTitle: g.phase, agentId: g.agentId, model: 'claude-sonnet-5-6', state: step >= 5 + i ? 'done' : 'start', startedAt: started, queuedAt: started, attempt: 1, lastToolName: i ? 'Bash' : 'Read', lastToolSummary: i ? 'npm test' : 'src/list.js', promptPreview: g.label, lastProgressAt: Date.now(), tokens: 2000 * (step + 1), toolCalls: step + i }))] });
+    for (let k = 0; k < 7 && !stopNow; k++) { progress(k);
+      ags.forEach((g) => g.plan.forEach((_, i) => { if (k === 2 + i) line('agent-' + g.agentId + '.jsonl', { type: 'assistant', uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), message: { role: 'assistant', model: 'claude-sonnet-5-6', content: [{ type: 'tool_use', id: 'toolu_u' + k + i, name: 'TaskUpdate', input: { taskId: String(i + 1), status: 'completed' } }] } }); }));
+      await sleep(2500); }
+    out({ type: 'system', subtype: 'task_updated', session_id: sid, task_id: task, patch: { status: 'completed', end_time: Date.now() } });
+    out({ type: 'system', subtype: 'task_notification', session_id: sid, task_id: task, status: 'completed', summary: 'Both agents finished: the search box is in.', usage: { total_tokens: 30000, tool_uses: 12, duration_ms: Date.now() - started } });
   }
   // "in steps": words, a command, words, an edit, words: like a real piece of work
   const speak = async (x) => { for (const w of x.match(/\S+\s*/g)) { out({ type: 'stream_event', session_id: sid, event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: w } } }); await sleep(40); } save('assistant', [{ type: 'text', text: x }]); out({ type: 'assistant', session_id: sid, message: { role: 'assistant', model, content: [{ type: 'text', text: x }] } }); };

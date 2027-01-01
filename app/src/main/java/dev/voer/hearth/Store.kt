@@ -161,11 +161,20 @@ object Store {
     fun setChatMode(c: Context, sid: String, v: String) = chatPut(c, "cmode", sid, v)
     fun chatModel(c: Context, sid: String): String = chatGet(c, "cmodel", sid)
     fun setChatModel(c: Context, sid: String, v: String) = chatPut(c, "cmodel", sid, v)
-    fun chatEffort(c: Context, sid: String): String = chatGet(c, "ceffort", sid)
-    /** Ultracode uses a lot more, so it stays with the chat you chose it for: the next new chat starts on Extra high. */
-    fun setChatEffort(c: Context, sid: String, v: String) { chatPut(c, "ceffort", sid, v); if (v == "ultracode" && sid.isNotEmpty()) sp(c).edit().putString("ceffort", "xhigh").apply() }
+    /** 1.63.0 kept Ultracode as an effort level: it is Extra high with the Ultracode switch on now (see [chatUltra]). */
+    fun chatEffort(c: Context, sid: String): String = chatGet(c, "ceffort", sid).let { if (it == "ultracode") "xhigh" else it }
+    fun setChatEffort(c: Context, sid: String, v: String) { if (sid.isNotEmpty() && sp(c).getString(chatKey("ceffort", sid), null) == "ultracode") setChatUltra(c, sid, true); if (v == "ultracode") { chatPut(c, "ceffort", sid, "xhigh"); setChatUltra(c, sid, true) } else chatPut(c, "ceffort", sid, v) }
+    /** Ultracode uses a lot more, so it stays with the chat you chose it for: it is never the start for a new chat. */
+    fun chatUltra(c: Context, sid: String): Boolean = sid.isNotEmpty() && (sp(c).getBoolean("cultra_$sid", false) || sp(c).getString(chatKey("ceffort", sid), null) == "ultracode")
+    fun setChatUltra(c: Context, sid: String, v: Boolean) { if (sid.isEmpty()) return; val e = sp(c).edit(); if (v) e.putBoolean("cultra_$sid", true) else e.remove("cultra_$sid"); listOf("ceffort", chatKey("ceffort", sid)).forEach { k -> if (sp(c).getString(k, null) == "ultracode") e.putString(k, "xhigh") }; e.apply() }
+    /** "Agents do the work": on unless you turned it off for this chat; your last choice is the start for the next new chat. */
+    fun chatDelegate(c: Context, sid: String): Boolean = sp(c).getBoolean(chatKey("cdeleg", sid), sp(c).getBoolean("cdeleg", true))
+    fun setChatDelegate(c: Context, sid: String, v: Boolean) { val e = sp(c).edit().putBoolean("cdeleg", v); if (sid.isNotEmpty()) e.putBoolean(chatKey("cdeleg", sid), v); e.apply() }
     fun hasChatPrefs(c: Context, sid: String) = sp(c).contains(chatKey("cmode", sid))
-    fun saveChatPrefs(c: Context, sid: String, mode: String, model: String, effort: String) { setChatMode(c, sid, mode); setChatModel(c, sid, model); setChatEffort(c, sid, effort) }
+    fun saveChatPrefs(c: Context, sid: String, mode: String, model: String, effort: String, ultra: Boolean = chatUltra(c, sid), delegate: Boolean = chatDelegate(c, sid)) { setChatMode(c, sid, mode); setChatModel(c, sid, model); setChatEffort(c, sid, effort); setChatUltra(c, sid, ultra || effort == "ultracode"); setChatDelegate(c, sid, delegate) }
+    /** Messages that never reached the server: they stay in their chat as "Not sent" until you send them again or let them go. */
+    fun failedSends(c: Context, key: String): List<String> = runCatching { val a = JSONArray(sp(c).getString("failed_$key", "[]")); List(a.length()) { a.getString(it) } }.getOrDefault(emptyList())
+    fun setFailedSends(c: Context, key: String, l: List<String>) { val e = sp(c).edit(); if (l.isEmpty()) e.remove("failed_$key") else e.putString("failed_$key", JSONArray(l).toString()); e.apply() }
     fun themeSystem(c: Context) = sp(c).getBoolean("themesys", false)
     fun setThemeSystem(c: Context, v: Boolean) = sp(c).edit().putBoolean("themesys", v).apply()
     fun voiceBrief(c: Context) = sp(c).getBoolean("vbrief", false)

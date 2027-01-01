@@ -38,7 +38,7 @@ val PARTS = listOf(
     SPart("look", "Full dashboard on Home", "statistics stats totals models projects"), SPart("look", "Widgets", "home screen"), SPart("look", "Voice", "language speech speak microphone spoken call dutch english"),
     SPart("mods", "Mod maker (AI)", "design create own custom change make"), SPart("routines", "Add a routine", "schedule automatic every day timer cron"),
     SPart("safety", "Lock Hearth", "fingerprint pin face biometric password security"), SPart("safety", "Plain language", "simple words easy explain"), SPart("safety", "A plan with every task", "steps checklist"),
-    SPart("safety", "Improve my prompts", "rewrite prompt better"), SPart("safety", "Run Claude on my API key", "money pay billing"), SPart("safety", "Snapshot before every run", "undo restore back"),
+    SPart("safety", "Improve my prompts", "rewrite prompt better"), SPart("safety", "Guard against hidden orders", "prompt injection attack web page protect security instructions"), SPart("safety", "Run Claude on my API key", "money pay billing"), SPart("safety", "Snapshot before every run", "undo restore back"),
     SPart("safety", "Limit per day", "budget cost money spend cap"), SPart("safety", "Limit per chat", "budget cost money spend cap"), SPart("safety", "Nightly backup of the chats", "save restore copy"),
     SPart("safety", "Devices with access", "phones computers remove revoke who"), SPart("safety", "Never allow", "block forbid rules command deny"),
     SPart("server", "Sync", "computers folders files projects same"), SPart("server", "Server memory", "ram slow limit"), SPart("server", "When your usage runs out", "continue limit reached resume wait"), SPart("server", "Health check", "doctor problem broken test diagnose secrets"),

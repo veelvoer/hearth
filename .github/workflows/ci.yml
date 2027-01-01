@@ -77,6 +77,10 @@ jobs:
         run: node desktop/test/limited-keys.test.js
       - name: Model catalog test
         run: node desktop/test/models.test.js
+      - name: Guard against hidden orders, agents view, agents do the work
+        run: node desktop/test/guard-agents.test.js
+      - name: Errors people see later (tried again, a lasting note, Try again)
+        run: node desktop/test/errors-later.test.js
       - name: Device keys test
         run: node desktop/test/device-keys.test.js
       - name: Git diff path test

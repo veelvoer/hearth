@@ -117,6 +117,9 @@ impl App {
             if self.sw(ui, "Plain language", "Claude explains in everyday words, without jargon or code unless you ask.", b(&sf, "plain")) { go(self, json!({"plain": !b(&sf, "plain")})); }
             let plans = sf["plans"].as_bool().unwrap_or(true);
             if self.sw(ui, "A plan with every task", "Off: start a message with /plan to get one anyway.", plans) { go(self, json!({"plans": !plans})); }
+            // only a server that knows the guard says where it stands (older ones leave it out)
+            if sf["guard"].is_boolean() || self.d("models")["guard"].as_bool() == Some(true) { let on = sf["guard"].as_bool().unwrap_or(true);
+                if self.sw(ui, "Guard against hidden orders", "Web pages, files and mails can hide orders for Claude. Hearth warns Claude, tells you, and makes it ask before commands for the rest of that run.", on) { go(self, json!({"guard": !on})); } }
             let imp = s(&sf, "improve");
             if !imp.is_empty() { ui.label(RichText::new("Improve my prompts").size(14.0).color(t.on_surface)); ui.label(ui::muted(&t, "Haiku rewrites a prompt with more structure so Claude understands it better.", 12.5)); ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| { for (v, l) in [("off", "Off"), ("button", "Button"), ("auto", "Always")] { if ui::chip(ui, &t, l, imp == v).clicked() { go(self, json!({"improve": v})); } } }); ui.add_space(10.0); }

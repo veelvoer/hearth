@@ -187,8 +187,13 @@ impl Api {
     fn load_msgs_ex(&self, id: &str, end: bool) {
         let tail = self.tails.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied().unwrap_or(120);
         if let Ok(v) = self.scall(id, "GET", &format!("/sessions/{id}/messages?tail={tail}"), None) {
-            let l: Vec<Msg> = arr(&v).iter().map(step_msg).collect();
+            // the lasting note of a run that ended in an error: beside the messages ({messages, lastError}) or as their last item ({"type": "error"})
+            let (list, mut err) = if v.is_object() { (v.get("messages").cloned().unwrap_or(Value::Null), v.get("lastError").cloned().filter(|e| e.is_object())) } else { (v, None) };
+            let mut items = arr(&list);
+            if items.last().map(|x| s(x, "type") == "error" || s(x, "role") == "error").unwrap_or(false) { err = items.pop(); }
+            let l: Vec<Msg> = items.iter().map(step_msg).collect();
             msg_cache_save(id, &l);
+            { let k = format!("lasterr_{id}"); let e = err.unwrap_or(Value::Null); self.set(move |st| { st.data.insert(k, Arc::new(e)); }); }
             let plan: Option<Vec<Step>> = self.scall(id, "GET", &format!("/sessions/{id}/plan"), None).ok().map(|v| arr(v.get("items").unwrap_or(&Value::Null)).iter().map(|x| Step { text: s(x, "text"), status: s(x, "status") }).collect());
             let id = id.to_string(); self.set(move |st| { if end { if let Some(r) = st.run.as_mut().filter(|r| r.sid == id) { r.done = true; } } if let Some(p) = plan { st.plans.insert(id.clone(), p); } st.msgs.insert(id, l); });
         }
@@ -507,12 +512,13 @@ impl Api {
     }
 
     /// Sends a message and follows the run live. `id` empty = a new chat in `cwd`.
-    pub fn send(self: &Arc<Self>, id: String, text: String, cwd: String, mode: String, model: String, effort: String, kind: &str, on_srv: bool, branch: Option<Value>, pc: String, from: String) {
+    pub fn send(self: &Arc<Self>, id: String, text: String, cwd: String, mode: String, model: String, effort: String, more: Value, kind: &str, on_srv: bool, branch: Option<Value>, pc: String, from: String) {
         let key = if id.is_empty() { "new".to_string() } else { id.clone() };
         self.set(|st| { st.failed.remove(&id); st.run = Some(Run { key: key.clone(), sid: id.clone(), sent: text.clone(), at: chrono::Utc::now().timestamp_millis() as f64, ..Default::default() }); });
         let me = self.clone(); let kind = kind.to_string();
         std::thread::spawn(move || {
             let mut body = json!({"text": text, "mode": mode, "model": model, "effort": effort});
+            if let (Some(b), Some(m)) = (body.as_object_mut(), more.as_object()) { for (k, v) in m { b.insert(k.clone(), v.clone()); } }   // ultra, delegate: only what this server knows
             if id.is_empty() { body["cwd"] = json!(cwd); if kind == "talk" { body["kind"] = json!("talk"); } else if let Some(b) = branch { body["worktree"] = b; } if !from.is_empty() { body["from"] = json!(from); } if !pc.is_empty() { body["run"] = json!(pc); } }   // worktree: its own branch in its own folder
             let (base, token) = if on_srv || (!id.is_empty() && me.is_hub(&id)) { me.hub() } else { (me.base.clone(), me.token.clone()) };
             let url = format!("{}/sessions/{}/send", base, if id.is_empty() { "new" } else { &id });
@@ -569,23 +575,35 @@ impl Api {
             }
             let sid = me.st.lock().unwrap_or_else(|e| e.into_inner()).run.as_ref().map(|r| r.sid.clone()).unwrap_or_default();
             // the live answer stays on the screen until the finished chat is here; then the one takes the place of the other in one go
-            if !sid.is_empty() { me.load_msgs_end(&sid); }
+            if !sid.is_empty() { me.load_msgs_end(&sid); me.hfetch(&format!("prefs_{sid}"), &format!("/sessions/{sid}/prefs"), true); }   // the model that really answered, a lasting error
             me.set(|st| if let Some(r) = st.run.as_mut() { r.done = true; });
             me.load_sessions();
             // a failed send says why and gives the text back instead of leaving the screen silent
             let failed = me.st.lock().unwrap_or_else(|e| e.into_inner()).run.as_ref().map(|r| r.error.clone()).filter(|e| !e.is_empty());
-            if let Some(e) = failed { let fid = sid.clone(); if !fid.is_empty() { me.set(move |st| { st.failed.insert(fid); }); } if !had_output { me.set({ let t = text.clone(); move |st| st.unsent = Some(t) }); } me.toast(e); }
+            if let Some(e) = failed { let fid = sid.clone(); if !fid.is_empty() { me.set(move |st| { st.failed.insert(fid); }); } if !had_output { if id.is_empty() { me.set({ let t = text.clone(); move |st| st.unsent = Some(t) }); } else { me.put(&format!("notsent_{id}"), json!({"text": text})); } } me.toast(e); }
             me.set(|st| { st.run = None; });
         });
     }
 
     /// You are typing: Claude gets ready for this message (once for each chat, folder and choice of model).
-    pub fn ready(self: &Arc<Self>, id: &str, cwd: &str, talk: bool, mode: &str, model: &str, effort: &str, on_srv: bool) {
+    pub fn ready(self: &Arc<Self>, id: &str, cwd: &str, talk: bool, mode: &str, model: &str, effort: &str, more: &Value, on_srv: bool) {
         static ASKED: Mutex<Option<(String, Instant)>> = Mutex::new(None);
-        let key = format!("{id}|{cwd}|{talk}|{model}|{effort}|{on_srv}");
+        let key = format!("{id}|{cwd}|{talk}|{model}|{effort}|{more}|{on_srv}");
         { let mut g = ASKED.lock().unwrap_or_else(|e| e.into_inner()); if g.as_ref().map(|(k, t)| *k == key && t.elapsed().as_secs() < 240).unwrap_or(false) { return; } *g = Some((key, Instant::now())); }
         let (me, id, b) = (self.clone(), id.to_string(), json!({"cwd": cwd, "kind": if talk { "talk" } else { "code" }, "mode": mode, "model": model, "effort": effort, "run": if on_srv { "vps" } else { "" }}));
+        let mut b = b; if let (Some(o), Some(m)) = (b.as_object_mut(), more.as_object()) { for (k, v) in m { o.insert(k.clone(), v.clone()); } }
         std::thread::spawn(move || { let p = format!("/sessions/{}/ready", if id.is_empty() { "new" } else { &id }); let _ = if id.is_empty() { if on_srv { me.hcall("POST", &p, Some(b)) } else { me.call("POST", &p, Some(b)) } } else { me.scall(&id, "POST", &p, Some(b)) }; });
+    }
+    /// The agents and workflows of a chat (GET /sessions/:id/agents), kept as "agents_<id>".
+    pub fn load_agents(self: &Arc<Self>, id: &str) {
+        let (me, id) = (self.clone(), id.to_string());
+        std::thread::spawn(move || { let r = me.scall(&id, "GET", &format!("/sessions/{id}/agents"), None); if let Ok(v) = r { me.put(&format!("agents_{id}"), v); } });
+    }
+    /// "Try again" on the lasting error note: the server sends the message that failed once more, and the app follows the chat again.
+    pub fn retry(self: &Arc<Self>, id: &str) {
+        let (me, id) = (self.clone(), id.to_string());
+        self.put(&format!("lasterr_gone_{id}"), json!(chrono::Utc::now().timestamp_millis()));
+        std::thread::spawn(move || { match me.scall(&id, "POST", &format!("/sessions/{id}/retry"), None) { Ok(_) => { me.set({ let i = id.clone(); move |st| { st.failed.remove(&i); } }); std::thread::sleep(Duration::from_millis(800)); me.load_sessions(); me.load_msgs(&id); } Err(e) => { me.put(&format!("lasterr_gone_{id}"), json!(0)); me.toast(e); } } });
     }
     /// Says something to Claude while it works. When that cannot be, the message waits for the end (the app picks it up from "steer_back").
     pub fn steer(self: &Arc<Self>, id: String, text: String) {
@@ -746,7 +764,7 @@ mod follow_tests {
         });
         let st: Shared = Default::default(); let dir = std::env::temp_dir().join(format!("hearth-follow-{port}"));
         let api = Arc::new(Api { base: format!("http://127.0.0.1:{port}"), token: "t".into(), st: st.clone(), ctx: Default::default(), focus: AtomicBool::new(true), watch: Mutex::new(String::new()), tab: std::sync::atomic::AtomicU8::new(0), dir, range: std::sync::atomic::AtomicU32::new(30), tails: Mutex::new(Default::default()) });
-        api.send(String::new(), "hi".into(), "/tmp".into(), "auto".into(), String::new(), String::new(), "code", false, None, String::new(), String::new());
+        api.send(String::new(), "hi".into(), "/tmp".into(), "auto".into(), String::new(), String::new(), Value::Null, "code", false, None, String::new(), String::new());
         for _ in 0..200 { std::thread::sleep(Duration::from_millis(30)); let g = st.lock().unwrap(); match &g.run { Some(r) => { *seen.lock().unwrap() = r.text(); assert!(r.error.is_empty(), "{}", r.error); } None => break } }
         let a = asked.lock().unwrap().clone();
         assert_eq!(a.len(), 2, "sent once, then followed: {a:?}"); assert!(a[1].contains("/sessions/s1/stream?from=3"), "{a:?}");

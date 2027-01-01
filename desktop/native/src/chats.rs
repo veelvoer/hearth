@@ -125,19 +125,41 @@ impl App {
         std::thread::spawn(move || { match a.call("GET", "/models", None) { Ok(v) if v.get("families").map(|f| f.is_array()).unwrap_or(false) => a.put("models", v), _ => { let mut o = serde_json::from_str::<serde_json::Value>(BUILTIN_MODELS).unwrap_or_default(); o["_old"] = json!(true); a.put("models", o); } } });
         std::sync::Arc::new(b)
     }
-    /// The model behind a choice: an alias is its newest version, Default is what the last answer really used.
+    /// Does the server have this switch? (GET /models says so; an old server does not.)
+    fn can(&self, flag: &str) -> bool { self.model_catalog().get(flag).and_then(|x| x.as_bool()).unwrap_or(false) }
+    pub fn is_talk(&self, id: &str) -> bool { self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().any(|s| s.id == id && s.talk) }
+    /// A server with the Ultracode switch: the old "ultracode" effort is Extra high with the switch on.
+    fn settle_ultra(&mut self) { if self.effort == "ultracode" && self.can("ultra") { self.effort = "xhigh".into(); self.ultra = true; } }
+    /// What goes with a message besides mode, model and effort: only the switches this server knows. Talk chats get neither.
+    pub fn how_extra(&self, talk: bool) -> serde_json::Value {
+        let mut o = json!({}); if talk { return o; }
+        if self.can("ultra") { o["ultra"] = json!(self.ultra); }
+        if self.can("delegate") { o["delegate"] = json!(self.delegate); }
+        o
+    }
+    /// The model a choice really means: Claude Code's own list first ("opus" → claude-opus-5-5), else the built-in one.
+    fn chosen_model(&self, cat: &serde_json::Value, id: &str) -> String {
+        if let Some(c) = arr_of(cat, "cli").into_iter().find(|c| js(c, "value") == id) { let r = js(&c, "resolvedModel"); if !r.is_empty() { return pretty_model(r); } }
+        latest_of(cat, id).filter(|_| cat.get("cli").is_none()).unwrap_or_else(|| model_name(cat, id))
+    }
+    /// The model that really answered this chat, when the server knows it.
+    fn answered_by(&self, id: &str) -> String { if id.is_empty() { return String::new(); } let pv = self.d(&format!("prefs_{id}")); let r = s_str(&pv, "realModel"); if r.is_empty() { String::new() } else { pretty_model(&r) } }
+    /// The model behind a choice: what really answered when that is known, else an alias is its newest version, Default is what the last answer really used.
     fn real_model(&self, cat: &serde_json::Value, id: &str) -> String {
-        if !self.model.is_empty() { return latest_of(cat, &self.model).unwrap_or_else(|| model_name(cat, &self.model)); }
+        let answered = self.answered_by(id); if !answered.is_empty() { return answered; }
+        if !self.model.is_empty() { return self.chosen_model(cat, &self.model); }
         let st = self.st.lock().unwrap_or_else(|e| e.into_inner());
         let used = st.sessions.iter().find(|s| s.id == id && !s.model.is_empty()).or_else(|| st.sessions.iter().filter(|s| !s.model.is_empty() && !s.talk).max_by(|a, b| (a.cwd == self.new_cwd && id.is_empty()).cmp(&(b.cwd == self.new_cwd && id.is_empty())).then(a.mtime.total_cmp(&b.mtime))));
         used.map(|s| pretty_model(&s.model)).unwrap_or_else(|| "Default model".into())
     }
-    /// One button that always says which model and effort answer ("Sonnet 5.5 · High"). It opens three plain choices, the effort, and (folded) every model.
+    /// One button that always says which model and effort answer ("Opus 5.5 · High · Ultracode"). It opens the plain choices (Claude Code's own list when the server has it), the effort, Ultracode, and (folded) every model.
     fn model_picker(&mut self, ui: &mut Ui, sid: &str) -> bool {
-        let t = self.t; let cat = self.model_catalog();
+        let t = self.t; let cat = self.model_catalog(); self.settle_ultra();
+        let talk = !sid.is_empty() && self.is_talk(sid);
+        let (has_ultra, has_delegate) = (cat["ultra"].as_bool() == Some(true) && !talk, cat["delegate"].as_bool() == Some(true) && !talk);
         let eff_name = arr_of(&cat, "efforts").iter().find(|e| js(e, "id") == self.effort).map(|e| js(e, "name").to_string()).unwrap_or_else(|| self.effort.clone());
         let real = self.real_model(&cat, sid);
-        let label = format!("{real} · {}", if self.effort.is_empty() { "Default".to_string() } else { eff_name });
+        let label = format!("{real} · {}{}", if self.effort.is_empty() { "Default".to_string() } else { eff_name }, if has_ultra && self.ultra { " · Ultracode" } else { "" });
         let font = ui::medium(13.0);
         let g = ui.painter().layout_no_wrap(label.clone(), font.clone(), t.on_surface);
         let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 44.0, 34.0), Sense::click());
@@ -150,7 +172,8 @@ impl App {
         let id = Id::new("modelpick");
         if resp.clicked() { ui.memory_mut(|m| m.toggle_popup(id)); }
         if self.form.remove("model_open").is_some() { ui.memory_mut(|m| m.open_popup(id)); }
-        let (mut model, mut effort, mut changed) = (self.model.clone(), self.effort.clone(), false);
+        let (mut model, mut effort, mut ultra, mut delegate, mut changed) = (self.model.clone(), self.effort.clone(), self.ultra, self.delegate, false);
+        let cli = arr_of(&cat, "cli");
         // it opens where there is room, and is never taller than that
         let sr = ui.ctx().screen_rect(); let (up, down) = (resp.rect.top() - sr.top(), sr.bottom() - resp.rect.bottom());
         let (side, room) = if up >= 500.0 || up >= down { (egui::AboveOrBelow::Above, up) } else { (egui::AboveOrBelow::Below, down) };
@@ -158,21 +181,43 @@ impl App {
             ui.set_width(446.0f32.min(sr.width() - 40.0));
             ScrollArea::vertical().id_salt("modelpick_list").max_height((room - 28.0).clamp(160.0, 620.0)).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
-                for (word, alias, fam, note) in [("Fast", "haiku", "haiku", "Quick answers. Uses the least of your limit."), ("Balanced", "sonnet", "sonnet", "Right for most work."), ("Smartest", "opus", "opus", "For hard problems. Uses the most of your limit.")] {
-                    let newest = latest_of(&cat, fam).unwrap_or_else(|| ui_cap(fam));
-                    if pick_row(ui, &t, word, &newest, note, model == alias) { model = alias.to_string(); changed = true; }
+                if !cli.is_empty() {   // exactly Claude Code's own choices
+                    let mut had_default = false;
+                    for c in &cli { let v = js(c, "value"); let v = if v == "default" { "" } else { v }; had_default |= v.is_empty();
+                        let name = js(c, "displayName"); let name = if name.is_empty() { v } else { name }; let rm = js(c, "resolvedModel");
+                        if pick_row(ui, &t, name, &if rm.is_empty() { String::new() } else { pretty_model(rm) }, js(c, "description"), model == v) { model = v.to_string(); changed = true; } }
+                    if !had_default && pick_row(ui, &t, "Default", "", "Claude Code chooses the model.", model.is_empty()) { model.clear(); changed = true; }
+                } else {
+                    for (word, alias, fam, note) in [("Fast", "haiku", "haiku", "Quick answers. Uses the least of your limit."), ("Balanced", "sonnet", "sonnet", "Right for most work."), ("Smartest", "opus", "opus", "For hard problems. Uses the most of your limit.")] {
+                        let newest = latest_of(&cat, fam).unwrap_or_else(|| ui_cap(fam));
+                        if pick_row(ui, &t, word, &newest, note, model == alias) { model = alias.to_string(); changed = true; }
+                    }
+                    let now = if model.is_empty() { format!("Claude Code chooses. Last answer: {real}.") } else { "Claude Code chooses the model.".to_string() };
+                    if pick_row(ui, &t, "Default", "", &now, model.is_empty()) { model.clear(); changed = true; }
                 }
-                let now = if model.is_empty() { format!("Claude Code chooses. Last answer: {real}.") } else { "Claude Code chooses the model.".to_string() };
-                if pick_row(ui, &t, "Default", "", &now, model.is_empty()) { model.clear(); changed = true; }
+                // honest: what answered is not what was asked for
+                let answered = self.answered_by(sid); if !answered.is_empty() && !model.is_empty() && !changed { let asked = self.chosen_model(&cat, &model); if asked != answered { ui.label(RichText::new(format!("You asked for {asked}; {answered} answered. Hearth sets it right on the next message.")).size(12.5).color(t.error)); } }
                 ui.add_space(6.0);
                 ui.label(ui::label_m(&t, "Effort", 13.0));
-                let efforts = arr_of(&cat, "efforts");
+                // the levels this model has (Claude Code says so), and never Ultracode as a level when it is its own switch
+                let can_eff: Vec<String> = cli.iter().find(|c| { let v = js(c, "value"); (if v == "default" { "" } else { v }) == model }).map(|c| arr_of(c, "efforts").iter().filter_map(|e| e.as_str().map(String::from)).collect()).unwrap_or_default();
+                let efforts: Vec<serde_json::Value> = arr_of(&cat, "efforts").into_iter().filter(|e| { let i = js(e, "id"); !(has_ultra && i == "ultracode") && (i.is_empty() || can_eff.is_empty() || can_eff.iter().any(|x| x == i) || effort == i) }).collect();
                 ui.horizontal_wrapped(|ui| { ui.spacing_mut().item_spacing = vec2(6.0, 6.0); for e in &efforts { if ui::chip(ui, &t, js(e, "name"), effort == js(e, "id")).clicked() { effort = js(e, "id").to_string(); changed = true; } } });
                 let note = efforts.iter().find(|e| js(e, "id") == effort).map(|e| js(e, "note").to_string()).unwrap_or_default();
                 ui.label(ui::muted(&t, if note.is_empty() && effort.is_empty() { "How long Claude thinks. Default is what Claude Code uses." } else if note.is_empty() { "How long Claude thinks before it answers." } else { &note }, 12.5));
+                if has_ultra { ui.add_space(6.0);
+                    let mut flip = false;
+                    ui::row2(ui, 64.0, |ui| { ui.label(RichText::new("Ultracode").font(ui::medium(14.0)).color(t.on_surface)); ui.label(ui::muted(&t, "Claude plans big work and runs it as a workflow of many agents. Uses much more of your limit. Only for this chat.", 12.5)); },
+                        |ui| { if ui::toggle(ui, &t, ultra) { flip = true; } });
+                    if flip { ultra = !ultra; changed = true; } }
+                if has_delegate { ui.add_space(6.0); ui.label(ui::label_m(&t, "Other options", 13.0));
+                    let mut flip = false;
+                    ui::row2(ui, 64.0, |ui| { ui.label(RichText::new("Agents do the work").font(ui::medium(14.0)).color(t.on_surface)); ui.label(ui::muted(&t, "Claude leads and hands the work to agents in the background, so it stays free for what you say next.", 12.5)); },
+                        |ui| { if ui::toggle(ui, &t, delegate) { flip = true; } });
+                    if flip { delegate = !delegate; changed = true; } }
                 ui.add_space(4.0); ui.separator();
                 // the exact list, folded
-                let open = self.form.contains_key("model_all"); let exact = !model.is_empty() && !["haiku", "sonnet", "opus"].contains(&model.as_str());
+                let open = self.form.contains_key("model_all"); let exact = !model.is_empty() && !["haiku", "sonnet", "opus"].contains(&model.as_str()) && !cli.iter().any(|c| js(c, "value") == model);
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click()); let (h, _, _) = ui::state(ui, &resp, false, "allm");
                 ui.painter().rect_filled(r, Rounding::same(12.0), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.08), h));
                 ui.painter().text(pos2(r.left() + 14.0, r.center().y), egui::Align2::LEFT_CENTER, if exact && !open { format!("All models · {} chosen", model_name(&cat, &model)) } else { "All models".to_string() }, ui::medium(13.5), t.on_surface);
@@ -181,7 +226,7 @@ impl App {
                 if open {
                     if cat.get("_old").is_some() { ui.label(ui::muted(&t, "Update Hearth on this computer to pick exact and older models.", 12.5)); }
                     else {
-                        let mut groups: Vec<(String, String, Vec<serde_json::Value>)> = arr_of(&cat, "families").iter().map(|f| { let mut l = arr_of(f, "models"); if js(f, "family") == "fable" { l.insert(0, json!({"id": "fable", "name": "Fable (latest)"})); } (js(f, "name").to_string(), js(f, "note").to_string(), l) }).collect();
+                        let mut groups: Vec<(String, String, Vec<serde_json::Value>)> = arr_of(&cat, "families").iter().map(|f| { let mut l = arr_of(f, "models"); if js(f, "family") == "fable" && cli.is_empty() { l.insert(0, json!({"id": "fable", "name": "Fable (latest)"})); } (js(f, "name").to_string(), js(f, "note").to_string(), l) }).collect();
                         let extra = arr_of(&cat, "extra"); if !extra.is_empty() { groups.push(("Used before".into(), String::new(), extra)); }
                         for (name, note, list) in groups {
                             ui.add_space(6.0);
@@ -193,7 +238,7 @@ impl App {
                 }
             });
         });
-        if changed { self.model = model; self.effort = effort; }
+        if changed { self.model = model; self.effort = effort; self.ultra = ultra; self.delegate = delegate; }
         changed
     }
 
@@ -253,7 +298,7 @@ impl App {
         if !fresh && !self.prefs_for.contains(id) { let pk = format!("prefs_{id}");
             let pv = self.d(&pk);
             if pv.is_null() { if !self.form.contains_key(&pk) { self.form.insert(pk.clone(), "1".into()); let (a, g) = (self.api.clone(), format!("/sessions/{id}/prefs")); std::thread::spawn(move || a.hfetch(&pk, &g, true)); } }
-            else { if pv["_error"].is_null() { self.mode = { let m = s_str(&pv, "mode"); if m.is_empty() { "auto".into() } else { m } }; self.model = s_str(&pv, "model"); self.effort = s_str(&pv, "effort"); } self.prefs_for.insert(id.to_string()); } }
+            else { if pv["_error"].is_null() { self.mode = { let m = s_str(&pv, "mode"); if m.is_empty() { "auto".into() } else { m } }; self.model = s_str(&pv, "model"); self.effort = s_str(&pv, "effort"); self.ultra = pv["ultra"].as_bool().unwrap_or(false); self.delegate = pv["delegate"].as_bool().unwrap_or(false); self.settle_ultra(); } self.prefs_for.insert(id.to_string()); } }
         let waiting = self.waits(id);
         let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 68.0), Sense::hover());
         let sub = { let mut parts: Vec<String> = vec![]; parts.push(if sess.talk { "Talks".to_string() } else { folder_name(&sess.cwd) }); if !sess.model.is_empty() { parts.push(pretty_model(&sess.model)); }
@@ -419,7 +464,7 @@ impl App {
             ui.label(ui::label_m(&t, "Details", 13.5).color(t.on_variant)); ui.add_space(6.0);
             for (k, v) in [("Folder", folder_name(&sess.cwd)), ("Model", pretty_model(&sess.model)), ("In mind now", if sess.ctx > 0.0 { format!("{} of about {}", ui::short(sess.ctx), ui::short(sess.ctx_max)) } else { String::new() }), ("Tokens", ui::short(sess.tokens)), ("Cost", format!("${:.2}", sess.cost)), ("Last used", ui::ago_long(sess.mtime))] { if v.is_empty() { continue; }
                 ui::row2(ui, 120.0, |ui| { ui.label(ui::muted(&t, k, 12.5)); }, |ui| { ui.label(RichText::new(&v).size(12.5).color(t.on_surface)); }); ui.add_space(2.0); }
-            if sess.ctx > 20_000.0 && !sess.busy { ui.add_space(4.0); if ui::button(ui, &t, "Make the chat smaller", Kind::Tonal, true).on_hover_text("Claude sums up the older part of the chat. Every next message then uses less of your limit.").clicked() { self.api.send(id.to_string(), "/compact".into(), String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), "code", false, None, String::new(), String::new()); } ui.add_space(4.0); }
+            if sess.ctx > 20_000.0 && !sess.busy { ui.add_space(4.0); if ui::button(ui, &t, "Make the chat smaller", Kind::Tonal, true).on_hover_text("Claude sums up the older part of the chat. Every next message then uses less of your limit.").clicked() { self.api.send(id.to_string(), "/compact".into(), String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), self.how_extra(sess.talk), "code", false, None, String::new(), String::new()); } ui.add_space(4.0); }
             if sess.cost > 0.0 { ui.label(ui::muted(&t, "Included in your plan. The cost is what the API would ask for it.", 12.0)); }
         });
         });
@@ -512,6 +557,7 @@ impl App {
                 ui.horizontal(|ui| { ui.add_space(pad); ui.label(ui::muted(&t, "No messages yet. Write the first one below.", 13.0)); });
             }
             if !steps.is_empty() { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.plan_card(ui, &steps); }); }); }
+            if !id.is_empty() && !live_here && !sbusy { ui.horizontal(|ui| { ui.add_space(pad); ui.vertical(|ui| { ui.set_width(w); self.error_note(ui, id); self.not_sent(ui, id); }); }); }
             ui.add_space(8.0);
             if jump != 0 {   // Alt+Up and Alt+Down go from one of your messages to the next
                 let y = ui.clip_rect().top(); let to = if jump < 0 { mine.iter().rev().find(|r| r.top() < y - 6.0) } else { mine.iter().find(|r| r.top() > y + 28.0) };
@@ -697,7 +743,7 @@ impl App {
                 if !elsewhere && ui.memory(|m| m.focused().is_none() && !m.any_popup_open()) && ui.input(|i| !i.modifiers.command && !i.modifiers.alt && i.events.iter().any(|e| matches!(e, egui::Event::Text(x) if !x.trim().is_empty()))) { ui.memory_mut(|m| m.request_focus(cid)); }
                 egui::ScrollArea::vertical().id_source("compscroll").max_height(190.0).auto_shrink([false, true]).show(ui, |ui| {
                     let te = ui.add(egui::TextEdit::multiline(&mut self.composer).id(cid).hint_text(if busy { "Claude is working. What you send goes in right away." } else { "Message Claude" }).frame(false).desired_rows(2).desired_width(f32::INFINITY));
-                    if te.changed() && !busy && !self.composer.trim().is_empty() && self.val("new_pc").is_empty() && self.val("wt_on") != "1" { let cwd = if id.is_empty() { self.new_cwd.clone() } else { String::new() }; if !id.is_empty() || self.new_talk || !cwd.is_empty() { self.api.ready(id, &cwd, id.is_empty() && self.new_talk, &self.mode, &self.model, &self.effort, id.is_empty() && self.val("new_srv") == "1"); } }
+                    if te.changed() && !busy && !self.composer.trim().is_empty() && self.val("new_pc").is_empty() && self.val("wt_on") != "1" { let cwd = if id.is_empty() { self.new_cwd.clone() } else { String::new() }; if !id.is_empty() || self.new_talk || !cwd.is_empty() { let more = self.how_extra(if id.is_empty() { self.new_talk } else { self.is_talk(id) }); self.api.ready(id, &cwd, id.is_empty() && self.new_talk, &self.mode, &self.model, &self.effort, &more, id.is_empty() && self.val("new_srv") == "1"); } }
                     // like in the terminal: Up in an empty box brings back what you said, Esc (twice) stops Claude
                     if te.has_focus() && ui.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::ArrowUp)) && (self.composer.is_empty() || !self.val("recall").is_empty() && self.composer == self.val("recall_text")) {
                         let mine: Vec<String> = self.st.lock().unwrap_or_else(|e| e.into_inner()).msgs.get(id).map(|m| m.iter().rev().filter(|x| x.role == "user" && !x.text.contains("\n@/")).map(|x| x.text.clone()).take(50).collect()).unwrap_or_default();
@@ -719,7 +765,7 @@ impl App {
                         if let Some(m) = mode_picker(ui, &t, &cur, label) { self.mode = m; changed = true; }
                     }
                     if id.is_empty() && self.new_talk { ui.label(ui::muted(&t, "Haiku, quick and light", 13.0)); } else if self.model_picker(ui, id) { changed = true; }
-                    if changed && !id.is_empty() { self.api.act(&format!("/sessions/{id}/prefs"), json!({"mode": self.mode, "model": self.model, "effort": self.effort}), &format!("prefs_{id}"), &format!("/sessions/{id}/prefs"), true); }
+                    if changed && !id.is_empty() { let mut p = json!({"mode": self.mode, "model": self.model, "effort": self.effort}); if let (Some(o), Some(m)) = (p.as_object_mut(), self.how_extra(self.is_talk(id)).as_object()) { for (k, v) in m { o.insert(k.clone(), v.clone()); } } self.api.act(&format!("/sessions/{id}/prefs"), p, &format!("prefs_{id}"), &format!("/sessions/{id}/prefs"), true); }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let can = !self.composer.trim().is_empty() || !self.files.is_empty();
                         if ui::icon_button(ui, &t, "arrow_up", if busy { "Tell Claude now" } else if self.flag("sendCtrl", false) { "Send (Ctrl+Enter)" } else { "Send (Enter)" }, Kind::Filled, can).clicked() || (enter && can) { self.submit(id, busy); }
@@ -765,7 +811,138 @@ impl App {
                     if ui::button(ui, &t, "Stay here", Kind::Text, true).clicked() { self.form.insert(format!("cold_ok_{id}"), "1".into()); }
                 }); }); ui.add_space(8.0);
         }
+        self.agents_bar(ui, id, busy || s.busy);
         ui.cursor().top() - top
+    }
+
+    // ───────── the agents of a chat ─────────
+    /// "3 agents working": one quiet line above the message box while the chat has agents; it opens what each one does. Asks every 2 s while something runs, else once.
+    fn agents_bar(&mut self, ui: &mut Ui, id: &str, busy: bool) {
+        if !self.can("agents") { return; }
+        let t = self.t; let key = format!("agents_{id}"); let d = self.d(&key);
+        let running = d["running"].as_bool().unwrap_or(false);
+        let now = self.app_t0.elapsed().as_secs_f32(); let at_k = format!("{key}_at"); let last = self.val(&at_k).parse::<f32>().unwrap_or(-99.0);
+        if (last < -90.0 || running || busy) && now - last >= 2.0 { self.form.insert(at_k, now.to_string()); self.api.load_agents(id); }
+        if running || busy { ui.ctx().request_repaint_after(std::time::Duration::from_secs(2)); }
+        let agents = arr_of(&d, "agents"); if agents.is_empty() && !running { return; }
+        let working = agents.iter().filter(|a| matches!(js(a, "state"), "running" | "queued")).count();
+        let words = if working > 0 { format!("{working} {} working", if working == 1 { "agent" } else { "agents" }) } else if agents.is_empty() { "Agents are starting".to_string() } else { format!("{} {} done", agents.len(), if agents.len() == 1 { "agent" } else { "agents" }) };
+        let failed = agents.iter().filter(|a| js(a, "state") == "failed").count();
+        let words = if failed > 0 { format!("{words} · {failed} failed") } else { words };
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+        let pid = Id::new(("agents_panel", id)); let open = ui.memory(|m| m.is_popup_open(pid));
+        let (h, _, _) = ui::state(ui, &resp, open, &format!("agbar{id}"));
+        ui.painter().rect_filled(r, Rounding::same(16.0), ui::lerp(Color32::TRANSPARENT, t.on_surface.gamma_multiply(0.06), h));
+        let c = pos2(r.left() + 16.0, r.center().y);
+        if working > 0 { let tt = ui.input(|i| i.time) as f32; let a = 0.55 + 0.45 * (tt * 2.0).sin().abs(); ui.painter().circle_filled(c, 4.0, t.ok.gamma_multiply(a)); if t.motion { ui.ctx().request_repaint_after(std::time::Duration::from_millis(60)); } }   // a slow breath, no bounce
+        else { svg::icon(ui.painter(), "bot", c, 15.0, t.on_variant); }
+        let x = ui.painter().text(pos2(r.left() + 30.0, r.center().y), egui::Align2::LEFT_CENTER, &words, ui::medium(13.0), t.on_surface).right();
+        let doing = agents.iter().find(|a| js(a, "state") == "running").map(|a| { let l = js(a, "label"); let d = js(a, "doing"); if d.is_empty() { l.to_string() } else { format!("{l}: {d}") } }).unwrap_or_default();
+        if !doing.is_empty() { ui::fit_text(ui.painter(), pos2(x + 10.0, r.center().y), egui::Align2::LEFT_CENTER, &doing, egui::FontId::proportional(12.5), t.on_variant, r.right() - x - 60.0); }
+        svg::icon_ex(ui.painter(), "chevd", pos2(r.right() - 18.0, r.center().y), 14.0, t.on_variant, if open { std::f32::consts::PI } else { 0.0 });
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("What every agent does");
+        if resp.clicked() { ui.memory_mut(|m| m.toggle_popup(pid)); }
+        let sr = ui.ctx().screen_rect(); let room = resp.rect.top() - sr.top();
+        egui::popup_above_or_below_widget(ui, pid, &resp, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+            ui.set_width(r.width().clamp(360.0, 560.0));
+            ScrollArea::vertical().id_salt(("agents_list", id)).max_height((room - 28.0).clamp(160.0, 640.0)).show(ui, |ui| self.agents_list(ui, &d));
+        });
+        ui.add_space(4.0);
+    }
+
+    /// Every workflow with its phases, every agent: how it stands, its model, what it does now, and its plan as a checklist.
+    fn agents_list(&mut self, ui: &mut Ui, d: &serde_json::Value) {
+        let t = self.t; ui.spacing_mut().item_spacing.y = 4.0;
+        let (flows, agents) = (arr_of(d, "workflows"), arr_of(d, "agents"));
+        ui.label(RichText::new("Agents").font(ui::medium(16.0)).color(t.on_surface));
+        if agents.is_empty() { ui.label(ui::muted(&t, "They are starting. This fills in by itself.", 12.5)); return; }
+        let mut groups: Vec<(Option<serde_json::Value>, Vec<&serde_json::Value>)> = flows.iter().map(|f| (Some(f.clone()), agents.iter().filter(|a| js(a, "workflow") == js(f, "id")).collect())).collect();
+        let loose: Vec<&serde_json::Value> = agents.iter().filter(|a| { let w = js(a, "workflow"); w.is_empty() || !flows.iter().any(|f| js(f, "id") == w) }).collect();
+        if !loose.is_empty() { groups.push((None, loose)); }
+        for (flow, list) in groups {
+            ui.add_space(8.0);
+            if let Some(f) = &flow {
+                let name = if js(f, "name").is_empty() { "Workflow" } else { js(f, "name") };
+                ui.horizontal(|ui| { ui.label(ui::label_m(&t, name, 13.5).color(t.on_surface)); let st = js(f, "state"); if !st.is_empty() { ui.label(RichText::new(state_word(st)).size(12.0).color(state_color(&t, st))); } });
+                if !js(f, "description").is_empty() { ui.add(egui::Label::new(ui::muted(&t, js(f, "description"), 12.5)).wrap()); }
+                let phases: Vec<String> = arr_of(f, "phases").iter().filter_map(|p| p.as_str().map(String::from)).collect();
+                if !phases.is_empty() { ui.add(egui::Label::new(ui::muted(&t, &phases.iter().enumerate().map(|(i, p)| format!("{}. {p}", i + 1)).collect::<Vec<_>>().join("   "), 12.0)).wrap()); }
+            } else if list.len() < agents.len() { ui.label(ui::label_m(&t, "Other agents", 13.5).color(t.on_surface)); }
+            for a in list { self.agent_row(ui, a); }
+        }
+    }
+
+    fn agent_row(&mut self, ui: &mut Ui, a: &serde_json::Value) {
+        let t = self.t; let st = js(a, "state"); let key = format!("ag:{}", js(a, "id"));
+        ui::card(ui, &t, t.low, R_M, 12.0, |ui| { ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                match st { "running" => ui::spinner(ui, &t, 14.0), "done" => ui::done_mark(ui, &t, 14.0), "queued" => ui::todo_mark(ui, &t, 14.0), _ => { let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover()); ui.painter().circle_filled(r.center(), 5.0, state_color(&t, st)); } }
+                let label = if js(a, "label").is_empty() { "Agent" } else { js(a, "label") };
+                ui.add(egui::Label::new(RichText::new(label).font(ui::medium(13.5)).color(t.on_surface)).truncate());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| { let m = js(a, "model"); ui.label(ui::muted(&t, &format!("{}{}", state_word(st), if m.is_empty() { String::new() } else { format!(" · {}", pretty_model(m)) }), 12.0)); });
+            });
+            let phase = js(a, "phase"); let doing = js(a, "doing");
+            let line = [if phase.is_empty() { String::new() } else { phase.to_string() }, if st == "running" || st == "queued" { doing.to_string() } else { String::new() }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
+            if !line.is_empty() { ui.add(egui::Label::new(ui::muted(&t, &line, 12.5)).wrap()); }
+            let (tok, calls, from) = (a["tokens"].as_f64().unwrap_or(0.0), a["toolCalls"].as_f64().unwrap_or(0.0), a["startedAt"].as_f64().unwrap_or(0.0));
+            let to = a["endedAt"].as_f64().unwrap_or_else(now_ms);
+            let mut nums: Vec<String> = vec![]; if tok > 0.0 { nums.push(format!("{} tokens", ui::short(tok))); } if calls > 0.0 { nums.push(format!("{calls:.0} steps")); } if from > 0.0 && to >= from { nums.push(span(to - from)); }
+            if !nums.is_empty() { ui.label(ui::muted(&t, &nums.join(" · "), 11.5)); }
+            let plan = arr_of(a, "plan");
+            if !plan.is_empty() {
+                let done = plan.iter().filter(|p| js(p, "status") == "completed").count();
+                // the plan of a working agent is open; of a finished one it is one press away
+                let open = if st == "running" { !self.open_tools.contains(&key) } else { self.open_tools.contains(&key) };
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+                if resp.hovered() { ui.painter().rect_filled(r, Rounding::same(8.0), t.on_surface.gamma_multiply(0.06)); }
+                let x = ui.painter().text(pos2(r.left() + 2.0, r.center().y), egui::Align2::LEFT_CENTER, format!("Plan · {done}/{}", plan.len()), ui::medium(12.5), t.on_variant).right();
+                svg::icon_ex(ui.painter(), "chevd", pos2(x + 12.0, r.center().y), 12.0, t.on_variant, if open { std::f32::consts::PI } else { 0.0 });
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { if self.open_tools.contains(&key) { self.open_tools.remove(&key); } else { self.open_tools.insert(key.clone()); } }
+                if open { for p in &plan { ui.horizontal_top(|ui| { match js(p, "status") { "completed" => ui::done_mark(ui, &t, 13.0), "in_progress" => ui::spinner(ui, &t, 13.0), _ => ui::todo_mark(ui, &t, 13.0) }
+                    ui.add(egui::Label::new(RichText::new(js(p, "subject")).size(12.5).color(if js(p, "status") == "pending" { t.on_variant } else { t.on_surface })).wrap()); }); } }
+            }
+        });
+    }
+
+    // ───────── when a run ends in an error ─────────
+    /// The lasting note at the end of a chat whose last run failed: why, when, "Try again" and the details. It stays until an answer comes.
+    fn error_note(&mut self, ui: &mut Ui, id: &str) {
+        let t = self.t;
+        let e = { let a = self.d(&format!("lasterr_{id}")); if a.is_object() { a } else { std::sync::Arc::new(self.d(&format!("prefs_{id}"))["lastError"].clone()) } };
+        if !e.is_object() { return; }
+        let at = e["at"].as_f64().unwrap_or(0.0); let gone = self.d(&format!("lasterr_gone_{id}")).as_f64().unwrap_or(0.0);
+        if gone > 0.0 && at <= gone { return; }
+        let (text, detail, tries) = (js(&e, "text"), js(&e, "detail"), e["retries"].as_u64().unwrap_or(0));
+        let dk = format!("errdetail_{id}");
+        egui::Frame::none().fill(t.high).rounding(Rounding::same(20.0)).inner_margin(Margin::same(16.0)).show(ui, |ui| { ui.set_width(ui.available_width());
+            ui.horizontal(|ui| { let (r, _) = ui.allocate_exact_size(vec2(18.0, 20.0), Sense::hover()); svg::icon(ui.painter(), "triangle_alert", r.center(), 16.0, t.error);
+                ui.add(egui::Label::new(RichText::new(format!("Claude stopped: {}", if text.is_empty() { "something went wrong" } else { text })).font(ui::medium(14.5)).color(t.on_surface)).wrap()); });
+            let when = [if at > 0.0 { clock(at) } else { String::new() }, match tries { 0 => String::new(), 1 => "tried once more by itself".into(), n => format!("tried {n} more times by itself") }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
+            if !when.is_empty() { ui.label(ui::muted(&t, &when, 12.5)); }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui::button(ui, &t, "Try again", Kind::Filled, !self.is_busy(id)).on_hover_text("Sends the message that failed once more").clicked() { self.api.retry(id); }
+                if !detail.is_empty() && ui::button(ui, &t, if self.form.contains_key(&dk) { "Hide details" } else { "Details" }, Kind::Text, true).clicked() { if self.form.remove(&dk).is_none() { self.form.insert(dk.clone(), "1".into()); } }
+            });
+            if self.form.contains_key(&dk) && !detail.is_empty() { ui.add_space(4.0);
+                egui::Frame::none().fill(t.lowest).rounding(Rounding::same(12.0)).inner_margin(Margin::same(10.0)).show(ui, |ui| { ui.set_width(ui.available_width());
+                    ScrollArea::vertical().id_salt(("errdetail", id)).max_height(180.0).show(ui, |ui| ui.add(egui::Label::new(RichText::new(detail.chars().take(4000).collect::<String>()).monospace().size(12.0).color(t.on_variant)).wrap()));
+                    if ui::icon_text(ui, &t, "copy", "Copy", false).clicked() { ui.ctx().copy_text(detail.to_string()); self.api.toast("Details copied."); } }); }
+        });
+        ui.add_space(8.0);
+    }
+
+    /// A message that never reached Hearth stays in the chat, faded, with "Try again".
+    fn not_sent(&mut self, ui: &mut Ui, id: &str) {
+        let k = format!("notsent_{id}"); let d = self.d(&k); let Some(text) = d["text"].as_str().map(String::from) else { return };
+        let t = self.t;
+        ui.scope(|ui| { ui.multiply_opacity(0.6); self.message(ui, id, usize::MAX, &Msg { role: "user".into(), text: text.clone(), ..Default::default() }, false, ""); });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui::button(ui, &t, "Try again", Kind::Tonal, !self.is_busy(id)).clicked() { self.api.put(&k, serde_json::Value::Null); let more = self.how_extra(self.is_talk(id)); self.api.send(id.to_string(), text.clone(), String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), more, "code", false, None, String::new(), String::new()); }
+            if ui::button(ui, &t, "Edit", Kind::Text, true).clicked() { self.api.put(&k, serde_json::Value::Null); if self.composer.trim().is_empty() { self.composer = text.clone(); } ui.ctx().memory_mut(|m| m.request_focus(Id::new("composer_in"))); }
+            ui.label(RichText::new("Not sent").size(12.5).color(t.error));
+        });
+        ui.add_space(8.0);
     }
 
     /// Puts a file next to the message. Pictures show as small previews.
@@ -794,7 +971,7 @@ impl App {
         let on_srv = id.is_empty() && self.val("new_srv") == "1";
         // "Separate branch": its own folder and branch, so several chats can change one project at once
         let branch = if id.is_empty() && kind == "code" && self.val("wt_on") == "1" { let mut b = json!({}); let (n, f) = (self.val("wt_name"), self.val("wt_base")); if !n.trim().is_empty() { b["branch"] = json!(n.trim()); } if !f.is_empty() { b["base"] = json!(f); } for k in ["wt_on", "wt_name", "wt_base"] { self.form.remove(k); } Some(b) } else { None };
-        self.api.send(id.to_string(), text, cwd, self.mode.clone(), self.model.clone(), self.effort.clone(), kind, on_srv, branch, if on_srv { self.val("new_pc") } else { String::new() }, if id.is_empty() { self.form.remove("fresh_from").unwrap_or_default() } else { String::new() });
+        self.api.send(id.to_string(), text, cwd, self.mode.clone(), self.model.clone(), self.effort.clone(), self.how_extra(kind == "talk" || (!id.is_empty() && self.is_talk(id))), kind, on_srv, branch, if on_srv { self.val("new_pc") } else { String::new() }, if id.is_empty() { self.form.remove("fresh_from").unwrap_or_default() } else { String::new() });
     }
 
     /// Reads a folder of this computer (the browser below shows it).
@@ -1001,6 +1178,9 @@ fn pick_row(ui: &mut Ui, t: &crate::theme::Tok, word: &str, model: &str, note: &
     if on { svg::icon(ui.painter(), "check", pos2(r.right() - 20.0, r.center().y), 17.0, t.on_secondary_container); }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
+/// How an agent or workflow stands, in a word.
+fn state_word(s: &str) -> &'static str { match s { "running" => "Working", "queued" => "Waiting", "done" => "Done", "failed" => "Failed", "stopped" => "Stopped", _ => "" } }
+fn state_color(t: &crate::theme::Tok, s: &str) -> Color32 { match s { "running" => t.ok, "failed" => t.error, "done" => t.primary, _ => t.on_variant } }
 fn now_ms() -> f64 { chrono::Utc::now().timestamp_millis() as f64 }
 pub fn _k(_: Stroke) {}
 

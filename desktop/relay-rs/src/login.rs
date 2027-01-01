@@ -45,9 +45,12 @@ pub fn leftover(k: &str) -> bool {
 pub fn settings() -> Value { json!({"ANTHROPIC_API_KEY": ""}) }
 
 /// The settings files for a chat: with and without the line that leaves the key out. Written in one go, so a chat that starts at the same moment never reads half a file.
-pub fn write_settings(dir: &Path, base: &Value) {
+pub fn write_settings(dir: &Path, base: &Value) { write_settings_as(dir, base, "run-settings"); }
+/// The same under another name (a chat with Ultracode on gets its own pair, so the others keep theirs).
+pub fn write_settings_as(dir: &Path, base: &Value, stem: &str) {
     let mut out = base.clone(); set(&mut out, "env", settings());
-    for (name, v) in [("run-settings.json", base), ("run-settings-login.json", &out)] {
+    let (a, b) = (format!("{stem}.json"), format!("{stem}-login.json"));
+    for (name, v) in [(a.as_str(), base), (b.as_str(), &out)] {
         let t = v.to_string(); let p = dir.join(name);
         if std::fs::read_to_string(&p).map(|x| x == t).unwrap_or(false) { continue; }
         write_json_private(&p, v);
