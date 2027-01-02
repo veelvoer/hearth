@@ -20,9 +20,10 @@ fn field(ui: &mut Ui, t: &crate::theme::Tok, text: &mut String, hint: &str) {
 
 pub fn page<R>(ui: &mut Ui, id: &str, f: impl FnOnce(&mut Ui) -> R) {
     let avail = ui.available_width(); let w = (avail - 32.0).min(if id == "settings" { 760.0 } else if id == "home" { 1100.0 } else { 980.0 });
-    let mut sa = ScrollArea::vertical().id_source(id).auto_shrink([false, false]); if let Some(v) = ui.ctx().data(|d| d.get_temp::<f32>(Id::new("test_scroll"))) { if ui.ctx().input(|i| i.time) < 6.0 { sa = sa.vertical_scroll_offset(v); } }   // only set by the test views
+    let sa = ui::scrolled(ui.ctx(), id, ScrollArea::vertical().id_source(id).auto_shrink([false, false]));
     sa.show(ui, |ui| {
         ui.horizontal(|ui| { ui.add_space(if id == "settings" { 8.0 } else { (avail - w) / 2.0 }); ui.vertical(|ui| { ui.set_width(w); ui.add_space(20.0); f(ui); ui.add_space(28.0); }); });
+        ui::dock_end(ui);
     });
 }
 

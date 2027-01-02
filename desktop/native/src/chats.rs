@@ -25,7 +25,8 @@ impl App {
     pub fn chats_page(&mut self, ui: &mut Ui) {
         let full = ui.max_rect();
         let alone = crate::window::only().is_some(); let one = alone || self.one_pane(ui.ctx()); let in_chat = alone || self.newc || self.sel.is_some() || self.starting();
-        if one && !in_chat { ui.allocate_ui_at_rect(egui::Rect::from_min_max(full.min + vec2(0.0, 12.0), full.max - vec2(12.0, 0.0)), |ui| self.chat_list(ui)); return; }
+        let dock = ui::dock_room() > 0.0;   // the list runs on behind the dock, to the edge of the window
+        if one && !in_chat { ui.allocate_ui_at_rect(egui::Rect::from_min_max(full.min + vec2(if dock { 12.0 } else { 0.0 }, 12.0), full.max - vec2(12.0, 0.0)), |ui| self.chat_list(ui)); return; }
         let list_w = if one { -12.0 } else { self.list_w(full.width()) };
         let left = egui::Rect::from_min_max(full.min + vec2(12.0, 12.0), pos2(full.min.x + list_w, full.max.y));
         let right = egui::Rect::from_min_max(pos2(left.max.x + 12.0, full.min.y + 12.0), pos2(full.max.x - 12.0, full.max.y - 12.0));
@@ -49,11 +50,11 @@ impl App {
     }
 
     /// You sent the first message of a new chat and it has no number yet: it is shown as the chat it will be.
-    fn starting(&self) -> bool { self.following && (self.newc || self.sel.is_none()) && self.st.lock().unwrap_or_else(|e| e.into_inner()).run.as_ref().map(|r| r.sid.is_empty()).unwrap_or(false) }
+    pub fn starting(&self) -> bool { self.following && (self.newc || self.sel.is_none()) && self.st.lock().unwrap_or_else(|e| e.into_inner()).run.as_ref().map(|r| r.sid.is_empty()).unwrap_or(false) }
 
     fn chat_list(&mut self, ui: &mut Ui) {
         let t = self.t;
-        ui.set_max_height(ui.max_rect().height() - 12.0);
+        if ui::dock_room() == 0.0 { ui.set_max_height(ui.max_rect().height() - 12.0); }
         let (asks, failed): (std::collections::HashSet<String>, std::collections::HashSet<String>) = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); (st.asks.iter().map(|a| a.session.clone()).collect(), st.failed.clone()) };
         let mut needs_only = !self.val("needs_only").is_empty();
         ui.horizontal_wrapped(|ui| {
@@ -93,7 +94,7 @@ impl App {
             let mut l: Vec<&Sess> = sessions.iter().collect(); l.sort_by(|a, b| b.mtime.total_cmp(&a.mtime)); for s in l { let p = place(s); if !seen.contains(&p) { seen.push(p); } }
             for p in seen { let q = p.clone(); groups.push((p, Box::new(move |s| !s.pinned && place(s) == q))); }
         }
-        ScrollArea::vertical().id_source("chatlist").auto_shrink([false, false]).show(ui, |ui| {
+        ui::scrolled(ui.ctx(), "chats", ScrollArea::vertical().id_source("chatlist").auto_shrink([false, false])).show(ui, |ui| {
             let mut any = false; let mut shown: std::collections::HashSet<String> = Default::default();
             for (name, f) in &groups {
                 let items: Vec<&Sess> = sessions.iter().filter(|s| !shown.contains(&s.id) && f(s) && (q.is_empty() || s.title.to_lowercase().contains(&q) || s.label.to_lowercase().contains(&q))).collect();
@@ -113,6 +114,7 @@ impl App {
             if !any { ui.add_space(24.0); let linked = self.api.hub().0 != self.api.base;
                 ui.vertical_centered(|ui| { ui.label(ui::muted(&t, if needs_only { "Nothing waits for you." } else if !q.is_empty() { "No chat matches." } else { "No chats yet. Start one with “New chat”." }, 13.0));
                     if !linked && !needs_only && q.is_empty() { ui.add_space(10.0); ui.label(ui::muted(&t, "Chats stay on the computer they ran on. To see the chats of your other computers or your server here, connect this computer to your server.", 12.0)); ui.add_space(8.0); if ui::button(ui, &t, "Connect to a server", Kind::Tonal, true).clicked() { self.tab = crate::app::Tab::Settings; self.goto_setting("devices"); } ui.add_space(6.0); if ui::button(ui, &t, "Connect your phone", Kind::Text, true).clicked() { self.tab = crate::app::Tab::Settings; self.goto_setting("devices"); } } }); }
+            ui::dock_end(ui);
         });
     }
 
@@ -1042,7 +1044,7 @@ impl App {
         if let Some(pth) = self.d("newproj_made")["path"].as_str() { self.new_cwd = pth.to_string(); self.new_talk = false; self.form.remove("newproj_open"); self.api.put("newproj_made", serde_json::Value::Null); self.api.toast("Project made. Tell Claude what to build."); }
         if self.val("talk_first") == "1" && self.new_talk && !projects.is_empty() && self.composer.trim().is_empty() { self.new_talk = false; self.form.insert("talk_first".into(), "0".into()); }   // the projects came in after all, and you had not chosen yet
         if self.new_cwd.is_empty() { if let Some(p) = projects.first() { self.new_cwd = p.path.clone(); } else if !srv && !self.new_talk && self.st.lock().unwrap_or_else(|e| e.into_inner()).loaded && self.val("newproj_open").is_empty() && self.val("fs_open").is_empty() && !self.form.contains_key("talk_first") { self.form.insert("talk_first".into(), "1".into()); self.new_talk = true; } }   // the project you worked on last: always one is visibly chosen
-        let full = ui.available_width(); let w = (full - 32.0).min(NEW_W);
+        let full = ui.available_width(); let w = (full - 32.0).min(NEW_W); let corner = ui.max_rect().min;
         ScrollArea::vertical().id_salt("newchat").auto_shrink([false, false]).show(ui, |ui| {
         ui.horizontal(|ui| { ui.add_space((full - w) / 2.0); ui.vertical(|ui| { ui.set_width(w); if !self.val("claude_gap").is_empty() { ui.add_space(16.0); } let there = self.claude_card(ui, srv && pc.is_empty()) | self.old_server_card(ui); if there { self.form.insert("claude_gap".into(), "1".into()); } else { self.form.remove("claude_gap"); } }); });
         ui.add_space((ui.available_height() * 0.16).clamp(20.0, 150.0));   // a fixed place: choosing something below never moves what is above
@@ -1093,6 +1095,8 @@ impl App {
         }); });
         if !self.new_talk { ui.add_space(10.0); ui.horizontal(|ui| { ui.add_space((full - w) / 2.0); ui.vertical(|ui| { ui.set_width(w); self.template_chips(ui); }); }); }
         });
+        // a narrow window: the dock is away here, so this is the way back to the list (as in a chat)
+        if self.one_pane(ui.ctx()) && crate::window::only().is_none() && !self.side_bar() { let r = egui::Rect::from_min_size(corner + vec2(8.0, 14.0), vec2(40.0, 40.0)); ui.allocate_ui_at_rect(r, |ui| if ui::icon_button(ui, &t, "back", "All chats", Kind::Text, true).clicked() { self.sel = None; self.newc = false; }); }
     }
 
     /// What is left before you begin: how much of the 5-hour session and the week is used, and when the session starts again.

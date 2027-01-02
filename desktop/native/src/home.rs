@@ -74,7 +74,6 @@ impl App {
         ui::lap("before");
         let hidden: Vec<String> = self.nm_s("home-hide").map(|v| v.split(',').map(|x| x.trim().to_string()).collect()).unwrap_or_default();
         let hid = |k: &str| hidden.iter().any(|x| x == k);
-        if let Ok(v) = self.val("test_scroll").parse::<f32>() { self.form.remove("test_scroll"); ui.ctx().data_mut(|d| d.insert_temp(Id::new("test_scroll"), v)); }
         page(ui, "home", |ui| {
             ui::lap("page");
             // last week at a glance, on Monday and Tuesday

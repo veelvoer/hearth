@@ -13,6 +13,7 @@ fn source() -> &'static Value { SRC.get_or_init(|| { let mut v: Value = serde_js
     if let Some(o) = v.as_object_mut() {
         o.insert("house".into(), Value::from(r#"<path d="M15 21v-8a1 1 0 0 0 -1 -1h-4a1 1 0 0 0 -1 1v8"/><path d="M3 10a2 2 0 0 1 .709 -1.528l7 -5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2z"/>"#));
         o.insert("chevu".into(), Value::from(r#"<path d="m18 15 -6 -6 -6 6"/>"#));
+        o.insert("solid:history".into(), Value::from(r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/>"#));
         o.insert("minus".into(), Value::from(r#"<path d="M5 12h14"/>"#));
         o.insert("git_branch".into(), Value::from(r#"<line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1 -9 9"/>"#));
     } v }) }
@@ -107,22 +108,25 @@ fn texture(ctx: &egui::Context, name: &str, px: u32) -> Option<egui::TextureId> 
     let tex = TEX.get_or_init(|| Mutex::new(HashMap::new()));
     let mut g = tex.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(h) = g.get(&(name.to_string(), px)) { return Some(h.id()); }
-    let src = source();
+    let src = source(); let asked = name; let (full, name) = match name.strip_prefix("solid:") { Some(n) => (true, n), None => (false, name) };
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let polys = { let mut c = cache.lock().unwrap_or_else(|e| e.into_inner()); c.entry(name.to_string()).or_insert_with(|| std::sync::Arc::new(src.get(name).and_then(|v| v.as_str()).map(parse).unwrap_or_default())).clone() };
+    let polys = { let mut c = cache.lock().unwrap_or_else(|e| e.into_inner()); c.entry(asked.to_string()).or_insert_with(|| std::sync::Arc::new(src.get(asked).or_else(|| src.get(name)).and_then(|v| v.as_str()).map(parse).unwrap_or_default())).clone() };
     let mut pm = tiny_skia::Pixmap::new(px, px)?;
     let mut paint = tiny_skia::Paint::default(); paint.set_color_rgba8(255, 255, 255, 255); paint.anti_alias = true;
     let stroke = tiny_skia::Stroke { width: 2.0, line_cap: tiny_skia::LineCap::Round, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
     let tf = tiny_skia::Transform::from_scale(px as f32 / 24.0, px as f32 / 24.0);
-    for (pts, closed) in polys.iter() {
+    // the filled look of a place you are at: the outline is filled, and what is inside it (the door, the hands, the hole) is cut out
+    let big = if full { polys.iter().enumerate().max_by(|a, b| { let s = |p: &Poly| p.0.iter().fold((99.0f32, -99.0f32), |a, q| (a.0.min(q.x), a.1.max(q.x))); let (x, y) = (s(a.1), s(b.1)); (x.1 - x.0).total_cmp(&(y.1 - y.0)) }).map(|x| x.0) } else { None };
+    let order: Vec<usize> = big.into_iter().chain((0..polys.len()).filter(|i| Some(*i) != big)).collect();
+    for k in order { let (pts, closed) = &polys[k];
         let mut v: Vec<Pos2> = Vec::with_capacity(pts.len()); for p in pts.iter() { if v.last().map(|l: &Pos2| (l.x - p.x).abs() + (l.y - p.y).abs() > 0.004).unwrap_or(true) { v.push(*p); } }
         let mut pb = tiny_skia::PathBuilder::new();
         if v.len() == 1 { pb.push_circle(v[0].x, v[0].y, 0.01); } else if v.len() > 1 { pb.move_to(v[0].x, v[0].y); for p in &v[1..] { pb.line_to(p.x, p.y); } if *closed { pb.close(); } }
-        if let Some(path) = pb.finish() { pm.stroke_path(&path, &paint, &stroke, tf, None); }
+        if let Some(path) = pb.finish() { if Some(k) == big { pm.fill_path(&path, &paint, tiny_skia::FillRule::Winding, tf, None); } else if full { paint.blend_mode = tiny_skia::BlendMode::DestinationOut; if *closed { pm.fill_path(&path, &paint, tiny_skia::FillRule::Winding, tf, None); } } pm.stroke_path(&path, &paint, &stroke, tf, None); }
     }
     let img = egui::ColorImage::from_rgba_premultiplied([px as usize, px as usize], pm.data());
-    let h = ctx.load_texture(format!("icon-{name}-{px}"), img, egui::TextureOptions::LINEAR);
-    let id = h.id(); g.insert((name.to_string(), px), h); Some(id)
+    let h = ctx.load_texture(format!("icon-{asked}-{px}"), img, egui::TextureOptions::LINEAR);
+    let id = h.id(); g.insert((asked.to_string(), px), h); Some(id)
 }
 
 /// The same, turned by `angle` radians around its middle.
@@ -146,6 +150,7 @@ pub fn icon_ex(pt: &Painter, name: &str, c: Pos2, size: f32, col: Color32, angle
     }
 }
 
+#[cfg(test)] pub fn forget() { if let Some(t) = TEX.get() { t.lock().unwrap().clear(); } }   // the pictures belong to one egui; a test makes several
 /// The names of all icons.
 pub fn names() -> Vec<&'static str> {
     let src = source();

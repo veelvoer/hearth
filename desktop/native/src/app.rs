@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 pub struct App {
     pub api: Arc<Api>, pub st: Shared, pub dir: PathBuf,
     pub mods_rt: Vec<crate::script::ModRt>, pub mods_check: std::time::Instant, pub mods_tick_at: std::time::Instant, pub mods_errors: HashMap<String, String>, pub mods_failed: HashMap<String, u64>, pub mods_over: HashMap<String, String>, pub mod_page: Option<(String, String)>, pub mods_static: Value, pub mods_static_at: std::time::Instant, pub mods_prev_tab: String,
-    pub tab: Tab, pub t: Tok, pub sys: SharedSys, pub sys_ver: Arc<std::sync::atomic::AtomicU64>, pub seen_ver: u64, pub sys_dark: bool,
+    pub dock: crate::glass::Dock, pub tab: Tab, pub t: Tok, pub sys: SharedSys, pub sys_ver: Arc<std::sync::atomic::AtomicU64>, pub seen_ver: u64, pub sys_dark: bool,
     pub sel: Option<String>, pub newc: bool, pub new_cwd: String, pub new_talk: bool, pub panel: bool,
     pub search: String, pub composer: String, pub mode: String, pub model: String, pub effort: String, pub project: String,
     /// Ultracode and "Agents do the work" of the open chat (a new chat starts without Ultracode, with agents).
@@ -47,7 +47,7 @@ impl App {
         if std::env::var("HEARTH_CRASHED").is_ok() { api.toast("Hearth closed unexpectedly last time. The details are in ~/.cache/hearth-native/crash.log"); }
         if crate::window::only().is_none() { let a = api.clone(); std::thread::spawn(move || { loop { a.check_update(); std::thread::sleep(std::time::Duration::from_secs(1800)); } }); }
         let first_drafts = read_drafts(&crate::window::drafts_file(&dir));
-        App { api, st, dir, mods_rt: vec![], mods_check: std::time::Instant::now(), mods_tick_at: std::time::Instant::now(), mods_errors: HashMap::new(), mods_failed: HashMap::new(), mods_over: HashMap::new(), mod_page: None, mods_static: Value::Null, mods_static_at: std::time::Instant::now(), mods_prev_tab: String::new(), tab: Tab::Chats, t, sys, sys_ver: ver, seen_ver: 1, sys_dark, sel: None, newc: false, new_cwd: String::new(), new_talk: false, panel: false, search: String::new(), composer: String::new(),
+        App { api, st, dir, mods_rt: vec![], mods_check: std::time::Instant::now(), mods_tick_at: std::time::Instant::now(), mods_errors: HashMap::new(), mods_failed: HashMap::new(), mods_over: HashMap::new(), mod_page: None, mods_static: Value::Null, mods_static_at: std::time::Instant::now(), mods_prev_tab: String::new(), dock: crate::glass::Dock::new(crate::glass::Glass::new(cc.gl.as_deref())), tab: Tab::Chats, t, sys, sys_ver: ver, seen_ver: 1, sys_dark, sel: None, newc: false, new_cwd: String::new(), new_talk: false, panel: false, search: String::new(), composer: String::new(),
             mode: "auto".into(), model: String::new(), effort: String::new(), project: String::new(), ultra: false, delegate: true, drafts: first_drafts, drafts_at: std::time::Instant::now(), drafts_sig: 0, queue: HashMap::new(), open_tools: HashSet::new(), hist_filter: 0, hist_search: String::new(), set_page: "devices".into(), set_search: String::new(),
             pair_addr: String::new(), pair_code: String::new(), pairing: false, nat_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), Value::Null)), mach_cache: std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), vec![])), list_w_saved: None, chat_w_saved: None, panics: 0, following: false, files: vec![], composer_h: 150.0, rename_id: None, chat_filter: String::new(), prefs_for: HashSet::new(), mods_sig: String::new(), last_mods: std::time::Instant::now() - std::time::Duration::from_secs(60), app_t0: std::time::Instant::now(), wp_hold: None, wp_ptr: 0, wp_drag: None, wp_sel: None, form: HashMap::new(), prev_tab: 0, last_fetch: std::time::Instant::now() - std::time::Duration::from_secs(60), last_pct: HashMap::new(), seen_asks: HashSet::new(), notified: HashMap::new(), busy_before: HashSet::new(), first_poll_done: false }
     }
@@ -143,6 +143,7 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) { if let Some(gl) = gl { self.dock.glass.free(gl); } }
     fn clear_color(&self, _v: &egui::Visuals) -> [f32; 4] { self.t.surface.to_normalized_gamma_f32() }
     /// A panic in one frame must never close the window: it is written to the crash log and the app carries on.
     fn update(&mut self, ctx: &egui::Context, f: &mut eframe::Frame) {
@@ -193,15 +194,19 @@ impl App {
         self.window_frame(ctx);
         if one.is_none() || !crate::window::main_is_open(&crate::state_dir()) { self.notify_changes(); } self.keep_drafts(ctx.input(|i| i.viewport().close_requested()));   // when the window closes: what stands there now, not what stood there a second ago
         if one.is_none() { self.mods_sync(ctx); self.mods_frame(ctx); }
-        // test hook: HEARTH_UI=home|home:plan|history|settings|chat|new|new:branch|new:project|model|model:all|open:title|open:title:menu|open:title:panel|open:title:steps|needs|send:text
+        // test hook: HEARTH_UI=chats|home|home:plan|history|settings|settings:page|chat|new|new:branch|new:project|model|model:all|open:title|open:title:menu|open:title:panel|open:title:steps|needs|send:text
+        // a list that stands N points down: chats:N|home:N|history:N|settings:page:N|nav:N (the list of settings pages)
+        // how it looks, in front of any of these and with a + behind each (or alone): dark+ light+ | glass:on+ glass:solid+ (the dock without glass) glass:off+ (the side bar) |
+        // lens:A-B-P+ the lens stands still P percent on its way from place A to B (0 Chats, 1 Home, 2 History, 3 Settings; lens:off+ lets go) | server:0+ 1+ 2+ (well, reconnecting, gone; server:auto+)
+        // for example HEARTH_UI=light+lens:0-2-50+home:300, or glass:off+server:2+history. Nothing of this is stored.
         // tour:home,1500,history,1500,chat walks through the views, with pauses in ms (to film the moves)
         if let Some(rest) = std::env::var("HEARTH_UI").ok().and_then(|v| v.strip_prefix("tour:").map(|x| x.to_string())) { let (v, more) = rest.split_once(',').unwrap_or((&rest, "")); let more = more.to_string(); let v = v.to_string();
             match v.parse::<u64>() { Ok(ms) => { std::env::remove_var("HEARTH_UI"); let c = ctx.clone(); std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(ms)); if !more.is_empty() { std::env::set_var("HEARTH_UI", format!("tour:{more}")); c.request_repaint(); } }); } Err(_) => { std::env::set_var("HEARTH_UI", &v); if !more.is_empty() { self.form.insert("tour_next".into(), more); } } } }
-        if let Ok(v) = std::env::var("HEARTH_UI") { std::env::remove_var("HEARTH_UI");
+        if let Ok(v) = std::env::var("HEARTH_UI") { std::env::remove_var("HEARTH_UI"); let v = self.test_look(ctx, v);
             if let Some(x) = v.strip_prefix("attach:") { self.tab = Tab::Chats; self.newc = true; for f in x.split(',') { self.add_file(f); } self.composer = "Look at these".into(); }
             else if v == "browse" { self.tab = Tab::Chats; self.newc = true; self.form.insert("fs_open".into(), "1".into()); let r = hearth_relay::util::home().join("projects").to_string_lossy().to_string(); self.fs_load(&r); }
             else if v == "home:plan" { self.tab = Tab::Home; self.wp_sel = Some((chrono::Local::now().format("%w").to_string().parse::<i64>().unwrap_or(0) + 1) % 7); }
-            else if let Some(x) = v.strip_prefix("home:") { self.tab = Tab::Home; self.form.insert("test_scroll".into(), x.into()); }
+            else if let Some((x, y)) = v.split_once(':').and_then(|(a, b)| Some((a, b.parse::<f32>().ok()?))).filter(|x| matches!(x.0, "chats" | "home" | "history" | "nav")) { self.tab = match x { "chats" => Tab::Chats, "home" => Tab::Home, "history" => Tab::History, _ => Tab::Settings }; ui::scroll_to(ctx, x, y); }
             else if v == "new:branch" { self.newc = true; self.form.insert("wt_on".into(), "1".into()); }
             else if v == "new:project" { self.newc = true; self.form.insert("newproj_open".into(), "1".into()); }
             else if v == "needs" { self.form.insert("needs_only".into(), "1".into()); }
@@ -209,8 +214,8 @@ impl App {
             else if let Some(x) = v.strip_prefix("open:") { let (x, extra) = x.split_once(':').unwrap_or((x, "")); let id = self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().find(|s| s.title.to_lowercase().contains(&x.to_lowercase())).map(|s| s.id.clone()); if let Some(id) = id { self.open(&id); match extra { "panel" => self.panel = true, "menu" => { self.form.insert("chatmenu_open".into(), "1".into()); } "model" => { self.form.insert("model_open".into(), "1".into()); } "steps" => { self.form.insert("steps_open".into(), "1".into()); } _ => {} } } else { std::env::set_var("HEARTH_UI", &v); } }
             else if v == "paste" { self.tab = Tab::Chats; self.newc = true; self.composer = (1..=24).map(|i| format!("line {i} of a long pasted text that goes on a bit")).collect::<Vec<_>>().join("\n"); }
             else if let Some(x) = v.strip_prefix("send:") { self.tab = Tab::Chats; self.newc = true; self.new_talk = true; self.composer = x.to_string(); self.submit("", false); }
-            else if let Some(x) = v.strip_prefix("settings:") { self.tab = Tab::Settings; let (pg, extra) = x.split_once(':').unwrap_or((x, "")); self.set_page = pg.to_string(); if extra == "add" { self.form.insert("pair_open".into(), "1".into()); } else if !extra.is_empty() { self.form.insert("test_scroll".into(), extra.into()); } }
-            else { match v.as_str() { "icons" => self.form.insert("icons".into(), "1".into()).map(|_| ()).unwrap_or(()), "home" => self.tab = Tab::Home, "history" => self.tab = Tab::History, "settings" => self.tab = Tab::Settings, "new" => { self.newc = true; }
+            else if let Some(x) = v.strip_prefix("settings:") { self.tab = Tab::Settings; let (pg, extra) = x.split_once(':').unwrap_or((x, "")); self.set_page = pg.to_string(); if extra == "add" { self.form.insert("pair_open".into(), "1".into()); } else if let Ok(y) = extra.parse() { ui::scroll_to(ctx, "settings", y); } }
+            else { match v.as_str() { "icons" => self.form.insert("icons".into(), "1".into()).map(|_| ()).unwrap_or(()), "chats" => { self.tab = Tab::Chats; self.sel = None; self.newc = false; } "home" => self.tab = Tab::Home, "history" => self.tab = Tab::History, "settings" => self.tab = Tab::Settings, "new" => { self.newc = true; }
                 "chat" => { let id = self.st.lock().unwrap_or_else(|e| e.into_inner()).sessions.iter().find(|s| !s.busy).map(|s| s.id.clone()); if let Some(id) = id { self.open(&id); } else { std::env::set_var("HEARTH_UI", "chat"); } } _ => {} } } }
         if std::env::var("HEARTH_UI").is_err() { if let Some(m) = self.form.remove("tour_next") { std::env::set_var("HEARTH_UI", format!("tour:{m}")); ctx.request_repaint(); } }
         // a new chat that got its id: follow it
@@ -221,8 +226,11 @@ impl App {
         if let Some(id) = self.sel.clone() { if !self.is_busy(&id) { if let Some(next) = self.queue.get_mut(&id).and_then(|q| if q.is_empty() { None } else { Some(q.remove(0)) }) { let more = self.how_extra(self.is_talk(&id)); self.api.send(id.clone(), next, String::new(), self.mode.clone(), self.model.clone(), self.effort.clone(), more, "code", false, None, String::new(), String::new()); } } }
         { let b = self.d("steer_back"); if let (Some(i), Some(x)) = (b["id"].as_str(), b["text"].as_str()) { self.queue.entry(i.to_string()).or_default().push(x.to_string()); self.api.put("steer_back", Value::Null); } }   // it could not be told during the work: it waits its turn
 
-        if one.is_none() || self.tab != Tab::Chats { self.rail(ctx); }   // a window of one chat has no list and no places
+        let places = one.is_none() || self.tab != Tab::Chats; let side = self.side_bar();   // a window of one chat has no list and no places
+        if places && side { self.rail(ctx); }
         self.mod_panels(ctx);
+        if places && !side { self.show_dock(ctx); } else { self.dock.none(); }   // before the page: what you choose is there in the same frame
+        let ti = if ti == self.tab as usize { ti } else { self.mod_page = None; self.prev_tab = self.tab as usize; self.prev_tab };
         egui::CentralPanel::default().frame(egui::Frame::none().fill(t.surface)).show(ctx, |ui| {
             // another place: it fades in as one piece, once
             let age = if t.motion { ui::age(ctx, Id::new(("place", ti, self.mod_page.is_some()))) } else { 9.0 };
@@ -253,14 +261,44 @@ impl App {
     pub fn fresh_prefs(&mut self) { self.ultra = false; self.delegate = true; if self.effort == "ultracode" { self.effort = "xhigh".into(); } }
     pub fn start_new_chat(&mut self) { self.fresh_prefs(); self.tab = Tab::Chats; self.mod_page = None; self.move_draft("new"); self.newc = true; self.following = false; self.sel = None; self.form.remove("fresh_from"); self.form.remove("find"); self.api.ctx.memory_mut(|m| m.request_focus(Id::new("composer_in"))); *self.api.watch.lock().unwrap_or_else(|e| e.into_inner()) = String::new(); }
 
+    /// The part of the test hook that says how things look: takes its words from the front, gives back the rest.
+    fn test_look(&mut self, ctx: &egui::Context, v: String) -> String {
+        use crate::glass::Force; let mut v = v.as_str();
+        loop { let (one, rest) = v.split_once('+').unwrap_or((v, "")); let (k, x) = one.split_once(':').unwrap_or((one, ""));
+            match (k, x) {
+                ("dark" | "light", "") => { std::env::set_var("HEARTH_LOOK", k); self.sys_ver.fetch_add(1, Ordering::Relaxed); }
+                ("glass", "on" | "solid" | "off") => self.dock.forced = Some(match x { "on" => Force::Glass, "solid" => Force::Solid, _ => Force::SideBar }),
+                ("server", _) if !x.is_empty() => self.dock.server = x.parse().ok().map(|n: u8| n.min(2)),
+                ("lens", _) if !x.is_empty() => { let n: Vec<usize> = x.split('-').filter_map(|p| p.parse().ok()).collect(); self.dock.frozen = match n[..] { [a, b, p] if a != b && a < 4 && b < 4 => Some((a, b, p.min(100) as f32 / 100.0)), _ => None }; }
+                _ => return v.to_string(),
+            }
+            ctx.request_repaint(); v = rest;
+        }
+    }
+
     /// A narrow window shows the list or the chat, not both squeezed together. "Chats" (or the arrow in the chat) goes back to the list.
     pub fn one_pane(&self, ctx: &egui::Context) -> bool { ctx.screen_rect().width() < 740.0 }
+
+    /// To one of the places. "Chats" while you are there, in a narrow window: back to the list.
+    pub fn go_to(&mut self, ctx: &egui::Context, tab: Tab) { if tab == Tab::Chats && self.tab == Tab::Chats && self.one_pane(ctx) { self.sel = None; self.newc = false; } self.tab = tab; self.mod_page = None; }
+    /// How the server is doing: 0 well, 1 it missed an answer or two ("reconnecting", not "offline"), 2 gone.
+    fn server_state(&self) -> u8 { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); if !st.online { 2 } else if st.hub_linked { st.hub_state.min(2) } else { 0 } }
+    /// The side bar instead of the glass dock: your choice in Settings, or a mod that puts the bar at the right.
+    pub fn side_bar(&self) -> bool { match self.dock.forced { Some(f) => f == crate::glass::Force::SideBar, None => !self.flag("glassDock", true) || self.nm_s("dock-align").as_deref() == Some("right") } }
+    /// The four places and New chat, on glass at the bottom left. In Chats it fits in the column of the list, and it is the same size everywhere.
+    fn show_dock(&mut self, ctx: &egui::Context) {
+        let t = self.t; let area = ctx.available_rect(); let one = self.one_pane(ctx); let list = self.list_w(area.width());
+        let in_chat = self.newc || self.sel.is_some() || self.starting(); let chats = self.tab == Tab::Chats && self.mod_page.is_none();
+        let v = crate::glass::View { area, column: if one { area.width() - 24.0 } else { list - 12.0 }, fade_to: if chats && !one { area.left() + list } else { area.right() },
+            at: self.mod_page.is_none().then_some(self.tab as usize), asks: self.st.lock().unwrap_or_else(|e| e.into_inner()).asks.len(), server: self.server_state(), status: self.nm_b("dock-status") != Some(false),
+            away: one && chats && in_chat, key: if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" } };
+        match self.dock.show(ctx, &t, v) { Some(crate::glass::Pick::New) => self.start_new_chat(), Some(crate::glass::Pick::Place(i)) => self.go_to(ctx, [Tab::Chats, Tab::Home, Tab::History, Tab::Settings][i.min(3)]), None => {} }
+    }
 
     /// New chat, the four places and how the server is doing. It stands in the same spot on every page, so your hand learns where things are.
     fn rail(&mut self, ctx: &egui::Context) {
         let t = self.t; const W: f32 = 88.0;
-        let (online, asks, hub_state, hub_linked) = { let st = self.st.lock().unwrap_or_else(|e| e.into_inner()); (st.online, st.asks.len(), st.hub_state, st.hub_linked) };
-        let state = if !online { 2 } else if hub_linked { hub_state } else { 0 };   // a miss or two is "reconnecting", not "offline"
+        let asks = self.st.lock().unwrap_or_else(|e| e.into_inner()).asks.len(); let state = self.dock.server.unwrap_or_else(|| self.server_state());
         let panel = if self.nm_s("dock-align").as_deref() == Some("right") { egui::SidePanel::right("rail") } else { egui::SidePanel::left("rail") };
         panel.exact_width(W).resizable(false).show_separator_line(false).frame(egui::Frame::none().fill(t.surface)).show(ctx, |ui| {
             let full = ui.max_rect(); let cx = full.center().x; let key = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
@@ -287,7 +325,7 @@ impl App {
                 svg::icon(ui.painter(), icon, c.center(), 22.0, ui::lerp(t.on_variant, t.on_secondary_container, a));
                 ui.painter().text(pos2(cx, c.bottom() + 11.0), Align2::CENTER_CENTER, name, ui::medium(12.0), ui::lerp(t.on_variant, t.on_surface, a));
                 if tab == Tab::Chats && asks > 0 { let p = pos2(cx + 14.0, c.top() + 6.0); ui.painter().circle_filled(p, 8.0, theme::danger().0); ui.painter().text(p, Align2::CENTER_CENTER, asks.min(9).to_string(), ui::medium(10.5), theme::danger().1); }
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{key}+{}", i + 1)).clicked() { if tab == Tab::Chats && self.tab == Tab::Chats && self.one_pane(ctx) { self.sel = None; self.newc = false; } self.tab = tab; self.mod_page = None; }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{key}+{}", i + 1)).clicked() { self.go_to(ctx, tab); }
             }
             // how the server is doing
             if self.nm_b("dock-status") != Some(false) {
@@ -299,13 +337,15 @@ impl App {
         });
     }
 
+    /// The bottom (`up`, less than 0) of something at the bottom of the window that starts at `left`: higher when it would lie on the dock.
+    fn above_dock(&self, ctx: &egui::Context, left: f32, up: f32) -> f32 { match self.dock.over { Some(d) if left < d.right() + 12.0 => up.min(d.top() - 12.0 - ctx.screen_rect().bottom()), _ => up } }
     /// "A new version is ready": the notes, and Later / Update now.
     fn update_popup(&mut self, ctx: &egui::Context) {
         let t = self.t; let up = self.d("update"); let latest = api::s(&up, "latest");
         if latest.is_empty() || self.setting("updLater").as_str() == Some(&latest) || self.val("upd_closed") == latest { return; }
         let cur = env!("CARGO_PKG_VERSION"); let vn = |v: &str| { let mut p = v.split('.').map(|x| x.parse::<u32>().unwrap_or(0)); (p.next().unwrap_or(0), p.next().unwrap_or(0), p.next().unwrap_or(0)) };
         if vn(&latest) <= vn(cur) { return; }
-        egui::Area::new(Id::new("updpopup")).order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM, vec2(-18.0, -18.0)).show(ctx, |ui| {
+        egui::Area::new(Id::new("updpopup")).order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM, vec2(-18.0, self.above_dock(ctx, ctx.screen_rect().right() - 410.0, -18.0))).show(ctx, |ui| {
             egui::Frame::none().fill(t.container).rounding(Rounding::same(24.0)).inner_margin(egui::Margin::same(20.0)).shadow(egui::epaint::Shadow { offset: vec2(0.0, 6.0), blur: 24.0, spread: 0.0, color: Color32::from_black_alpha(90) }).show(ui, |ui| {
                 ui.set_width(340.0);
                 ui.horizontal(|ui| { let (r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover()); svg::icon(ui.painter(), "cloud_download", r.center(), 22.0, t.primary); ui.label(RichText::new("A new version is ready").font(ui::medium(17.0)).color(t.on_surface)); });
@@ -340,6 +380,7 @@ impl App {
             // each text its own size: a short text after a long one (or the other way round) kept the old width and broke in the wrong place
             let wrap = (ctx.screen_rect().width() - 80.0).clamp(160.0, 560.0);   // not inside fonts(): that holds the lock screen_rect needs
             let g = ctx.fonts(|f| f.layout(text.clone(), egui::FontId::proportional(14.0), t.surface.gamma_multiply(a), wrap));
+            let up = self.above_dock(ctx, ctx.screen_rect().center().x - g.size().x / 2.0 - 16.0, up);
             egui::Area::new(Id::new(("toast", &text))).order(egui::Order::Tooltip).anchor(Align2::CENTER_BOTTOM, vec2(0.0, up + rise)).interactable(false).show(ctx, |ui| {
                 egui::Frame::none().fill(t.on_surface.gamma_multiply(a)).rounding(Rounding::same(12.0)).inner_margin(egui::Margin::symmetric(16.0, 11.0)).show(ui, |ui| { let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover()); ui.painter().galley(r.min, g.clone(), t.surface); });
             });

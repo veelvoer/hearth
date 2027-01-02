@@ -141,6 +141,20 @@ fn glide_step(x: f32, v: f32, target: f32, w: f32, dt: f32) -> (f32, f32) { let 
 /// Something was measured that the layout above it needs: when it changed, this frame is laid out again before you see it (instead of one wrong frame, a jump).
 pub fn settle(ui: &Ui, id: Id, was: f32, now: f32) { if (was - now).abs() > 0.5 { ui.ctx().data_mut(|d| d.insert_temp(id, now)); ui.ctx().request_discard("a height changed"); ui.ctx().request_repaint(); } }
 
+// ───────── the dock floats over the page ─────────
+thread_local! { static DOCK: std::cell::Cell<(f32, Option<Pos2>)> = const { std::cell::Cell::new((0.0, None)) }; }
+/// Set by the dock every frame: how much room a list behind it needs at its end, and where the pointer is when it rests on the dock.
+pub fn set_dock(room: f32, pointer: Option<Pos2>) { DOCK.with(|d| d.set((room, pointer))); }
+pub fn dock_room() -> f32 { DOCK.with(|d| d.get().0) }
+/// The end of everything that scrolls behind the dock (the last line in its scroll area): room, so the last row can be scrolled clear of it, and the wheel works over the dock too.
+pub fn dock_end(ui: &mut Ui) {
+    let (room, pointer) = DOCK.with(|d| d.get()); if room > 0.0 { ui.add_space(room); }
+    if pointer.map(|p| ui.clip_rect().contains(p)).unwrap_or(false) { let d = ui.ctx().input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y)); if d != 0.0 { ui.scroll_with_delta_animation(vec2(0.0, d), egui::style::ScrollAnimation::none()); } }
+}
+/// For pictures: this list (chats, home, history, nav, settings) stands this far down for the next seconds.
+pub fn scroll_to(ctx: &egui::Context, list: &str, y: f32) { let now = ctx.input(|i| i.time); ctx.data_mut(|d| d.insert_temp(Id::new(("shot_scroll", list)), (y, now + 4.0))); }
+pub fn scrolled(ctx: &egui::Context, list: &str, sa: egui::ScrollArea) -> egui::ScrollArea { match ctx.data(|d| d.get_temp::<(f32, f64)>(Id::new(("shot_scroll", list)))) { Some((y, until)) if ctx.input(|i| i.time) < until => sa.vertical_scroll_offset(y), _ => sa } }
+
 /// Something in a long list that is only drawn when it is near the part you see; its height is remembered, so nothing moves. `key` must change when it can have another height.
 pub fn lazy(ui: &mut Ui, key: Id, add: impl FnOnce(&mut Ui)) {
     let (top, clip, gap) = (ui.cursor().top(), ui.clip_rect(), ui.spacing().item_spacing.y);

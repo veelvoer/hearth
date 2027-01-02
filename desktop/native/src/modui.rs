@@ -220,7 +220,7 @@ impl App {
                     ui.horizontal(|ui| { if ui::icon_button(ui, &t, "back", "Back", BKind::Text, true).clicked() { close = true; } ui.label(ui::label_m(&t, &p.title, 18.0)); });
                     ui.add_space(8.0);
                     let cmds = rt.draw(&p.func, &p.id); let host = rt.host.clone();
-                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| { ui.set_max_width(ui.available_width().min(1100.0)); render(ui, &t, &host, &cmds); });
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| { ui.set_max_width(ui.available_width().min(1100.0)); render(ui, &t, &host, &cmds); ui::dock_end(ui); });
                 }
                 None => close = true,
             }

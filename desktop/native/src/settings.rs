@@ -125,8 +125,7 @@ impl App {
         ui.allocate_ui_at_rect(nav, |ui| self.settings_nav(ui));
         ui.allocate_ui_at_rect(body, |ui| {
             let t = self.t; let avail = ui.available_width(); let w = (avail - 24.0).min(760.0);
-            if let Ok(v) = self.val("test_scroll").parse::<f32>() { if self.app_t0.elapsed().as_secs() > 5 { self.form.remove("test_scroll"); } else { ui.ctx().data_mut(|d| d.insert_temp(Id::new("test_scroll"), v)); } }
-            let mut sa = ScrollArea::vertical().id_salt(("settings", &self.set_page)).auto_shrink([false, false]); if self.form.contains_key("test_scroll") { sa = sa.vertical_scroll_offset(self.val("test_scroll").parse().unwrap_or(0.0)); }
+            let sa = ui::scrolled(ui.ctx(), "settings", ScrollArea::vertical().id_salt(("settings", &self.set_page)).auto_shrink([false, false]));
             let age = if t.motion { ui::age(ui.ctx(), Id::new(("setpage", &self.set_page))) } else { 9.0 };
             let outer = ui.ctx().data(|d| d.get_temp::<f32>(Id::new("place_age"))).unwrap_or(9.0); let age = if (age - outer).abs() < 0.03 { 9.0 } else { age };   // arriving at Settings fades it all in once, not twice
             ui::enter(ui, age, 8.0, |ui| sa.show(ui, |ui| {
@@ -140,6 +139,7 @@ impl App {
                     let id = self.set_page.clone(); self.draw_page(ui, &id);   // while you search, the page stays: what you press in the list opens
                     ui.add_space(28.0);
                 }); });
+                ui::dock_end(ui);
             }));
         });
     }
@@ -163,7 +163,7 @@ impl App {
         let items = self.nav_items();
         let marker_id = Id::new("snav_marker");
         let mut last = ""; let mut go: Option<String> = None;
-        ScrollArea::vertical().id_source("snav").auto_shrink([false, false]).show(ui, |ui| {
+        ui::scrolled(ui.ctx(), "nav", ScrollArea::vertical().id_source("snav").auto_shrink([false, false])).show(ui, |ui| {
             // the marker lives inside the list (it is cut off and scrolls with it, so it never stands empty below it); its place counts from the top of the list
             let slot = ui.painter().add(Shape::Noop); let top = ui.cursor().top(); let mut sel: Option<egui::Rect> = None;
             if !q.is_empty() {
@@ -199,8 +199,9 @@ impl App {
             if let Some(r) = sel {
                 let y = top + ui::glide(ui.ctx(), marker_id, r.top() - top, 22.0, t.motion);
                 ui.painter().set(slot, Shape::rect_filled(egui::Rect::from_min_size(pos2(r.left(), y), r.size()), Rounding::same(24.0), t.secondary_container));
-                if self.val("nav_shown") != self.set_page { self.form.insert("nav_shown".into(), self.set_page.clone()); ui.scroll_to_rect(r.expand2(vec2(0.0, 24.0)), None); }   // the chosen place is always in view
+                if self.val("nav_shown") != self.set_page { self.form.insert("nav_shown".into(), self.set_page.clone()); ui.scroll_to_rect(r.expand2(vec2(0.0, 24.0)).with_max_y(r.bottom() + 24.0 + ui::dock_room()), None); }   // the chosen place is always in view, and not behind the dock
             }
+            ui::dock_end(ui);
         });
         if let Some(id) = go { self.goto_setting(&id); }
     }
@@ -360,6 +361,7 @@ impl App {
             ui.horizontal(|ui| { for (k, l) in [("", "Normal"), ("wide", "Wide"), ("full", "Whole window")] { if ui::chip(ui, &t, l, wide == k).clicked() { self.set_setting("chatWide", json!(k)); } } });
             ui.add_space(14.0);
             self.trow(ui, "sendCtrl", false, "Send with Ctrl+Enter", "Enter then starts a new line."); ui.add_space(8.0);
+            self.trow(ui, "glassDock", true, "Glass dock", "The places float over the page in a bar of glass at the bottom left. Off: a side bar."); ui.add_space(8.0);
             self.trow(ui, "motion", true, "Animations", "Short fades and gliding highlights. Turn off for the lightest, fastest app.");
         });
         self.gap(ui);

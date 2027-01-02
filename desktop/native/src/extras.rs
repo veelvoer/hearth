@@ -19,7 +19,7 @@ impl App {
         let (k, n1, n2, n3, n4) = ctx.input(|i| (i.modifiers.command && i.key_pressed(egui::Key::K), i.modifiers.command && i.key_pressed(egui::Key::Num1), i.modifiers.command && i.key_pressed(egui::Key::Num2), i.modifiers.command && i.key_pressed(egui::Key::Num3), i.modifiers.command && i.key_pressed(egui::Key::Num4)));
         if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) { let here = self.tab == Tab::Chats && self.sel.is_some() && !self.newc; if here && !self.form.contains_key("find") { self.form.insert("find".into(), String::new()); ctx.memory_mut(|m| m.request_focus(Id::new("find_in"))); } else { self.form.remove("find"); self.tab = Tab::Chats; ctx.memory_mut(|m| m.request_focus(Id::new("chatsearch"))); } }
         if crate::window::only().is_some() { return; }   // the places and the list are in the first window
-        if n1 { self.tab = Tab::Chats; } if n2 { self.tab = Tab::Home; } if n3 { self.tab = Tab::History; } if n4 { self.tab = Tab::Settings; }
+        for (hit, to) in [(n1, Tab::Chats), (n2, Tab::Home), (n3, Tab::History), (n4, Tab::Settings)] { if hit { self.go_to(ctx, to); } }
         if k { let on = self.val("pal_open").is_empty(); if on { self.form.insert("pal_open".into(), "1".into()); self.form.remove("pal_q"); } else { self.form.remove("pal_open"); } }
         if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::N)) { let c = self.new_cwd.clone(); self.fresh_chat(&c); }
         self.palette(ctx);
@@ -150,6 +150,10 @@ impl App {
     }
 
     // ───────── cards in the corner ─────────
+    /// Where they stand: above the dock; above the message box when a chat has the whole (narrow) window; next to the side bar.
+    fn corner_at(&self, ctx: &egui::Context) -> egui::Vec2 {
+        if let Some(d) = self.dock.over { vec2(d.left(), d.top() - 12.0 - ctx.screen_rect().bottom()) } else if self.side_bar() { vec2(106.0, -18.0) } else { vec2(12.0, -150.0) }
+    }
     /// A phone asking to connect, a project made on the server, and the "what is new" window.
     pub fn corner_cards(&mut self, ctx: &egui::Context) {
         let t = self.t;
@@ -158,7 +162,7 @@ impl App {
         let show_proj = !proj.is_empty() && self.val("proj_later").is_empty();
         let gone = self.d("deleted"); let gone_id = if chrono::Utc::now().timestamp_millis() as f64 - n(&gone, "at") < 9000.0 { s(&gone, "id") } else { String::new() };
         if pend.is_empty() && !show_proj && gone_id.is_empty() { return; }
-        egui::Area::new(Id::new("cornercards")).order(egui::Order::Foreground).anchor(Align2::LEFT_BOTTOM, vec2(106.0, -18.0)).show(ctx, |ui| {
+        egui::Area::new(Id::new("cornercards")).order(egui::Order::Foreground).anchor(Align2::LEFT_BOTTOM, self.corner_at(ctx)).show(ctx, |ui| {
             ui.set_width(340.0); ui.spacing_mut().item_spacing.y = 10.0;
             let card = |ui: &mut Ui, f: &mut dyn FnMut(&mut Ui)| { egui::Frame::none().fill(t.container).rounding(Rounding::same(24.0)).inner_margin(Margin::same(18.0)).shadow(egui::epaint::Shadow { offset: vec2(0.0, 6.0), blur: 24.0, spread: 0.0, color: Color32::from_black_alpha(90) }).show(ui, |ui| { ui.set_width(304.0); f(ui); }); };
             if !gone_id.is_empty() { ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); let id = gone_id.clone(); card(ui, &mut |ui| { ui.horizontal(|ui| { ui.label(RichText::new("Chat deleted.").size(14.5).color(t.on_surface)); ui.with_layout(Layout::right_to_left(Align::Center), |ui| { if ui::button(ui, &t, "Undo", Kind::Tonal, true).clicked() { self.api.put("deleted", Value::Null); self.api.trash(id.clone(), true); } }); }); }); }
